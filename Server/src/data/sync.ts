@@ -10,6 +10,8 @@ import { PULL_TABLES, SYNC_TABLES, type Column, type Table } from "./tables";
 const MAX_PUSH_ROWS = 500;
 const DEFAULT_PULL_LIMIT = 500;
 const ROW_ID = /^[^\u0000-\u001f]{1,100}$/u;
+/** Columns that hold Budgy's own (UUID) IDs. Stored lowercase; Plaid's IDs are case-sensitive and kept as sent. */
+const OWN_ID_COLUMNS = new Set(["account_id", "category_id", "recurring_item_id", "destination_account_id", "last_savings_transfer_paycheck_id"]);
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 type Value = string | number | null;
@@ -107,11 +109,25 @@ function parseRow(table: Table, raw: unknown): PushRow {
     throw new ApiError(400, "invalid_request", `${table.name}.updated_at is invalid.`);
   }
   const values: Record<string, Value> = {};
-  for (const column of table.columns) values[column.name] = parseValue(table, column, row[column.name]);
-  return { id: row.id, updatedAt, deletedAt: row.deleted === true ? updatedAt : null, values };
+  for (const column of table.columns) {
+    const value = parseValue(table, column, row[column.name]);
+    values[column.name] = OWN_ID_COLUMNS.has(column.name) && typeof value === "string" ? value.toLowerCase() : value;
+  }
+  return { id: row.id.toLowerCase(), updatedAt, deletedAt: row.deleted === true ? updatedAt : null, values };
 }
 
 const upsertSql = new Map<string, string>();
+const deleteSql = new Map<string, string>();
+
+/** A deletion only marks an existing row (never creates one); Plaid-backed rows are the server's to delete. */
+function deleteStatement(table: Table): string {
+  const cached = deleteSql.get(table.name);
+  if (cached) return cached;
+  const sql = `UPDATE ${table.name} SET deleted_at = ?3, updated_at = ?3, version = {version}
+    WHERE user_id = ?1 AND id = ?2 AND ?3 >= updated_at${table.plaidKey ? ` AND ${table.plaidKey} IS NULL` : ""}`;
+  deleteSql.set(table.name, sql);
+  return sql;
+}
 
 function upsertStatement(table: Table): string {
   const cached = upsertSql.get(table.name);
@@ -223,7 +239,8 @@ export async function pushChanges(request: Request, env: Env, user: User): Promi
   for (const { table, rows } of parsed) {
     const sql = upsertStatement(table);
     for (const row of rows) {
-      batch.add(sql, row.id, ...table.columns.map((c) => row.values[c.name]), row.updatedAt, row.deletedAt);
+      if (row.deletedAt !== null) batch.add(deleteStatement(table), row.id, row.deletedAt);
+      else batch.add(sql, row.id, ...table.columns.map((c) => row.values[c.name]), row.updatedAt, null);
     }
   }
   let results: D1Result[];

@@ -105,10 +105,27 @@ describe("isolation between users", () => {
     expect((await pull(bob)).body.changes.goals).toEqual([]);
 
     // Bob writing the same id (even newer, even a delete) only ever touches Bob's own row.
-    await push(bob, { goals: [{ id: "shared-id", updated_at: 9000, name: "Bob's goal", deleted: true }] });
+    await push(bob, { goals: [{ id: "shared-id", updated_at: 9000, name: "Bob's goal" }] });
+    await push(bob, { goals: [{ id: "shared-id", updated_at: 9500, deleted: true }] });
     const aliceGoals = (await pull(alice)).body.changes.goals;
     expect(aliceGoals).toEqual([expect.objectContaining({ id: "shared-id", name: "Alice's goal", deleted_at: null })]);
-    expect((await pull(bob)).body.changes.goals).toEqual([expect.objectContaining({ name: "Bob's goal" })]);
+    expect((await pull(bob)).body.changes.goals).toEqual([expect.objectContaining({ name: "Bob's goal", deleted_at: 9500 })]);
+  });
+
+  it("ignores deletions of rows the server never had, and of Plaid-backed rows", async () => {
+    const user = await createUser();
+    await testEnv.DB.prepare(
+      `INSERT INTO transactions (user_id, id, name, amount, date, plaid_transaction_id, updated_at, version) VALUES (?1, 'bank-txn', 'COFFEE', 4.5, '2026-11-01', 'plaid-1', 0, 0)`,
+    )
+      .bind(user.id)
+      .run();
+    const pushed = await push(user, {
+      goals: [{ id: "never-seen", updated_at: 10, deleted: true }],
+      transactions: [{ id: "bank-txn", updated_at: 10, deleted: true }],
+    });
+    expect(pushed.body).toMatchObject({ applied: 0, skipped: 2 });
+    expect(await testEnv.DB.prepare("SELECT COUNT(*) AS n FROM goals").first<number>("n")).toBe(0);
+    expect(await testEnv.DB.prepare("SELECT deleted_at FROM transactions WHERE id = 'bank-txn'").first<number | null>("deleted_at")).toBeNull();
   });
 
   it("won't let one user reconnect, remove, or finish linking another user's bank", async () => {
@@ -125,5 +142,23 @@ describe("isolation between users", () => {
 
     const item = await testEnv.DB.prepare("SELECT deleted_at FROM plaid_items WHERE id = 'alice-item'").first();
     expect(item).toEqual({ deleted_at: null });
+  });
+});
+
+describe("IDs", () => {
+  it("treats the same UUID in any letter case as the same row", async () => {
+    const user = await createUser();
+    await push(user, { goals: [{ id: "ABCDEF00-0000-4000-8000-000000000001", updated_at: 1, name: "Trip" }] });
+    await push(user, { goals: [{ id: "abcdef00-0000-4000-8000-000000000001", updated_at: 2, name: "Trip, renamed" }] });
+    await push(user, {
+      transactions: [{ id: "T0000000-0000-4000-8000-000000000001", updated_at: 1, account_id: "A0000000-0000-4000-8000-0000000000AA", plaid_transaction_id: "PlaidCaseSensitiveID", amount: 1, date: "2026-11-01" }],
+    });
+    const { body } = await pull(user);
+    expect(body.changes.goals).toEqual([expect.objectContaining({ id: "abcdef00-0000-4000-8000-000000000001", name: "Trip, renamed" })]);
+    expect(body.changes.transactions[0]).toMatchObject({
+      id: "t0000000-0000-4000-8000-000000000001",
+      account_id: "a0000000-0000-4000-8000-0000000000aa",
+      plaid_transaction_id: "PlaidCaseSensitiveID",
+    });
   });
 });

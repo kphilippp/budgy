@@ -42,6 +42,29 @@ async function pullAll(token) {
   }
 }
 
+// --seed <name>: a dev test user with a sandbox bank whose history has finished importing.
+const seedIndex = process.argv.indexOf("--seed");
+if (seedIndex !== -1) {
+  const name = process.argv[seedIndex + 1];
+  const user = (await api("/dev/login", { body: { secret, name } })).body;
+  const before = await pullAll(user.access_token);
+  if (!(before.plaid_items ?? []).some((item) => !item.deleted_at)) {
+    const linked = await api("/dev/sandbox-item", { token: user.access_token, body: { institution_id: "ins_109508" } });
+    check("sandbox bank linked", linked.status === 200, linked.body?.item?.institution_name);
+  }
+  let data = {};
+  for (let attempt = 0; attempt < 18; attempt++) {
+    await api("/sync/plaid", { token: user.access_token, body: {} });
+    data = await pullAll(user.access_token);
+    if ((data.transactions ?? []).length > 0) break;
+    await sleep(5000);
+  }
+  const live = (rows) => (rows ?? []).filter((r) => !r.deleted_at);
+  check(`seeded ${name}`, live(data.transactions).length > 0,
+    `${live(data.accounts).length} accounts, ${live(data.transactions).length} transactions, ${live(data.transactions).filter((t) => t.kind_raw).length} categorized, ${live(data.goals).length} goals`);
+  process.exit(failures ? 1 : 0);
+}
+
 if (process.argv.includes("--link-start")) {
   const user = (await api("/dev/login", { body: { secret, name: "e2e-link" } })).body;
   const link = await api("/link/create", { token: user.access_token, body: { kind: "bank" } });

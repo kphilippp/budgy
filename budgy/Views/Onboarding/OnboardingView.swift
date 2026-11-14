@@ -1,8 +1,9 @@
 import SwiftUI
 import SwiftData
+import AuthenticationServices
 
-/// First-run setup: welcome → account → connect bank → budget month → saving plan → preferences → done.
-/// A Testing menu in the bottom-right corner skips straight in.
+/// First-run setup: welcome → Sign in with Apple → connect bank → budget month → saving plan →
+/// preferences → done. Debug builds add a Testing menu in the bottom-right corner.
 struct OnboardingView: View {
     @Environment(AccountStore.self) private var accounts
     @Environment(SyncService.self) private var sync
@@ -20,7 +21,6 @@ struct OnboardingView: View {
     @State private var isMovingForward = true
     /// The welcome entrance plays once; returning with Back shows it at rest.
     @State private var welcomeHasPlayed = false
-    @State private var accountMode: AccountForm.Mode = .signUp
     @State private var isWorking = false
 
     private var stepTransition: AnyTransition {
@@ -42,14 +42,15 @@ struct OnboardingView: View {
                 Group {
                     switch step {
                     case .welcome:
-                        WelcomeStep(playsEntrance: !welcomeHasPlayed) { mode in
-                            accountMode = mode
-                            advance(to: .account)
+                        WelcomeStep(playsEntrance: !welcomeHasPlayed) {
+                            // Already signed in (setup was interrupted): carry on from the bank step.
+                            advance(to: accounts.isSignedIn ? .bank : .account)
                         }
                         .onAppear { welcomeHasPlayed = true }
                     case .account:
-                        AccountForm(mode: $accountMode) { signedInWithExistingData in
-                            advance(to: signedInWithExistingData ? .done : .bank)
+                        AccountStep { isNewUser in
+                            // Someone who has used Budgy before already set all this up.
+                            if isNewUser { advance(to: .bank) } else { finish() }
                         }
                     case .bank:
                         BankStep { advance(to: .budget) }
@@ -67,16 +68,26 @@ struct OnboardingView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
 
+            #if DEBUG
             TestingMenu(isWorking: isWorking) {
                 finish()
-            } useTestAccount: {
-                Task { await useTestAccount() }
+            } useDemo: {
+                Task { await useLocalDemo() }
             }
             .padding(.trailing, 20)
             .padding(.bottom, 12)
+            #endif
         }
         .budgyCanvas()
-        .dismissesKeyboardOnTap()
+        #if DEBUG
+        // `-BudgyOnboardingStep account` (any step name) opens that step, for design review.
+        .onAppear {
+            if let name = UserDefaults.standard.string(forKey: "BudgyOnboardingStep"),
+               let start = Step.allCases.first(where: { "\($0)" == name }) {
+                step = start
+            }
+        }
+        #endif
     }
 
     private var header: some View {
@@ -118,25 +129,29 @@ struct OnboardingView: View {
         withAnimation(Motion.gentle) { accounts.completeOnboarding() }
     }
 
-    private func useTestAccount() async {
+    #if DEBUG
+    /// A local profile with the Demo Bank, for design review. Never talks to the server.
+    private func useLocalDemo() async {
         isWorking = true
-        accounts.signInWithTestAccount()
+        accounts.useLocalDemoProfile()
         await sync.connectDemoBank(context: context)
         isWorking = false
         finish()
     }
+    #endif
 }
 
-// MARK: - Testing shortcut
+// MARK: - Testing shortcut (Debug builds only)
 
+#if DEBUG
 private struct TestingMenu: View {
     var isWorking: Bool
     var skip: () -> Void
-    var useTestAccount: () -> Void
+    var useDemo: () -> Void
 
     var body: some View {
         Menu {
-            Button("Sign In with Test Account", systemImage: "person.crop.circle.badge.checkmark", action: useTestAccount)
+            Button("Use Local Demo Profile", systemImage: "testtube.2", action: useDemo)
             Button("Skip Onboarding", systemImage: "forward.end", action: skip)
         } label: {
             if isWorking {
@@ -148,9 +163,10 @@ private struct TestingMenu: View {
         }
         .buttonStyle(.glass)
         .disabled(isWorking)
-        .accessibilityHint("Skip setup or sign in with a test account that uses the Demo Bank")
+        .accessibilityHint("Skip setup, or use a local demo profile with the Demo Bank")
     }
 }
+#endif
 
 // MARK: - Steps
 
@@ -229,7 +245,7 @@ private struct WelcomeStep: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// False when coming back with Back: the screen is already familiar, so it shows at rest.
     var playsEntrance: Bool
-    var onContinue: (AccountForm.Mode) -> Void
+    var onContinue: () -> Void
 
     @State private var isShown = false
 
@@ -260,13 +276,13 @@ private struct WelcomeStep: View {
                 feature("calendar", "A monthly budget that starts when your card is paid off", index: 0)
                 feature("chart.pie.fill", "Spending groups, sorted automatically", index: 1)
                 feature("repeat.circle.fill", "Every subscription and bill in one place", index: 2)
-                feature("lock.fill", "Private: your data stays on your iPhone", index: 3)
+                feature("lock.fill", "Private: no ads, no tracking, never sold", index: 3)
             }
             .padding(.horizontal, 8)
             Spacer()
             VStack(spacing: 12) {
-                PrimaryButton(title: "Get Started") { onContinue(.signUp) }
-                Button("I already have an account") { onContinue(.signIn) }
+                PrimaryButton(title: "Get Started", action: onContinue)
+                Button("I already have an account", action: onContinue)
                     .font(.subheadline.weight(.medium))
             }
             .padding(.bottom, 64)
@@ -306,96 +322,41 @@ private struct WelcomeStep: View {
     }
 }
 
-struct AccountForm: View {
-    enum Mode: String, CaseIterable, Identifiable {
-        case signUp = "Create Account"
-        case signIn = "Sign In"
-        var id: String { rawValue }
-    }
-
-    @Environment(AccountStore.self) private var accounts
-    @Query private var existingAccounts: [Account]
-    @Binding var mode: Mode
-    /// Called with `true` when signing in to an account that already has data on this iPhone.
-    var onDone: (Bool) -> Void
-
-    @State private var name = ""
-    @State private var email = ""
-    @State private var password = ""
-    @State private var errorMessage: String?
-    @FocusState private var focused: Field?
-
-    enum Field { case name, email, password }
-
-    private var canSubmit: Bool {
-        !email.isEmpty && !password.isEmpty && (mode == .signIn || !name.isEmpty)
-    }
+/// Sign in with Apple, framed around what an account does for the person.
+private struct AccountStep: View {
+    @Environment(\.themeColor) private var themeColor
+    var onSignedIn: (_ isNewUser: Bool) -> Void
 
     var body: some View {
         StepLayout(
             systemImage: "person.crop.circle.fill",
-            title: mode == .signUp ? "Create your account" : "Welcome back",
-            subtitle: mode == .signUp ? "Your account keeps Budgy private to you." : "Sign in to pick up where you left off."
+            title: "Keep your budget safe",
+            subtitle: "Sign in with Apple so your budget is backed up and follows you to a new iPhone."
         ) {
-            Picker("Mode", selection: $mode) {
-                ForEach(Mode.allCases) { Text($0.rawValue).tag($0) }
+            VStack(alignment: .leading, spacing: 18) {
+                promise("arrow.clockwise.icloud.fill", "Backed up", "Delete the app or switch phones and nothing's lost.")
+                promise("lock.fill", "Private", "No ads and no tracking. Your data is never sold.")
+                promise("building.columns.fill", "Your bank login stays with your bank", "Banks connect through Plaid. Budgy never sees your bank password.")
+                promise("eye.slash.fill", "Your email, your call", "Apple can hide your real email address from Budgy.")
             }
-            .pickerStyle(.segmented)
-            .onChange(of: mode) { errorMessage = nil }
-
-            VStack(spacing: 12) {
-                if mode == .signUp {
-                    field("Name", text: $name, field: .name)
-                        .textContentType(.name)
-                }
-                field("Email", text: $email, field: .email)
-                    .textContentType(.emailAddress)
-                    .keyboardType(.emailAddress)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                SecureField("Password", text: $password)
-                    .textContentType(mode == .signUp ? .newPassword : .password)
-                    .focused($focused, equals: .password)
-                    .submitLabel(.go)
-                    .onSubmit(submit)
-                    .fieldStyle()
-            }
-
-            if let errorMessage {
-                Label(errorMessage, systemImage: "exclamationmark.circle.fill")
-                    .font(.subheadline)
-                    .foregroundStyle(.clay)
-            }
-
-            Text("Accounts are stored securely on this iPhone for now.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            .card()
         } footer: {
-            PrimaryButton(title: mode.rawValue, isEnabled: canSubmit, action: submit)
+            AppleSignInButton(onSignedIn: onSignedIn)
         }
     }
 
-    private func field(_ title: String, text: Binding<String>, field: Field) -> some View {
-        TextField(title, text: text)
-            .focused($focused, equals: field)
-            .submitLabel(.next)
-            .fieldStyle()
-    }
-
-    private func submit() {
-        guard canSubmit else { return }
-        do {
-            switch mode {
-            case .signUp:
-                try accounts.signUp(name: name, email: email, password: password)
-                onDone(false)
-            case .signIn:
-                try accounts.signIn(email: email, password: password)
-                onDone(!existingAccounts.isEmpty)
+    private func promise(_ systemImage: String, _ title: String, _ detail: String) -> some View {
+        HStack(alignment: .top, spacing: 14) {
+            IconBadge(systemImage: systemImage, color: themeColor, size: 34)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.subheadline.weight(.semibold))
+                Text(detail)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-        } catch {
-            withAnimation { errorMessage = error.localizedDescription }
         }
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -403,28 +364,38 @@ private struct BankStep: View {
     @Environment(\.themeColor) private var themeColor
     @Environment(SyncService.self) private var sync
     @Environment(\.modelContext) private var context
+    @Environment(\.webAuthenticationSession) private var webAuthenticationSession
     @Query private var items: [PlaidItem]
-    @State private var showBankConnections = false
-    @State private var isConnectingDemo = false
+    @State private var working: Option?
+    @State private var errorMessage: String?
     var onContinue: () -> Void
+
+    private enum Option { case bank, demo }
 
     var body: some View {
         StepLayout(
             systemImage: "building.columns.fill",
             title: "Connect your bank",
-            subtitle: "Link your checking, savings, credit card, and Schwab accounts so Budgy can track spending automatically."
+            subtitle: "Link your checking, savings, and credit cards so Budgy can track spending for you."
         ) {
             VStack(spacing: 12) {
-                option("Connect with Plaid", detail: "Your real banks, through your Budgy relay", systemImage: "link") {
-                    showBankConnections = true
+                option("Connect a bank", detail: "Securely through Plaid. Your login goes to your bank, not Budgy.", systemImage: "building.columns", isWorking: working == .bank) {
+                    Task { await connectBank() }
                 }
-                option("Try the Demo Bank", detail: "Realistic sample accounts for testing", systemImage: "testtube.2", isWorking: isConnectingDemo) {
+                option("Try with demo data", detail: "Sample accounts to explore Budgy first", systemImage: "testtube.2", isWorking: working == .demo) {
                     Task {
-                        isConnectingDemo = true
+                        working = .demo
                         await sync.connectDemoBank(context: context)
-                        isConnectingDemo = false
+                        working = nil
                     }
                 }
+            }
+            .disabled(working != nil)
+
+            if let errorMessage {
+                Label(errorMessage, systemImage: "exclamationmark.circle.fill")
+                    .font(.subheadline)
+                    .foregroundStyle(.negative)
             }
 
             if !items.isEmpty {
@@ -442,15 +413,19 @@ private struct BankStep: View {
                 PrimaryButton(title: items.isEmpty ? "Skip for Now" : "Continue", action: onContinue)
             }
         }
-        .sheet(isPresented: $showBankConnections) {
-            NavigationStack {
-                BankConnectionsView()
-                    .toolbar {
-                        ToolbarItem(placement: .confirmationAction) {
-                            Button("Done", systemImage: "checkmark") { showBankConnections = false }
-                        }
-                    }
+    }
+
+    private func connectBank() async {
+        working = .bank
+        errorMessage = nil
+        defer { working = nil }
+        do {
+            let connected = try await sync.connectBank(investments: false, context: context) { url in
+                _ = try await webAuthenticationSession.authenticate(using: url, callbackURLScheme: "budgy")
             }
+            if connected == nil { errorMessage = "No bank was connected. You can try again or skip for now." }
+        } catch {
+            errorMessage = error.localizedDescription
         }
     }
 
@@ -496,6 +471,9 @@ private struct BudgetMonthStep: View {
                 }
             }
         }
+        // Only this step has text fields. (A tap gesture over the whole flow would swallow taps on
+        // UIKit controls such as the Sign in with Apple button.)
+        .dismissesKeyboardOnTap()
         .onAppear(perform: ensureSchedule)
     }
 
@@ -638,7 +616,7 @@ private struct DoneStep: View {
                     .scaleEffect(sealShown || reduceMotion ? 1 : 0.85)
                     .opacity(sealShown ? 1 : 0)
                 VStack(spacing: 8) {
-                    Text(accounts.currentUser.map { "You're all set, \($0.firstName)!" } ?? "You're all set!")
+                    Text(accounts.currentUser?.firstName.map { "You're all set, \($0)!" } ?? "You're all set!")
                         .font(.display(.largeTitle))
                         .multilineTextAlignment(.center)
                     if !hasMoney {

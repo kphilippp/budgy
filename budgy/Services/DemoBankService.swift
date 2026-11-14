@@ -1,15 +1,63 @@
 import Foundation
 
-/// What SyncService needs from a bank connection. Plaid (via your relay) and the Demo Bank both provide it.
+/// What SyncService needs from a bank feed. Only the Demo Bank uses this now: real banks sync
+/// through Budgy's server.
 protocol BankDataSource {
-    func accounts() async throws -> (accounts: [PlaidService.RemoteAccount], errors: [PlaidService.ItemError])
-    func syncTransactions(cursors: [String: String]) async throws -> [PlaidService.ItemSync]
+    func accounts() async throws -> (accounts: [BankFeed.RemoteAccount], errors: [BankFeed.ItemError])
+    func syncTransactions(cursors: [String: String]) async throws -> [BankFeed.ItemSync]
     func removeItem(_ itemID: String) async throws
 }
 
-extension PlaidService: BankDataSource {}
+/// The shapes a bank feed delivers (field names follow Plaid's).
+enum BankFeed {
+    struct LinkedItem: Sendable {
+        let item_id: String
+        let institution_name: String
+        let is_investments: Bool
+    }
 
-/// A fake bank that answers exactly like the Plaid relay would, so you can test the full
+    struct RemoteAccount: Sendable {
+        let item_id: String
+        let institution_name: String
+        let account_id: String
+        let name: String
+        let official_name: String?
+        let mask: String?
+        let type: String
+        let subtype: String?
+        let current: Double?
+        let available: Double?
+        let limit: Double?
+    }
+
+    struct ItemError: Sendable {
+        let item_id: String
+        let error: String
+    }
+
+    struct RemoteTransaction: Sendable {
+        let transaction_id: String
+        let account_id: String
+        let amount: Double
+        let date: String
+        let name: String
+        let merchant_name: String?
+        let pending: Bool
+        let category_primary: String
+        let category_detailed: String
+    }
+
+    struct ItemSync: Sendable {
+        let item_id: String
+        let added: [RemoteTransaction]
+        let modified: [RemoteTransaction]
+        let removed: [String]
+        let next_cursor: String
+        let error: String?
+    }
+}
+
+/// A fake bank that answers like a real bank feed, so you can try the full
 /// sync pipeline (categorizing, paycheck detection, subscription detection) in the simulator.
 ///
 /// Data is generated relative to today and is deterministic per day, so syncing again
@@ -22,7 +70,7 @@ struct DemoBankService: BankDataSource {
     static var isEnabled: Bool { UserDefaults.standard.bool(forKey: SettingsKeys.demoBankEnabled) }
 
     /// The "logins" the Demo Bank pretends you connected.
-    static let linkedItems: [PlaidService.LinkedItem] = [
+    static let linkedItems: [BankFeed.LinkedItem] = [
         .init(item_id: checkingItemID, institution_name: "Wells Fargo (Demo)", is_investments: false),
         .init(item_id: cardItemID, institution_name: "Capital One (Demo)", is_investments: false),
         .init(item_id: investmentsItemID, institution_name: "Charles Schwab (Demo)", is_investments: true)
@@ -42,9 +90,9 @@ struct DemoBankService: BankDataSource {
 
     // MARK: BankDataSource
 
-    func accounts() async throws -> (accounts: [PlaidService.RemoteAccount], errors: [PlaidService.ItemError]) {
+    func accounts() async throws -> (accounts: [BankFeed.RemoteAccount], errors: [BankFeed.ItemError]) {
         try await Task.sleep(for: .milliseconds(400)) // feel like a network call
-        let accounts: [PlaidService.RemoteAccount] = [
+        let accounts: [BankFeed.RemoteAccount] = [
             .init(item_id: Self.checkingItemID, institution_name: "Wells Fargo (Demo)", account_id: Self.checkingID,
                   name: "Everyday Checking", official_name: nil, mask: "0042", type: "depository", subtype: "checking",
                   current: 2_148.66, available: 2_148.66, limit: nil),
@@ -64,7 +112,7 @@ struct DemoBankService: BankDataSource {
         return (accounts, [])
     }
 
-    func syncTransactions(cursors: [String: String]) async throws -> [PlaidService.ItemSync] {
+    func syncTransactions(cursors: [String: String]) async throws -> [BankFeed.ItemSync] {
         try await Task.sleep(for: .milliseconds(600))
         let today = Calendar.current.startOfDay(for: .now)
         let all = Self.generate(through: today)
@@ -75,7 +123,7 @@ struct DemoBankService: BankDataSource {
             // The cursor is the last day already delivered; only send newer days.
             let cursor = cursors[itemID] ?? ""
             let added = all.filter { accountIDs.contains($0.account_id) && (cursor.isEmpty || $0.date > cursor) }
-            return PlaidService.ItemSync(item_id: itemID, added: added, modified: [], removed: [], next_cursor: todayString, error: nil)
+            return BankFeed.ItemSync(item_id: itemID, added: added, modified: [], removed: [], next_cursor: todayString, error: nil)
         }
     }
 
@@ -129,9 +177,9 @@ struct DemoBankService: BankDataSource {
     ]
 
     /// Every transaction from ~120 days ago through `today`.
-    static func generate(through today: Date) -> [PlaidService.RemoteTransaction] {
+    static func generate(through today: Date) -> [BankFeed.RemoteTransaction] {
         let calendar = Calendar.current
-        var result: [PlaidService.RemoteTransaction] = []
+        var result: [BankFeed.RemoteTransaction] = []
 
         func add(_ id: String, _ date: Date, _ name: String, _ merchant: String?, _ amount: Double, _ account: String, _ primary: String, _ detailed: String) {
             let day = formatter.string(from: date)

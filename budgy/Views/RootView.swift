@@ -47,6 +47,9 @@ struct RootView: View {
             if !accounts.hasCompletedOnboarding {
                 OnboardingView()
                     .transition(.opacity)
+            } else if !accounts.isSignedIn || accounts.isFinishingSetup {
+                SignInView()
+                    .transition(.opacity)
             } else {
             TabView(selection: $navigation.selectedTab) {
                 Tab("Today", systemImage: "sun.horizon", value: .home) {
@@ -79,6 +82,7 @@ struct RootView: View {
         }
         .animation(Motion.gentle, value: lock.isUnlocked)
         .animation(Motion.gentle, value: accounts.hasCompletedOnboarding)
+        .animation(Motion.gentle, value: accounts.isSignedIn && !accounts.isFinishingSetup)
         // Mineral ink instead of pure black/white; `.secondary` and `.tertiary` derive from it.
         .foregroundStyle(.ink)
         .tint(theme.color)

@@ -5,13 +5,16 @@ import OSLog
 
 private let syncLog = Logger(subsystem: "com.kevinphilip.budgy", category: "Sync")
 
-/// Pulls balances and transactions from Plaid (via your relay) into SwiftData,
-/// then categorizes, matches recurring charges, and detects new subscriptions.
+/// Keeps bank data current. Real banks sync through Budgy's server (which talks to Plaid); the
+/// Demo Bank runs on this iPhone. Either way, new transactions are categorized, matched to
+/// recurring charges, and checked for new subscriptions here.
 @Observable
 final class SyncService {
     var isSyncing = false
     var lastError: String?
     var lastSynced: Date? = UserDefaults.standard.object(forKey: SettingsKeys.lastSync) as? Date
+    /// Budgy's server; set by the app at launch.
+    @ObservationIgnored var api: APIClient?
 
     private static let dateFormatter: DateFormatter = {
         let formatter = DateFormatter()
@@ -24,7 +27,7 @@ final class SyncService {
     // MARK: Linking
 
     /// Records a newly linked bank login, then syncs it.
-    func registerLinkedItems(_ items: [PlaidService.LinkedItem], context: ModelContext) async {
+    func registerLinkedItems(_ items: [BankFeed.LinkedItem], context: ModelContext) async {
         let existing = (try? context.fetch(FetchDescriptor<PlaidItem>())) ?? []
         for item in items where !existing.contains(where: { $0.itemID == item.item_id }) {
             context.insert(PlaidItem(itemID: item.item_id, institutionName: item.institution_name, isInvestments: item.is_investments))
@@ -33,9 +36,47 @@ final class SyncService {
         await sync(context: context)
     }
 
-    /// The bank connection to sync from: the Demo Bank while it's connected, otherwise your Plaid relay.
+    /// Records banks the server says are now connected to this account.
+    func registerServerItems(_ items: [APIClient.LinkedItem], context: ModelContext) async {
+        await registerLinkedItems(
+            items.map { BankFeed.LinkedItem(item_id: $0.id, institution_name: $0.institutionName, is_investments: $0.isInvestments) },
+            context: context
+        )
+    }
+
+    /// Connects a bank with Plaid Hosted Link. `authenticate` shows Plaid's page in a secure browser
+    /// sheet and returns when Plaid sends the user back to budgy:// (or the sheet is closed).
+    /// Returns the names of the banks connected, or nil if nothing was connected.
+    func connectBank(
+        investments: Bool,
+        reconnecting itemID: String? = nil,
+        context: ModelContext,
+        authenticate: (URL) async throws -> Void
+    ) async throws -> [String]? {
+        guard let api else { throw APIError.signedOut }
+        let session = try await api.createLink(investments: investments, itemID: itemID)
+        guard let url = URL(string: session.hostedLinkUrl) else { throw APIError.unexpectedResponse }
+        // Closing the sheet early doesn't mean nothing happened, so ask the server either way.
+        try? await authenticate(url)
+        let result = try await api.completeLink(session.linkToken)
+        if result.reconnected {
+            items(context).first { $0.itemID == itemID }?.lastError = ""
+            try? context.save()
+            await sync(context: context)
+            return items(context).filter { $0.itemID == itemID }.map(\.institutionName)
+        }
+        guard !result.items.isEmpty else { return nil }
+        await registerServerItems(result.items, context: context)
+        return result.items.map(\.institutionName)
+    }
+
+    private func items(_ context: ModelContext) -> [PlaidItem] {
+        (try? context.fetch(FetchDescriptor<PlaidItem>())) ?? []
+    }
+
+    /// The bank feed that runs on this iPhone: only the Demo Bank. Real banks sync on the server.
     static var dataSource: BankDataSource? {
-        DemoBankService.isEnabled ? DemoBankService() : PlaidService.configured
+        DemoBankService.isEnabled ? DemoBankService() : nil
     }
 
     // MARK: Demo Bank
@@ -79,9 +120,9 @@ final class SyncService {
             disconnectDemoBank(context: context)
             return
         }
-        guard let service = PlaidService.configured else { return }
+        guard let api else { return }
         do {
-            try await service.removeItem(item.itemID)
+            try await api.removeItem(item.itemID)
             // Keep history but detach the accounts so they become manual.
             let accounts = (try? context.fetch(FetchDescriptor<Account>())) ?? []
             for account in accounts where account.plaidItemID == item.itemID {
@@ -100,6 +141,7 @@ final class SyncService {
     func sync(context: ModelContext) async {
         guard !isSyncing else { return }
         guard let service = Self.dataSource else {
+            await refreshServerBanks()
             Self.performHousekeeping(context: context)
             return
         }
@@ -124,6 +166,25 @@ final class SyncService {
             syncLog.error("\(item.institutionName, privacy: .public): \(item.lastError, privacy: .public)")
         }
         Self.performHousekeeping(context: context)
+    }
+
+    /// Asks the server to fetch new data from the user's banks. (Bringing that data onto this
+    /// iPhone is the server sync's job.)
+    private func refreshServerBanks() async {
+        guard let api, api.isSignedIn else { return }
+        isSyncing = true
+        lastError = nil
+        defer { isSyncing = false }
+        do {
+            try await api.refreshBanks()
+            lastSynced = .now
+            UserDefaults.standard.set(Date.now, forKey: SettingsKeys.lastSync)
+        } catch APIError.offline {
+            // Quietly try again later.
+        } catch {
+            syncLog.error("Bank refresh failed: \(String(describing: error), privacy: .public)")
+            lastError = error.localizedDescription
+        }
     }
 
     private func syncAccounts(service: BankDataSource, context: ModelContext) async throws {
@@ -262,7 +323,7 @@ final class SyncService {
         context.insert(schedule)
     }
 
-    private static func kind(for account: PlaidService.RemoteAccount) -> AccountKind {
+    private static func kind(for account: BankFeed.RemoteAccount) -> AccountKind {
         let subtype = (account.subtype ?? "").lowercased()
         switch account.type {
         case "depository":

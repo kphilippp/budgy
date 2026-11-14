@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Budgy's server. Set BUDGY_API_BASE_URL per configuration in the project's build settings. -->
+	<key>BudgyAPIBaseURL</key>
+	<string>$(BUDGY_API_BASE_URL)</string>
+	<!-- Debug builds can switch to this server in Settings → Developer. -->
+	<key>BudgyDevAPIBaseURL</key>
+	<string>$(BUDGY_DEV_API_BASE_URL)</string>
+</dict>
+</plist>

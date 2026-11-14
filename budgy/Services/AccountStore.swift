@@ -1,93 +1,112 @@
 import Foundation
+import AuthenticationServices
 import CryptoKit
 import Observation
 import SwiftData
 
 /// The signed-in Budgy user.
 struct UserProfile: Codable, Equatable {
+    /// Budgy's account ID on the server.
+    var id: String
+    /// Apple's stable identifier for this person (the same on every Budgy server).
+    var appleUserID: String
     var name: String
     var email: String
-    var isTestAccount: Bool
     var createdAt: Date
+    /// Debug builds only: a local profile for screenshots that never talks to the server.
+    var isLocalDemo = false
 
-    var firstName: String { name.split(separator: " ").first.map(String.init) ?? name }
+    var firstName: String? {
+        name.split(separator: " ").first.map(String.init)
+    }
+
+    /// What to call this person when Apple didn't share a name.
+    var displayName: String { name.isEmpty ? "Your Budgy account" : name }
 }
 
-/// Budgy accounts. For now these live only on this iPhone: the profile in UserDefaults and a
-/// salted, hashed password in the Keychain. Swap this for a server or Sign in with Apple later
-/// without changing the screens that use it.
+/// Signing in with Apple, the server session, signing out, and deleting the account.
 @Observable
 final class AccountStore {
     private(set) var currentUser: UserProfile?
     private(set) var hasCompletedOnboarding: Bool
+    /// True while first-run setup (saving data, moving banks) runs right after signing in, so the
+    /// sign-in screen stays up until it's done.
+    var isFinishingSetup = false
+    @ObservationIgnored let api = APIClient()
 
-    static let testAccountEmail = "test@budgy.app"
+    var isSignedIn: Bool { currentUser != nil }
 
     private enum Keys {
         static let profile = "signedInUser"
         static let onboarding = "hasCompletedOnboarding"
-        static func credential(_ email: String) -> String { "account.\(email)" }
     }
 
     enum AccountError: LocalizedError {
-        case invalidEmail, weakPassword, missingName, accountExists, wrongCredentials
+        case appleSignInFailed
 
         var errorDescription: String? {
             switch self {
-            case .invalidEmail: "Enter a valid email address."
-            case .weakPassword: "Use at least 8 characters for your password."
-            case .missingName: "Enter your name."
-            case .accountExists: "An account with that email already exists on this iPhone. Sign in instead."
-            case .wrongCredentials: "That email and password don't match an account on this iPhone."
+            case .appleSignInFailed: "Sign in with Apple didn't finish. Please try again."
             }
         }
-    }
-
-    private struct Credential: Codable {
-        var name: String
-        var salt: Data
-        var hash: Data
-        var createdAt: Date
     }
 
     init() {
         let defaults = UserDefaults.standard
         hasCompletedOnboarding = defaults.bool(forKey: Keys.onboarding)
-        if let data = defaults.data(forKey: Keys.profile) {
-            currentUser = try? JSONDecoder().decode(UserProfile.self, from: data)
+        if let data = defaults.data(forKey: Keys.profile), let user = try? JSONDecoder().decode(UserProfile.self, from: data),
+           api.isSignedIn || user.isLocalDemo {
+            currentUser = user
         }
+        Self.removePreAccountLeftovers()
+        api.onSessionEnded = { [weak self] in self?.setUser(nil) }
     }
 
-    // MARK: Sign up / sign in
+    // MARK: Sign in with Apple
 
-    func signUp(name: String, email: String, password: String) throws {
-        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let email = normalize(email)
-        guard !name.isEmpty else { throw AccountError.missingName }
-        guard isValidEmail(email) else { throw AccountError.invalidEmail }
-        guard password.count >= 8 else { throw AccountError.weakPassword }
-        guard loadCredential(email) == nil else { throw AccountError.accountExists }
-
-        let salt = Data((0..<16).map { _ in UInt8.random(in: .min ... .max) })
-        let credential = Credential(name: name, salt: salt, hash: Self.hash(password, salt: salt), createdAt: .now)
-        if let data = try? JSONEncoder().encode(credential) {
-            Keychain.save(data.base64EncodedString(), for: Keys.credential(email))
-        }
-        setUser(UserProfile(name: name, email: email, isTestAccount: false, createdAt: credential.createdAt))
+    /// A fresh random nonce for one Sign in with Apple request. Apple gets its SHA-256; the server
+    /// gets the raw value and checks they match, so a stolen identity token can't be replayed.
+    static func makeNonce() -> String {
+        Data((0..<32).map { _ in UInt8.random(in: .min ... .max) }).base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
     }
 
-    func signIn(email: String, password: String) throws {
-        let email = normalize(email)
-        guard let credential = loadCredential(email),
-              Self.hash(password, salt: credential.salt) == credential.hash else {
-            throw AccountError.wrongCredentials
-        }
-        setUser(UserProfile(name: credential.name, email: email, isTestAccount: false, createdAt: credential.createdAt))
+    static func sha256(_ text: String) -> String {
+        SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
-    /// A throwaway account for testing; delete it from Settings → Account.
-    func signInWithTestAccount() {
-        setUser(UserProfile(name: "Test User", email: Self.testAccountEmail, isTestAccount: true, createdAt: .now))
+    /// Signs in (or creates the account) with a Sign in with Apple result. Returns whether this is
+    /// a brand-new Budgy account.
+    @discardableResult
+    func signIn(with credential: ASAuthorizationAppleIDCredential, rawNonce: String) async throws -> Bool {
+        guard let tokenData = credential.identityToken, let identityToken = String(data: tokenData, encoding: .utf8) else {
+            throw AccountError.appleSignInFailed
+        }
+        let code = credential.authorizationCode.flatMap { String(data: $0, encoding: .utf8) }
+        let name = credential.fullName.map { PersonNameComponentsFormatter.localizedString(from: $0, style: .default) }
+        let response = try await api.signInWithApple(
+            identityToken: identityToken,
+            authorizationCode: code,
+            rawNonce: rawNonce,
+            fullName: name?.isEmpty == false ? name : nil
+        )
+        setUser(UserProfile(
+            id: response.user.id,
+            appleUserID: credential.user,
+            name: response.user.name,
+            email: response.user.email ?? credential.email ?? "",
+            createdAt: Date(timeIntervalSince1970: TimeInterval(response.user.createdAt) / 1000)
+        ))
+        return response.isNewUser ?? false
+    }
+
+    /// Signs out if the person stopped using Sign in with Apple with Budgy (in Settings → Apple ID).
+    func checkAppleCredential() async {
+        guard let user = currentUser, !user.isLocalDemo else { return }
+        let state = try? await ASAuthorizationAppleIDProvider().credentialState(forUserID: user.appleUserID)
+        if state == .revoked || state == .notFound {
+            await signOut()
+        }
     }
 
     func completeOnboarding() {
@@ -95,27 +114,41 @@ final class AccountStore {
         UserDefaults.standard.set(true, forKey: Keys.onboarding)
     }
 
-    /// Signs out and returns to the welcome screen. Your data stays on this iPhone.
-    func signOut() {
+    /// Signs out of this iPhone. Budgy's data stays on the phone for when you sign back in; if
+    /// someone else signs in instead, it's erased first.
+    func signOut() async {
+        await api.signOut()
+        setUser(nil)
+    }
+
+    /// Deletes the Budgy account: disconnects every bank, deletes everything on the server, stops
+    /// Sign in with Apple for Budgy, then erases this iPhone's copy.
+    func deleteAccount(context: ModelContext, sync: SyncService) async throws {
+        if currentUser?.isLocalDemo != true {
+            try await api.deleteAccount()
+        }
+        AccountSetup.eraseLocalData(context: context, sync: sync)
+        AccountSetup.forgetDevice()
+        api.clearSession()
         setUser(nil)
         hasCompletedOnboarding = false
         UserDefaults.standard.set(false, forKey: Keys.onboarding)
     }
 
-    /// Deletes the account and everything Budgy has stored on this iPhone.
-    func deleteAccount(context: ModelContext, sync: SyncService) {
-        if let email = currentUser?.email {
-            Keychain.save("", for: Keys.credential(email))
-        }
-        sync.disconnectDemoBank(context: context)
-        for model in BudgySchema.models {
-            try? context.delete(model: model)
-        }
-        try? context.save()
-        SampleData.ensureDefaultCategories(context: context)
-        SyncService.performHousekeeping(context: context)
-        signOut()
+    #if DEBUG
+    /// A local profile for screenshots and design review (`-BudgyDemo YES`); never talks to the server.
+    func useLocalDemoProfile() {
+        setUser(UserProfile(id: "local-demo", appleUserID: "local-demo", name: "Alex Rivera", email: "", createdAt: .now, isLocalDemo: true))
     }
+
+    /// Switches between the production and dev servers. Signs out, since sessions belong to one server.
+    func switchServer(toDev useDev: Bool) async {
+        await api.signOut()
+        ServerConfig.usesDevServer = useDev
+        api.reloadSession()
+        setUser(nil)
+    }
+    #endif
 
     // MARK: Helpers
 
@@ -128,26 +161,19 @@ final class AccountStore {
         }
     }
 
-    private func loadCredential(_ email: String) -> Credential? {
-        guard let stored = Keychain.read(Keys.credential(email)), !stored.isEmpty,
-              let data = Data(base64Encoded: stored) else { return nil }
-        return try? JSONDecoder().decode(Credential.self, from: data)
-    }
-
-    private func normalize(_ email: String) -> String {
-        email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    }
-
-    private func isValidEmail(_ email: String) -> Bool {
-        email.wholeMatch(of: /[^@\s]+@[^@\s]+\.[^@\s]+/) != nil
-    }
-
-    /// Salted SHA-256, stretched with repeated rounds so stolen hashes are slow to guess.
-    private static func hash(_ password: String, salt: Data) -> Data {
-        var digest = Data(SHA256.hash(data: salt + Data(password.utf8)))
-        for _ in 0..<10_000 {
-            digest = Data(SHA256.hash(data: digest + salt))
+    /// Before accounts lived on the server, Budgy kept a local password hash in the Keychain and a
+    /// relay server URL and token in settings. None of that is used anymore.
+    private static func removePreAccountLeftovers() {
+        let defaults = UserDefaults.standard
+        guard !defaults.bool(forKey: "removedPreAccountLeftovers") else { return }
+        struct LegacyProfile: Decodable { let email: String }
+        if let data = defaults.data(forKey: Keys.profile), let legacy = try? JSONDecoder().decode(LegacyProfile.self, from: data),
+           (try? JSONDecoder().decode(UserProfile.self, from: data)) == nil {
+            Keychain.delete("account.\(legacy.email)")
+            defaults.removeObject(forKey: Keys.profile)
         }
-        return digest
+        Keychain.delete("plaidAppToken")
+        defaults.removeObject(forKey: "plaidServerURL")
+        defaults.set(true, forKey: "removedPreAccountLeftovers")
     }
 }

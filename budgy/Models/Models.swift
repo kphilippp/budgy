@@ -404,7 +404,7 @@ final class PaySchedule {
 
 // MARK: - PlaidItem
 
-/// One bank login connected through Plaid. The access token lives on your relay server, not here.
+/// One bank login connected through Plaid. Its access token lives (encrypted) on Budgy's server, never here.
 @Model
 final class PlaidItem {
     var itemID: String = ""

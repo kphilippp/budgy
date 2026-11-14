@@ -23,10 +23,13 @@ struct SettingsView: View {
                     }
                     PreferencesSection()
                     DataSection()
+                    #if DEBUG
+                    DeveloperSection()
+                    #endif
                     Section {
                         LabeledContent("Version", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0")
                     } footer: {
-                        Text("Budgy keeps your data on this iPhone. Bank data passes through your own relay server; the Advisor runs on Apple's on-device model.")
+                        Text("Your budget is saved to your Budgy account, so it's safe if you lose your iPhone. Banks connect through Plaid, and the Advisor runs on Apple's on-device model. No ads, no tracking, and your data is never sold.")
                     }
                 }
                 .budgyRows()
@@ -193,59 +196,19 @@ private struct PayScheduleForm: View {
 struct BankConnectionsView: View {
     @Environment(\.modelContext) private var context
     @Environment(SyncService.self) private var sync
+    @Environment(AccountStore.self) private var accounts
     @Environment(\.webAuthenticationSession) private var webAuthenticationSession
-    @Query private var items: [PlaidItem]
-
-    @AppStorage(SettingsKeys.serverURL) private var serverURL = ""
+    @Query(sort: \PlaidItem.institutionName) private var items: [PlaidItem]
     @AppStorage(SettingsKeys.demoBankEnabled) private var demoBankEnabled = false
-    @State private var appToken = Keychain.read(SettingsKeys.appToken) ?? ""
     @State private var status: String?
     @State private var isWorking = false
+
+    private var banks: [PlaidItem] { items.filter { !$0.itemID.hasPrefix("demo-") } }
+    private var canConnect: Bool { accounts.currentUser.map { !$0.isLocalDemo } ?? false }
 
     var body: some View {
         Form {
             Group {
-                Section {
-                    if demoBankEnabled {
-                        Button("Disconnect Demo Bank", systemImage: "xmark.circle", role: .destructive) {
-                            sync.disconnectDemoBank(context: context)
-                            status = "Demo Bank disconnected."
-                        }
-                    } else {
-                        Button {
-                            Task {
-                                isWorking = true
-                                status = "Connecting to Demo Bank…"
-                                await sync.connectDemoBank(context: context)
-                                isWorking = false
-                                status = sync.lastError.map { "❌ \($0)" } ?? "✅ Connected Wells Fargo, Capital One, and Charles Schwab (demo). Review recurring charges in Budget → Bills & Subscriptions, and sort the rest in the Sort tab."
-                            }
-                        } label: {
-                            Label("Connect Demo Bank", systemImage: "testtube.2")
-                        }
-                        .disabled(isWorking)
-                    }
-                } header: {
-                    Text("Testing")
-                } footer: {
-                    Text("Pretends you linked a checking, savings, and credit card account plus Schwab retirement accounts, with 4 months of paychecks, bills, and subscriptions. Uses the same sync, categorizing, and subscription detection as a real bank. Replaces the sample data.")
-                }
-
-                Section {
-                    TextField("https://budgy-relay.you.workers.dev", text: $serverURL)
-                        .keyboardType(.URL)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                    SecureField("App token", text: $appToken)
-                        .onChange(of: appToken) { _, value in Keychain.save(value, for: SettingsKeys.appToken) }
-                    Button("Test Connection") { Task { await test() } }
-                        .disabled(serverURL.isEmpty || appToken.isEmpty || isWorking)
-                } header: {
-                    Text("Relay Server")
-                } footer: {
-                    Text("Your Plaid keys live on your own Cloudflare Worker. See Server/README.md in the project for the 10-minute setup.")
-                }
-
                 Section {
                     Button {
                         Task { await connect(investments: false) }
@@ -255,43 +218,34 @@ struct BankConnectionsView: View {
                     Button {
                         Task { await connect(investments: true) }
                     } label: {
-                        Label("Connect Schwab / Investments", systemImage: "chart.line.uptrend.xyaxis")
+                        Label("Connect Investments", systemImage: "chart.line.uptrend.xyaxis")
                     }
                 } footer: {
-                    Text("Each connected login is one Plaid \"item\" (about $0.30–0.60/month in production, free on the Trial plan).")
+                    Text("Budgy connects through Plaid. Your bank login goes to your bank, never to Budgy.")
                 }
-                .disabled(PlaidService.configured == nil || isWorking || demoBankEnabled)
+                .disabled(!canConnect || isWorking || demoBankEnabled)
 
                 if let status {
                     Section { Text(status).font(.subheadline) }
                 }
 
-                if !items.isEmpty {
+                if !banks.isEmpty {
                     Section {
-                        ForEach(items) { item in
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(item.institutionName).font(.headline)
-                                if !item.lastError.isEmpty {
-                                    Text(item.lastError).font(.caption).foregroundStyle(.clay)
-                                } else if let synced = item.lastSynced {
-                                    Text("Synced \(synced.formatted(.relative(presentation: .named)))").font(.caption).foregroundStyle(.secondary)
-                                } else {
-                                    Text(item.isInvestments ? "Investments" : "Waiting for first sync").font(.caption).foregroundStyle(.secondary)
+                        ForEach(banks) { item in
+                            bankRow(item)
+                                .swipeActions {
+                                    Button("Disconnect", role: .destructive) {
+                                        Task { await sync.disconnect(item, context: context) }
+                                    }
                                 }
-                            }
-                            .swipeActions {
-                                Button("Disconnect", role: .destructive) {
-                                    Task { await sync.disconnect(item, context: context) }
-                                }
-                            }
                         }
                         Button {
                             Task { await sync.sync(context: context) }
                         } label: {
                             if sync.isSyncing {
-                                HStack { ProgressView(); Text("Syncing…") }
+                                HStack { ProgressView(); Text("Refreshing…") }
                             } else {
-                                Label("Sync Now", systemImage: "arrow.clockwise")
+                                Label("Refresh Now", systemImage: "arrow.clockwise")
                             }
                         }
                         .disabled(sync.isSyncing)
@@ -299,11 +253,37 @@ struct BankConnectionsView: View {
                         Text("Connected")
                     } footer: {
                         if let error = sync.lastError {
-                            Text(error).foregroundStyle(.clay)
-                        } else if let last = sync.lastSynced {
-                            Text("Last synced \(last.formatted(.relative(presentation: .named))). Swipe to disconnect, which also stops Plaid billing for it.")
+                            Text(error).foregroundStyle(.negative)
+                        } else {
+                            Text("Swipe left on a bank to disconnect it. Its accounts and history stay in Budgy.")
                         }
                     }
+                }
+
+                Section {
+                    if demoBankEnabled {
+                        Button("Remove Demo Data", systemImage: "xmark.circle", role: .destructive) {
+                            sync.disconnectDemoBank(context: context)
+                            status = "Demo data removed."
+                        }
+                    } else {
+                        Button {
+                            Task {
+                                isWorking = true
+                                status = "Adding demo data…"
+                                await sync.connectDemoBank(context: context)
+                                isWorking = false
+                                status = sync.lastError ?? "Added demo checking, savings, card, and retirement accounts. Review recurring charges in Budget → Bills & Subscriptions, and sort the rest in the Sort tab."
+                            }
+                        } label: {
+                            Label("Try with Demo Data", systemImage: "testtube.2")
+                        }
+                        .disabled(isWorking)
+                    }
+                } header: {
+                    Text("Demo")
+                } footer: {
+                    Text("Sample checking, savings, credit card, and retirement accounts with four months of paychecks, bills, and subscriptions, so you can explore Budgy before connecting a bank. They stay on this iPhone.")
                 }
             }
             .budgyRows()
@@ -312,45 +292,44 @@ struct BankConnectionsView: View {
         .navigationTitle("Bank Connections")
     }
 
-    private func test() async {
-        guard let service = PlaidService.configured else {
-            status = "Enter an https:// server URL and your app token."
-            return
-        }
-        isWorking = true
-        defer { isWorking = false }
-        do {
-            let health = try await service.health()
-            status = health.ok ? "✅ Connected to your relay (\(health.env ?? "sandbox") mode)." : "The server responded but isn't healthy."
-        } catch {
-            status = "❌ \(error.localizedDescription)"
+    private func bankRow(_ item: PlaidItem) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.institutionName).font(.headline)
+                if !item.lastError.isEmpty {
+                    Text(item.lastError).font(.caption).foregroundStyle(.negative)
+                } else if let synced = item.lastSynced {
+                    Text("Updated \(synced.formatted(.relative(presentation: .named)))").font(.caption).foregroundStyle(.secondary)
+                } else {
+                    Text(item.isInvestments ? "Investments" : "Connected").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Spacer()
+            if !item.lastError.isEmpty {
+                Button("Reconnect") {
+                    Task { await connect(investments: item.isInvestments, reconnecting: item.itemID) }
+                }
+                .buttonStyle(.glass)
+                .disabled(isWorking)
+            }
         }
     }
 
-    private func connect(investments: Bool) async {
-        guard let service = PlaidService.configured else { return }
+    private func connect(investments: Bool, reconnecting itemID: String? = nil) async {
         isWorking = true
+        status = nil
         defer { isWorking = false }
         do {
-            let session = try await service.createLink(investments: investments)
-            guard let url = URL(string: session.hosted_link_url) else { throw PlaidService.ServiceError.server("Plaid didn't return a link URL.") }
-            // Plaid's Hosted Link runs in a secure system browser sheet and redirects to budgy:// when done.
-            // If you close the sheet yourself, the bank may still have been linked, so check either way.
-            do {
+            let connected = try await sync.connectBank(investments: investments, reconnecting: itemID, context: context) { url in
                 _ = try await webAuthenticationSession.authenticate(using: url, callbackURLScheme: "budgy")
-            } catch let error as ASWebAuthenticationSessionError where error.code == .canceledLogin {
-                // Fall through and ask Plaid whether the session finished.
             }
-            status = "Finishing up…"
-            let linked = try await service.completeLink(session)
-            if linked.isEmpty {
-                status = "No account was connected."
-                return
+            if let connected {
+                status = itemID == nil ? "Connected \(ListFormatter.localizedString(byJoining: connected))." : "Reconnected \(ListFormatter.localizedString(byJoining: connected))."
+            } else {
+                status = itemID == nil ? "No bank was connected." : "The bank wasn't reconnected. Try again when you're ready."
             }
-            await sync.registerLinkedItems(linked, context: context)
-            status = "✅ Connected \(linked.map(\.institution_name).joined(separator: ", "))."
         } catch {
-            status = "❌ \(error.localizedDescription)"
+            status = error.localizedDescription
         }
     }
 }
@@ -444,7 +423,7 @@ private struct DataSection: View {
                 .confirmationDialog("Erase everything in Budgy?", isPresented: $confirmErase, titleVisibility: .visible) {
                     Button("Erase All Data", role: .destructive) { eraseAll() }
                 } message: {
-                    Text("This deletes accounts, transactions, goals, and settings on this iPhone. Bank connections on your relay server are not removed.")
+                    Text("This deletes Budgy's data on this iPhone. Your account and bank connections stay as they are.")
                 }
         }
     }
@@ -467,47 +446,101 @@ private struct AccountSection: View {
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
     @State private var confirmDelete = false
+    @State private var isDeleting = false
+    @State private var deleteError: String?
 
     var body: some View {
         Section {
             if let user = accounts.currentUser {
                 HStack(spacing: 14) {
-                    // The initial on a pebble of the user's own: same shape every time for the same name.
-                    Text(String(user.firstName.prefix(1)).uppercased())
+                    // The initial on a pebble of the user's own: same shape every time for the same person.
+                    Text(String((user.firstName ?? "B").prefix(1)).uppercased())
                         .font(.display(.title2))
                         .foregroundStyle(.tint)
                         .frame(width: 52, height: 52)
-                        .background(Pebble(seed: user.email.stableHash).fill(.tint.opacity(0.16)))
+                        .background(Pebble(seed: user.appleUserID.stableHash).fill(.tint.opacity(0.16)))
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(user.name).font(.headline)
-                        Text(user.email).font(.subheadline).foregroundStyle(.secondary)
-                        if user.isTestAccount {
-                            Tag("Test account", color: .caution)
+                        Text(user.displayName).font(.headline)
+                        Text(user.email.isEmpty ? "Signed in with Apple" : user.email)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                        if user.isLocalDemo {
+                            Tag("Local demo", color: .caution)
                         }
                     }
                 }
                 .padding(.vertical, 4)
                 Button("Sign Out") {
                     dismiss()
-                    accounts.signOut()
+                    Task { await accounts.signOut() }
                 }
-                Button("Delete Account", role: .destructive) { confirmDelete = true }
-                    .confirmationDialog("Delete your Budgy account?", isPresented: $confirmDelete, titleVisibility: .visible) {
-                        Button("Delete Account and Data", role: .destructive) {
-                            dismiss()
-                            accounts.deleteAccount(context: context, sync: sync)
-                        }
-                    } message: {
-                        Text("This removes the account and all of Budgy's data on this iPhone. Banks connected through your relay stay connected there.")
+                .disabled(isDeleting)
+                Button(role: .destructive) {
+                    confirmDelete = true
+                } label: {
+                    if isDeleting {
+                        HStack(spacing: 10) { ProgressView(); Text("Deleting your account…") }
+                    } else {
+                        Text("Delete Account")
                     }
-            } else {
-                Button("Sign In or Create Account") {
-                    dismiss()
-                    accounts.signOut()
+                }
+                .disabled(isDeleting)
+                .confirmationDialog("Delete your Budgy account?", isPresented: $confirmDelete, titleVisibility: .visible) {
+                    Button("Delete Account", role: .destructive) {
+                        Task { await deleteAccount() }
+                    }
+                } message: {
+                    Text("This disconnects your banks, deletes everything Budgy has saved for you on its server and on this iPhone, and stops using your Apple ID with Budgy. It can't be undone.")
                 }
             }
         } header: {
             Text("Account")
+        } footer: {
+            if let deleteError {
+                Text(deleteError).foregroundStyle(.negative)
+            }
+        }
+    }
+
+    private func deleteAccount() async {
+        isDeleting = true
+        deleteError = nil
+        defer { isDeleting = false }
+        do {
+            try await accounts.deleteAccount(context: context, sync: sync)
+            dismiss()
+        } catch {
+            deleteError = error.localizedDescription
         }
     }
 }
+
+#if DEBUG
+// MARK: - Developer (Debug builds only)
+
+private struct DeveloperSection: View {
+    @Environment(AccountStore.self) private var accounts
+    @Environment(\.dismiss) private var dismiss
+    @State private var confirmSwitch = false
+
+    var body: some View {
+        let usesDev = ServerConfig.usesDevServer
+        Section {
+            LabeledContent("Server", value: ServerConfig.baseURL.host() ?? "")
+            Button(usesDev ? "Switch to Production Server" : "Switch to Dev Server") { confirmSwitch = true }
+                .confirmationDialog(usesDev ? "Switch to the production server?" : "Switch to the dev server?", isPresented: $confirmSwitch, titleVisibility: .visible) {
+                    Button(usesDev ? "Use Production" : "Use Dev") {
+                        dismiss()
+                        Task { await accounts.switchServer(toDev: !usesDev) }
+                    }
+                } message: {
+                    Text("Switching servers signs you out. Budgy's data on this iPhone stays, and none of it is saved to the dev server.")
+                }
+        } header: {
+            Text("Developer")
+        } footer: {
+            Text("Debug builds only. The dev server uses Plaid's sandbox: connect any bank with user_good and pass_good.")
+        }
+    }
+}
+#endif

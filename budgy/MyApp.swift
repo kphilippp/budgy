@@ -41,18 +41,19 @@ import UIKit
                 .environment(accounts)
                 .task {
                     let context = container.mainContext
+                    sync.api = accounts.api
                     SampleData.ensureDefaultCategories(context: context)
                     #if DEBUG
-                    // `-BudgyDemo YES` skips onboarding with the test account and Demo Bank (design review, screenshots).
+                    // `-BudgyDemo YES` skips onboarding with a local demo profile and the Demo Bank (design review, screenshots).
                     if UserDefaults.standard.bool(forKey: "BudgyDemo") && !accounts.hasCompletedOnboarding {
-                        accounts.signInWithTestAccount()
+                        accounts.useLocalDemoProfile()
                         await sync.connectDemoBank(context: context)
                         SyncService.performHousekeeping(context: context)
                         accounts.completeOnboarding()
                     }
                     #endif
                     await lock.unlock()
-                    await sync.sync(context: context)
+                    await refresh()
                 }
         }
         .modelContainer(container)
@@ -63,11 +64,22 @@ import UIKit
             case .active:
                 Task {
                     if !lock.isUnlocked { await lock.unlock() }
-                    await sync.sync(context: container.mainContext)
+                    await refresh()
                 }
             default:
                 break
             }
         }
+    }
+
+    /// On launch and whenever Budgy comes back: confirm the Apple ID still allows Budgy, finish any
+    /// setup a past launch couldn't, then refresh bank data.
+    private func refresh() async {
+        let context = container.mainContext
+        await accounts.checkAppleCredential()
+        if accounts.isSignedIn && !accounts.isFinishingSetup {
+            await AccountSetup.resume(api: accounts.api, context: context, sync: sync)
+        }
+        await sync.sync(context: context)
     }
 }

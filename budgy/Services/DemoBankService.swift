@@ -69,6 +69,15 @@ struct DemoBankService: BankDataSource {
 
     static var isEnabled: Bool { UserDefaults.standard.bool(forKey: SettingsKeys.demoBankEnabled) }
 
+    /// The last day each demo "bank" delivered, so a sync only adds newer days.
+    static func cursor(for itemID: String) -> String {
+        UserDefaults.standard.string(forKey: "demoBankCursor.\(itemID)") ?? ""
+    }
+
+    static func setCursor(_ cursor: String, for itemID: String) {
+        UserDefaults.standard.set(cursor.isEmpty ? nil : cursor, forKey: "demoBankCursor.\(itemID)")
+    }
+
     /// The "logins" the Demo Bank pretends you connected.
     static let linkedItems: [BankFeed.LinkedItem] = [
         .init(item_id: checkingItemID, institution_name: "Wells Fargo (Demo)", is_investments: false),

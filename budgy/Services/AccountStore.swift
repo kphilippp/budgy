@@ -57,6 +57,9 @@ final class AccountStore {
         if let data = defaults.data(forKey: Keys.profile), let user = try? JSONDecoder().decode(UserProfile.self, from: data),
            api.isSignedIn || user.isLocalDemo {
             currentUser = user
+        } else {
+            // Keychain items outlive the app, so a reinstall can find an old session: start signed out.
+            api.clearSession()
         }
         Self.removePreAccountLeftovers()
         api.onSessionEnded = { [weak self] in self?.setUser(nil) }
@@ -139,6 +142,19 @@ final class AccountStore {
     /// A local profile for screenshots and design review (`-BudgyDemo YES`); never talks to the server.
     func useLocalDemoProfile() {
         setUser(UserProfile(id: "local-demo", appleUserID: "local-demo", name: "Alex Rivera", email: "", createdAt: .now, isLocalDemo: true))
+    }
+
+    /// Signs in to the dev server as a named test user (simulators can't always use Sign in with
+    /// Apple). Returns whether the account is new.
+    @discardableResult
+    func signInForTesting(name: String, secret: String) async throws -> Bool {
+        precondition(ServerConfig.usesDevServer, "Test sign-in only exists on the dev server")
+        let response = try await api.devLogin(secret: secret, name: name)
+        setUser(UserProfile(
+            id: response.user.id, appleUserID: "dev:\(name)", name: response.user.name, email: response.user.email ?? "",
+            createdAt: Date(timeIntervalSince1970: TimeInterval(response.user.createdAt) / 1000)
+        ))
+        return response.isNewUser ?? false
     }
 
     /// Switches between the production and dev servers. Signs out, since sessions belong to one server.

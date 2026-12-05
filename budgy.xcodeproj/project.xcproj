@@ -34,8 +34,7 @@
       "build-settings": {
         "ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES": "AppIcon-Midnight AppIcon-Sunset AppIcon-Ocean AppIcon-Mono",
         "ASSETCATALOG_COMPILER_APPICON_NAME": "AppIcon",
-        "BUDGY_API_BASE_URL[config=Debug]": "https://budgy.thebudgyapp.workers.dev",
-        "BUDGY_API_BASE_URL[config=Release]": "https://budgy.thebudgyapp.workers.dev",
+        "BUDGY_API_BASE_URL": "https://budgy.thebudgyapp.workers.dev",
         "BUDGY_DEV_API_BASE_URL": "https://budgy-dev.thebudgyapp.workers.dev",
         "CODE_SIGN_ENTITLEMENTS": "Config/budgy.entitlements",
         "CODE_SIGN_STYLE": "Automatic",

@@ -39,13 +39,24 @@ enum AccountSetup {
         if isNewUser && ServerConfig.isProduction {
             defaults.set(true, forKey: Keys.pendingUpload)
         }
+        SyncEngine.startFresh(userID: user.id, context: context)
+    }
+
+    /// True until this iPhone's earlier data has been saved to a new account. Syncing waits for
+    /// it, because the first sync makes this iPhone match the account.
+    static var isUploadPending: Bool {
+        UserDefaults.standard.bool(forKey: Keys.pendingUpload)
     }
 
     /// Finishes any setup still pending. Safe to call on every launch. Returns a message to show
     /// if something failed; being offline isn't a failure (it just tries again later).
+    private static var isRunning = false
+
     @discardableResult
     static func resume(api: APIClient, context: ModelContext, sync: SyncService, onStep: ((Step) -> Void)? = nil) async -> String? {
-        guard api.isSignedIn else { return nil }
+        guard api.isSignedIn, !isRunning else { return nil }
+        isRunning = true
+        defer { isRunning = false }
         let defaults = UserDefaults.standard
         do {
             if defaults.bool(forKey: Keys.pendingUpload) {
@@ -101,10 +112,14 @@ enum AccountSetup {
     /// Erases Budgy's data on this iPhone (the account and server copy are untouched).
     static func eraseLocalData(context: ModelContext, sync: SyncService) {
         sync.disconnectDemoBank(context: context)
+        try? context.save()
+        // Written as the sync author, so the erase is never pushed as deletions.
+        context.author = SyncEngine.author
         for model in BudgySchema.models {
             try? context.delete(model: model)
         }
         try? context.save()
+        context.author = nil
         SampleData.ensureDefaultCategories(context: context)
         SyncService.performHousekeeping(context: context)
     }
@@ -117,6 +132,7 @@ enum AccountSetup {
         where key.hasPrefix(Keys.pendingUploadPrefix) || key.hasPrefix(Keys.legacyClaimPrefix) || key.hasPrefix(Keys.legacyClaimFirstTriedPrefix) {
             defaults.removeObject(forKey: key)
         }
+        SyncEngine.forgetAll()
     }
 }
 
@@ -129,39 +145,30 @@ struct PushBody<Row: Encodable>: Encodable {
 /// Sample data and the Demo Bank stay on the phone.
 @MainActor
 enum LocalDataUpload {
-    private static let rowsPerRequest = 500
-
     static func run(api: APIClient, context: ModelContext) async throws {
         let now = Date.now.epochMilliseconds
         func all<Model: PersistentModel>(_ type: Model.Type) -> [Model] { (try? context.fetch(FetchDescriptor<Model>())) ?? [] }
 
-        let accounts = all(Account.self).filter { !$0.isSample && !$0.plaidItemID.hasPrefix("demo-") }
-        let accountIDs = Set(accounts.map(\.id))
-        let transactions = all(Transaction.self).filter {
-            !$0.isSample && !$0.plaidTransactionID.hasPrefix("demo-") && ($0.account.map { accountIDs.contains($0.id) } ?? true)
-        }
-        let recurring = all(RecurringItem.self).filter { item in
-            guard !item.isSample else { return false }
-            let linked = item.transactions ?? []
-            return linked.isEmpty || linked.contains { !$0.plaidTransactionID.hasPrefix("demo-") }
-        }
+        let accounts = all(Account.self).filter(\.isSynced)
+        let transactions = all(Transaction.self).filter(\.isSynced)
+        let recurring = all(RecurringItem.self).filter(\.isSynced)
 
-        try await push(api, "categories", all(Category.self).filter { !$0.isSample }.map { $0.syncRow(updatedAt: now) })
+        try await push(api, "categories", all(Category.self).filter(\.isSynced).map { $0.syncRow(updatedAt: now) })
 
         // If the server already knows one of these accounts (by its Plaid ID), adopt the server's ID
         // before anything else refers to it.
         let remaps = try await push(api, "accounts", accounts.map { $0.syncRow(updatedAt: now) })
         for remap in remaps where remap.table == "accounts" {
-            if let account = accounts.first(where: { $0.id.uuidString == remap.from }), let id = UUID(uuidString: remap.to) {
+            if let account = accounts.first(where: { $0.id.syncID == remap.from.lowercased() }), let id = UUID(uuidString: remap.to) {
                 account.id = id
             }
         }
         try? context.save()
 
         try await push(api, "recurring_items", recurring.map { $0.syncRow(updatedAt: now) })
-        try await push(api, "goals", all(Goal.self).filter { !$0.isSample }.map { $0.syncRow(updatedAt: now) })
-        try await push(api, "pay_schedules", all(PaySchedule.self).filter { !$0.isSample }.map { $0.syncRow(updatedAt: now) })
-        try await push(api, "merchant_rules", all(MerchantRule.self).filter { !$0.merchantKey.isEmpty }.map { $0.syncRow(updatedAt: now) })
+        try await push(api, "goals", all(Goal.self).filter(\.isSynced).map { $0.syncRow(updatedAt: now) })
+        try await push(api, "pay_schedules", all(PaySchedule.self).filter(\.isSynced).map { $0.syncRow(updatedAt: now) })
+        try await push(api, "merchant_rules", all(MerchantRule.self).filter(\.isSynced).map { $0.syncRow(updatedAt: now) })
         try await push(api, "balance_snapshots", accounts.flatMap { account in
             (account.snapshots ?? []).map { $0.syncRow(accountID: account.id, updatedAt: now) }
         })
@@ -171,14 +178,6 @@ enum LocalDataUpload {
 
     @discardableResult
     private static func push<Row: Encodable>(_ api: APIClient, _ table: String, _ rows: [Row]) async throws -> [SyncRow.PushResponse.Remap] {
-        var remaps: [SyncRow.PushResponse.Remap] = []
-        var start = 0
-        while start < rows.count {
-            let chunk = Array(rows[start..<min(start + rowsPerRequest, rows.count)])
-            let response: SyncRow.PushResponse = try await api.post("/sync/push", body: PushBody(changes: [table: chunk]))
-            remaps += response.remapped
-            start += rowsPerRequest
-        }
-        return remaps
+        try await SyncEngine.send(api, table, rows)
     }
 }

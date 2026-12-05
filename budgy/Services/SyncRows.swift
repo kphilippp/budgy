@@ -14,6 +14,8 @@ enum SyncRow {
         var monthlyBudget: Double
         var sortOrder: Int
         var systemRole: String
+        var deletedAt: Int64? = nil
+        var version: Int64? = nil
     }
 
     struct Account: Codable {
@@ -33,6 +35,8 @@ enum SyncRow {
         var statementBalance: Double
         var plaidAccountId: String?
         var plaidItemId: String?
+        var deletedAt: Int64? = nil
+        var version: Int64? = nil
     }
 
     struct RecurringItem: Codable {
@@ -53,6 +57,8 @@ enum SyncRow {
         var cancelledAt: Int64?
         var destinationAccountId: String?
         var categoryId: String?
+        var deletedAt: Int64? = nil
+        var version: Int64? = nil
     }
 
     struct Goal: Codable {
@@ -69,6 +75,8 @@ enum SyncRow {
         var createdAt: Int64
         var isArchived: Bool
         var sortOrder: Int
+        var deletedAt: Int64? = nil
+        var version: Int64? = nil
     }
 
     struct PaySchedule: Codable {
@@ -85,6 +93,8 @@ enum SyncRow {
         var checkingBuffer: Double
         var savingsRate: Double
         var lastSavingsTransferPaycheckId: String?
+        var deletedAt: Int64? = nil
+        var version: Int64? = nil
     }
 
     struct MerchantRule: Codable {
@@ -94,6 +104,8 @@ enum SyncRow {
         var merchantKey: String
         var categoryId: String?
         var kindRaw: String
+        var deletedAt: Int64? = nil
+        var version: Int64? = nil
     }
 
     struct BalanceSnapshot: Codable {
@@ -103,6 +115,8 @@ enum SyncRow {
         var accountId: String
         var date: String
         var balance: Double
+        var deletedAt: Int64? = nil
+        var version: Int64? = nil
     }
 
     struct Transaction: Codable {
@@ -123,6 +137,64 @@ enum SyncRow {
         var needsCategoryReview: Bool
         var categoryId: String?
         var recurringItemId: String?
+        var deletedAt: Int64? = nil
+        var version: Int64? = nil
+    }
+
+    /// Bank connection status (read-only for the app).
+    struct PlaidItem: Decodable {
+        var id: String
+        var institutionName: String
+        var isInvestments: Bool
+        var status: String
+        var lastError: String
+        var lastSyncedAt: Int64?
+        var consentExpiresAt: Int64?
+        var deletedAt: Int64?
+        var version: Int64?
+    }
+
+    /// A deletion the app pushes.
+    struct Tombstone: Encodable {
+        var id: String
+        var updatedAt: Int64
+        var deleted = true
+    }
+
+    /// Everything that changed on the server, by table.
+    struct Changes: Decodable {
+        var categories: [Category] = []
+        var accounts: [Account] = []
+        var recurringItems: [RecurringItem] = []
+        var goals: [Goal] = []
+        var paySchedules: [PaySchedule] = []
+        var merchantRules: [MerchantRule] = []
+        var balanceSnapshots: [BalanceSnapshot] = []
+        var transactions: [Transaction] = []
+        var plaidItems: [PlaidItem] = []
+
+        var count: Int {
+            categories.count + accounts.count + recurringItems.count + goals.count + paySchedules.count
+                + merchantRules.count + balanceSnapshots.count + transactions.count + plaidItems.count
+        }
+
+        mutating func append(_ page: Changes) {
+            categories += page.categories
+            accounts += page.accounts
+            recurringItems += page.recurringItems
+            goals += page.goals
+            paySchedules += page.paySchedules
+            merchantRules += page.merchantRules
+            balanceSnapshots += page.balanceSnapshots
+            transactions += page.transactions
+            plaidItems += page.plaidItems
+        }
+    }
+
+    struct PullResponse: Decodable {
+        let changes: Changes
+        let next: Int64
+        let hasMore: Bool
     }
 
     struct PushResponse: Decodable {
@@ -135,6 +207,13 @@ enum SyncRow {
         let skipped: Int
         let remapped: [Remap]
     }
+}
+
+// MARK: - IDs
+
+extension UUID {
+    /// How Budgy's server writes this ID (lowercase); compare sync IDs in this form.
+    var syncID: String { uuidString.lowercased() }
 }
 
 // MARK: - Dates
@@ -229,4 +308,35 @@ extension Transaction {
               plaidCategory: plaidCategory, plaidCategoryPrimary: "", kindRaw: kindRaw, notes: notes, extraPayHandled: extraPayHandled,
               needsCategoryReview: needsCategoryReview, categoryId: category?.id.uuidString, recurringItemId: recurringItem?.id.uuidString)
     }
+}
+
+// MARK: - What syncs
+
+// Sample data and the Demo Bank only ever live on this iPhone; everything else belongs to the account.
+
+extension Category { var isSynced: Bool { !isSample } }
+extension Goal { var isSynced: Bool { !isSample } }
+extension PaySchedule { var isSynced: Bool { !isSample } }
+extension MerchantRule { var isSynced: Bool { !merchantKey.isEmpty } }
+
+extension Account {
+    var isSynced: Bool { !isSample && !plaidItemID.hasPrefix("demo-") }
+}
+
+extension Transaction {
+    var isSynced: Bool { !isSample && !plaidTransactionID.hasPrefix("demo-") && (account?.isSynced ?? true) }
+}
+
+extension RecurringItem {
+    /// Not sample data, and not found only in Demo Bank history.
+    var isSynced: Bool {
+        guard !isSample else { return false }
+        let linked = transactions ?? []
+        return linked.isEmpty || linked.contains { !$0.plaidTransactionID.hasPrefix("demo-") }
+    }
+}
+
+extension BalanceSnapshot {
+    /// Snapshots of bank-linked accounts come from the server; the app sends only manual accounts'.
+    var isSynced: Bool { account.map { $0.isSynced && $0.plaidAccountID.isEmpty } ?? false }
 }

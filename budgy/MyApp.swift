@@ -41,9 +41,23 @@ import UIKit
                 .environment(accounts)
                 .task {
                     let context = container.mainContext
-                    sync.api = accounts.api
+                    let store = accounts
+                    sync.api = store.api
+                    sync.currentUserID = { store.currentUser.flatMap { $0.isLocalDemo ? nil : $0.id } }
+                    sync.watchForEdits(in: context)
                     SampleData.ensureDefaultCategories(context: context)
                     #if DEBUG
+                    // `-BudgyDevLogin <name>` with BUDGY_DEV_LOGIN_SECRET in the launch environment signs a
+                    // simulator in to the dev server as a test user, for sync testing without Sign in with Apple.
+                    if let name = UserDefaults.standard.string(forKey: "BudgyDevLogin"),
+                       let secret = ProcessInfo.processInfo.environment["BUDGY_DEV_LOGIN_SECRET"],
+                       accounts.currentUser?.appleUserID != "dev:\(name)" {
+                        if !ServerConfig.usesDevServer { await accounts.switchServer(toDev: true) }
+                        if let isNew = try? await accounts.signInForTesting(name: name, secret: secret), let user = accounts.currentUser {
+                            AccountSetup.prepare(for: user, isNewUser: isNew, context: context, sync: sync)
+                            accounts.completeOnboarding()
+                        }
+                    }
                     // `-BudgyDemo YES` skips onboarding with a local demo profile and the Demo Bank (design review, screenshots).
                     if UserDefaults.standard.bool(forKey: "BudgyDemo") && !accounts.hasCompletedOnboarding {
                         accounts.useLocalDemoProfile()
@@ -61,6 +75,12 @@ import UIKit
             switch phase {
             case .background:
                 lock.lockIfNeeded()
+                // Send any last edits; iOS gives a backgrounded app a few seconds for this.
+                let task = UIApplication.shared.beginBackgroundTask(withName: "Budgy sync")
+                Task {
+                    await sync.pushNow(context: container.mainContext)
+                    UIApplication.shared.endBackgroundTask(task)
+                }
             case .active:
                 Task {
                     if !lock.isUnlocked { await lock.unlock() }

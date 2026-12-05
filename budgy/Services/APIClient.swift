@@ -121,6 +121,20 @@ final class APIClient {
         return response
     }
 
+    #if DEBUG
+    /// Debug builds against the dev server only: signs in as a named test user without Apple,
+    /// using the dev-only secret passed in at launch. The production server has no such route.
+    func devLogin(secret: String, name: String) async throws -> TokenResponse {
+        struct Body: Encodable {
+            let secret: String
+            let name: String
+        }
+        let response: TokenResponse = try await send("POST", "/dev/login", body: Body(secret: secret, name: name), authenticated: false)
+        store(response)
+        return response
+    }
+    #endif
+
     /// Ends this device's session on the server (best effort) and forgets it here.
     func signOut() async {
         if let refreshToken = session?.refreshToken {

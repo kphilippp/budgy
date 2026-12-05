@@ -15,6 +15,53 @@ final class SyncService {
     var lastSynced: Date? = UserDefaults.standard.object(forKey: SettingsKeys.lastSync) as? Date
     /// Budgy's server; set by the app at launch.
     @ObservationIgnored var api: APIClient?
+    /// The signed-in account's ID (nil when signed out or using the local demo profile).
+    @ObservationIgnored var currentUserID: (() -> String?)?
+    @ObservationIgnored private var engine: SyncEngine?
+    @ObservationIgnored private var pushTask: Task<Void, Never>?
+    @ObservationIgnored private var pushAfterSync = false
+    @ObservationIgnored private var saveObserver: NSObjectProtocol?
+
+    // MARK: Sending edits promptly
+
+    /// Sends edits a couple of seconds after they're saved, so an edit reaches the account even if
+    /// the app is deleted or the phone is lost right after.
+    func watchForEdits(in context: ModelContext) {
+        guard saveObserver == nil else { return }
+        saveObserver = NotificationCenter.default.addObserver(forName: ModelContext.didSave, object: context, queue: .main) { [weak self] note in
+            MainActor.assumeIsolated {
+                // Saves that came from the server are already there.
+                guard (note.object as? ModelContext)?.author != SyncEngine.author else { return }
+                self?.schedulePush(context: context)
+            }
+        }
+    }
+
+    private func schedulePush(context: ModelContext) {
+        if isSyncing {
+            pushAfterSync = true
+            return
+        }
+        pushTask?.cancel()
+        pushTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled else { return }
+            await self?.pushNow(context: context)
+        }
+    }
+
+    /// Sends this iPhone's edits now, without pulling.
+    func pushNow(context: ModelContext) async {
+        guard !isSyncing, let api, api.isSignedIn, let userID = currentUserID?(), !AccountSetup.isUploadPending else { return }
+        let engine = engine ?? SyncEngine(api: api)
+        self.engine = engine
+        do {
+            try await engine.pushOnly(context: context, userID: userID)
+        } catch {
+            // Offline or similar: the edit stays in history and goes with the next sync.
+            syncLog.info("Push deferred: \(String(describing: error), privacy: .public)")
+        }
+    }
 
     private static let dateFormatter: DateFormatter = {
         let formatter = DateFormatter()
@@ -93,6 +140,7 @@ final class SyncService {
     func disconnectDemoBank(context: ModelContext) {
         UserDefaults.standard.set(false, forKey: SettingsKeys.demoBankEnabled)
         let demoItemIDs = Set(DemoBankService.linkedItems.map(\.item_id))
+        demoItemIDs.forEach { DemoBankService.setCursor("", for: $0) }
 
         let transactions = (try? context.fetch(FetchDescriptor<Transaction>())) ?? []
         let demoTransactions = transactions.filter { $0.plaidTransactionID.hasPrefix("demo-") }
@@ -138,53 +186,71 @@ final class SyncService {
 
     // MARK: Sync
 
+    /// Brings everything up to date: the Demo Bank (if connected) on this iPhone, then the account
+    /// with Budgy's server. Runs on launch, when Budgy comes back, and on pull-to-refresh.
     func sync(context: ModelContext) async {
         guard !isSyncing else { return }
-        guard let service = Self.dataSource else {
-            await refreshServerBanks()
-            Self.performHousekeeping(context: context)
-            return
-        }
         isSyncing = true
         lastError = nil
-        defer { isSyncing = false }
+        defer {
+            isSyncing = false
+            Self.performHousekeeping(context: context)
+            if pushAfterSync {
+                pushAfterSync = false
+                schedulePush(context: context)
+            }
+        }
+        if let demo = Self.dataSource {
+            do {
+                try await syncDemoBank(demo, context: context)
+            } catch {
+                syncLog.error("Demo Bank sync failed: \(String(describing: error), privacy: .public)")
+                lastError = error.localizedDescription
+            }
+        }
+        await syncWithServer(context: context)
+    }
 
+    private func syncWithServer(context: ModelContext) async {
+        guard let api, api.isSignedIn, let userID = currentUserID?(), !AccountSetup.isUploadPending else { return }
+        let engine = engine ?? SyncEngine(api: api)
+        self.engine = engine
         do {
-            try await syncAccounts(service: service, context: context)
-            try await syncTransactions(service: service, context: context)
-            detectRecurring(context: context)
-            inferPaySchedule(context: context)
-            try? context.save()
+            // Ask the server to fetch from the banks, then bring the account onto this iPhone. A
+            // first import arrives in parts, so keep going while the server says more is coming.
+            var more = try await api.refreshBanks()
+            try await engine.sync(context: context, userID: userID)
+            var rounds = 0
+            while more && rounds < 5 {
+                rounds += 1
+                more = try await api.refreshBanks()
+                try await engine.sync(context: context, userID: userID)
+            }
+            // Once, on iPhones that ran Budgy before its App Group: bring back the earlier setup.
+            if OldStoreRecovery.isNeeded(liveStore: context.container.configurations.first?.url) {
+                OldStoreRecovery.run(into: context)
+                try await engine.sync(context: context, userID: userID)
+            }
             lastSynced = .now
             UserDefaults.standard.set(Date.now, forKey: SettingsKeys.lastSync)
+        } catch APIError.offline {
+            // Nothing's lost; the next sync picks up from here.
+        } catch APIError.signedOut {
+            // The sign-in screen takes over.
         } catch {
             syncLog.error("Sync failed: \(String(describing: error), privacy: .public)")
             lastError = error.localizedDescription
         }
-        let itemErrors = ((try? context.fetch(FetchDescriptor<PlaidItem>())) ?? []).filter { !$0.lastError.isEmpty }
-        for item in itemErrors {
-            syncLog.error("\(item.institutionName, privacy: .public): \(item.lastError, privacy: .public)")
-        }
-        Self.performHousekeeping(context: context)
     }
 
-    /// Asks the server to fetch new data from the user's banks. (Bringing that data onto this
-    /// iPhone is the server sync's job.)
-    private func refreshServerBanks() async {
-        guard let api, api.isSignedIn else { return }
-        isSyncing = true
-        lastError = nil
-        defer { isSyncing = false }
-        do {
-            try await api.refreshBanks()
-            lastSynced = .now
-            UserDefaults.standard.set(Date.now, forKey: SettingsKeys.lastSync)
-        } catch APIError.offline {
-            // Quietly try again later.
-        } catch {
-            syncLog.error("Bank refresh failed: \(String(describing: error), privacy: .public)")
-            lastError = error.localizedDescription
-        }
+    private func syncDemoBank(_ service: BankDataSource, context: ModelContext) async throws {
+        try await syncAccounts(service: service, context: context)
+        try await syncTransactions(service: service, context: context)
+        Self.detectRecurring(context: context)
+        Self.inferPaySchedule(context: context)
+        try? context.save()
+        lastSynced = .now
+        UserDefaults.standard.set(Date.now, forKey: SettingsKeys.lastSync)
     }
 
     private func syncAccounts(service: BankDataSource, context: ModelContext) async throws {
@@ -218,7 +284,7 @@ final class SyncService {
     private func syncTransactions(service: BankDataSource, context: ModelContext) async throws {
         let items = ((try? context.fetch(FetchDescriptor<PlaidItem>())) ?? []).filter { !$0.isInvestments }
         guard !items.isEmpty else { return }
-        let cursors = Dictionary(uniqueKeysWithValues: items.map { ($0.itemID, $0.cursor) })
+        let cursors = Dictionary(uniqueKeysWithValues: items.map { ($0.itemID, DemoBankService.cursor(for: $0.itemID)) })
         let results = try await service.syncTransactions(cursors: cursors)
 
         let accounts = (try? context.fetch(FetchDescriptor<Account>())) ?? []
@@ -271,15 +337,41 @@ final class SyncService {
                 }
             }
             if let item = items.first(where: { $0.itemID == result.item_id }) {
-                item.cursor = result.next_cursor
+                DemoBankService.setCursor(result.next_cursor, for: item.itemID)
                 item.lastSynced = .now
                 item.lastError = ""
             }
         }
     }
 
+    /// Categorizes bank transactions the server sent (new ones arrive uncategorized), and matches
+    /// them to bills and subscriptions, just like the Demo Bank pipeline does for its own.
+    static func categorize(_ transactions: [(Transaction, String)], context: ModelContext) {
+        guard !transactions.isEmpty else { return }
+        let categories = (try? context.fetch(FetchDescriptor<Category>())) ?? []
+        let rules = (try? context.fetch(FetchDescriptor<MerchantRule>())) ?? []
+        let schedule = (try? context.fetch(FetchDescriptor<PaySchedule>()))?.first
+        let recurring = (try? context.fetch(FetchDescriptor<RecurringItem>())) ?? []
+        let categorizer = Categorizer(categories: categories, rules: rules, schedule: schedule)
+        let detector = RecurringDetector()
+        for (transaction, plaidPrimary) in transactions {
+            let result = categorizer.categorize(
+                name: transaction.name, merchant: transaction.merchant, amount: transaction.amount,
+                plaidPrimary: plaidPrimary, plaidDetailed: transaction.plaidCategory,
+                accountKind: transaction.account?.kind ?? .checking
+            )
+            transaction.kind = result.kind
+            transaction.category = result.category
+            transaction.needsCategoryReview = transaction.kind == .expense && !result.isConfident
+            if !transaction.isPending, transaction.kind == .expense || transaction.kind == .contribution || transaction.kind == .transfer,
+               let item = detector.item(for: transaction, in: recurring) {
+                detector.apply(transaction, to: item, categories: categories)
+            }
+        }
+    }
+
     /// Adds newly found subscriptions and bills for you to review.
-    private func detectRecurring(context: ModelContext) {
+    static func detectRecurring(context: ModelContext) {
         let transactions = (try? context.fetch(FetchDescriptor<Transaction>())) ?? []
         let recurring = (try? context.fetch(FetchDescriptor<RecurringItem>())) ?? []
         let categories = (try? context.fetch(FetchDescriptor<Category>())) ?? []
@@ -310,7 +402,7 @@ final class SyncService {
     }
 
     /// Creates a pay schedule from detected paychecks if you haven't set one up.
-    private func inferPaySchedule(context: ModelContext) {
+    static func inferPaySchedule(context: ModelContext) {
         guard ((try? context.fetch(FetchDescriptor<PaySchedule>())) ?? []).isEmpty else { return }
         let paychecks = ((try? context.fetch(FetchDescriptor<Transaction>())) ?? [])
             .filter { $0.kind == .income }

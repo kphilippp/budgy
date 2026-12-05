@@ -305,7 +305,7 @@ struct BankConnectionsView: View {
                 }
             }
             Spacer()
-            if !item.lastError.isEmpty {
+            if item.needsReconnect {
                 Button("Reconnect") {
                     Task { await connect(investments: item.isInvestments, reconnecting: item.itemID) }
                 }
@@ -409,32 +409,16 @@ private struct PreferencesSection: View {
 private struct DataSection: View {
     @Environment(\.modelContext) private var context
     @Query(filter: #Predicate<Account> { $0.isSample }) private var sampleAccounts: [Account]
-    @State private var confirmErase = false
 
     var body: some View {
-        Section("Data") {
-            if !sampleAccounts.isEmpty {
+        if !sampleAccounts.isEmpty {
+            Section("Data") {
                 Button("Remove Sample Data") {
                     SampleData.removeSampleData(context: context)
                     SyncService.performHousekeeping(context: context)
                 }
             }
-            Button("Erase All Data", role: .destructive) { confirmErase = true }
-                .confirmationDialog("Erase everything in Budgy?", isPresented: $confirmErase, titleVisibility: .visible) {
-                    Button("Erase All Data", role: .destructive) { eraseAll() }
-                } message: {
-                    Text("This deletes Budgy's data on this iPhone. Your account and bank connections stay as they are.")
-                }
         }
-    }
-
-    private func eraseAll() {
-        for model in BudgySchema.models {
-            try? context.delete(model: model)
-        }
-        try? context.save()
-        SampleData.ensureDefaultCategories(context: context)
-        SyncService.performHousekeeping(context: context)
     }
 }
 

@@ -8,7 +8,8 @@ import SwiftData
 
 @Model
 final class Account {
-    var id: UUID = UUID()
+    /// Kept in SwiftData's history after deletion, so the deletion can sync.
+    @Attribute(.preserveValueOnDeletion) var id: UUID = UUID()
     var name: String = ""
     var institution: String = ""
     var kindRaw: String = AccountKind.checking.rawValue
@@ -124,7 +125,8 @@ final class BalanceSnapshot {
 
 @Model
 final class Category {
-    var id: UUID = UUID()
+    /// Kept in SwiftData's history after deletion, so the deletion can sync.
+    @Attribute(.preserveValueOnDeletion) var id: UUID = UUID()
     var name: String = ""
     var systemImage: String = "tag.fill"
     var colorName: String = "blue"
@@ -153,7 +155,8 @@ final class Category {
 
 @Model
 final class Transaction {
-    var id: UUID = UUID()
+    /// Kept in SwiftData's history after deletion, so the deletion can sync.
+    @Attribute(.preserveValueOnDeletion) var id: UUID = UUID()
     var name: String = ""
     var merchant: String = ""
     /// Positive = money out, negative = money in (Plaid's convention).
@@ -207,7 +210,8 @@ final class Transaction {
 /// A bill, subscription, or Pay Yourself First transfer that repeats on a schedule.
 @Model
 final class RecurringItem {
-    var id: UUID = UUID()
+    /// Kept in SwiftData's history after deletion, so the deletion can sync.
+    @Attribute(.preserveValueOnDeletion) var id: UUID = UUID()
     var name: String = ""
     var amount: Double = 0
     /// The amount before the most recent price change, for increase alerts.
@@ -317,7 +321,8 @@ final class RecurringItem {
 /// the goal just earmarks part of it.
 @Model
 final class Goal {
-    var id: UUID = UUID()
+    /// Kept in SwiftData's history after deletion, so the deletion can sync.
+    @Attribute(.preserveValueOnDeletion) var id: UUID = UUID()
     var name: String = ""
     var systemImage: String = "star.fill"
     var colorName: String = "purple"
@@ -364,7 +369,8 @@ final class Goal {
 /// overtime becomes a bonus instead of something you depend on.
 @Model
 final class PaySchedule {
-    var id: UUID = UUID()
+    /// Kept in SwiftData's history after deletion, so the deletion can sync.
+    @Attribute(.preserveValueOnDeletion) var id: UUID = UUID()
     var employerName: String = "Paycheck"
     var frequencyRaw: String = Frequency.biweekly.rawValue
     /// Any known payday, used as the anchor for computing all others.
@@ -404,16 +410,24 @@ final class PaySchedule {
 
 // MARK: - PlaidItem
 
-/// One bank login connected through Plaid. Its access token lives (encrypted) on Budgy's server, never here.
+/// One bank login connected through Plaid. Its access token lives (encrypted) on Budgy's server,
+/// which also owns syncing it; this is the app's copy of its status.
 @Model
 final class PlaidItem {
     var itemID: String = ""
     var institutionName: String = ""
-    /// Cursor for /transactions/sync so each sync only fetches changes.
-    var cursor: String = ""
     var lastSynced: Date?
     var isInvestments: Bool = false
     var lastError: String = ""
+    /// active, login_required, pending_expiration, pending_disconnect, or revoked.
+    var status: String = "active"
+    /// When the bank's consent runs out, if the bank told Plaid.
+    var consentExpiresAt: Date?
+
+    /// The bank needs the person to sign in again through Plaid to keep syncing.
+    var needsReconnect: Bool {
+        ["login_required", "pending_expiration", "pending_disconnect", "revoked"].contains(status)
+    }
 
     init(itemID: String, institutionName: String, isInvestments: Bool) {
         self.itemID = itemID
@@ -427,7 +441,8 @@ final class PlaidItem {
 /// Remembers the category you chose for a merchant so future transactions follow it.
 @Model
 final class MerchantRule {
-    var merchantKey: String = ""
+    /// Also the rule's sync ID; kept in history after deletion so the deletion can sync.
+    @Attribute(.preserveValueOnDeletion) var merchantKey: String = ""
     var categoryID: UUID?
     var kindRaw: String = TransactionKind.expense.rawValue
 

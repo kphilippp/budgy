@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-// Budgy's "Tidewater" design system: motion, type, shape, and surfaces.
+// Budgy's design system: quiet financial surfaces, crisp type, and restrained color.
 // The rules behind these live in .claude/skills/budgy-design/SKILL.md — use these instead of inline values.
 
 // MARK: - Motion
@@ -36,9 +36,9 @@ func rubberBand(_ offset: CGFloat, dimension: CGFloat, constant: CGFloat = 0.55)
 
 enum Radius {
     /// Panels (`.card()`).
-    static let panel: CGFloat = 26
+    static let panel: CGFloat = 22
     /// The large swipe card on Sort.
-    static let feature: CGFloat = 34
+    static let feature: CGFloat = 28
     /// Text fields and small tiles.
     static let field: CGFloat = 16
 }
@@ -114,9 +114,9 @@ nonisolated struct Pebble: Shape {
 // MARK: - Typography
 
 extension Font {
-    /// New York, for titles and the figures that matter. Body text stays in SF.
+    /// A crisp system face for titles and figures. One family keeps the hierarchy calm and coherent.
     static func display(_ style: Font.TextStyle = .title, weight: Font.Weight = .medium) -> Font {
-        .system(style, design: .serif, weight: weight)
+        .system(style, design: .rounded, weight: weight)
     }
 }
 
@@ -149,16 +149,16 @@ extension View {
         modifier(ScaledFont(size: size, weight: weight, design: design, relativeTo: textStyle))
     }
 
-    /// A large figure that isn't money (a percentage, a count): serif, tabular, never wraps.
+    /// A large figure that isn't money: rounded, tabular, and never wraps.
     func heroNumber(size: CGFloat = 44) -> some View {
-        scaledFont(size: size, weight: .regular, design: .serif)
+        scaledFont(size: size, weight: .semibold, design: .rounded)
             .monospacedDigit()
             .lineLimit(1)
             .minimumScaleFactor(0.5)
     }
 }
 
-/// Money set like a statement: serif figures with a small, raised currency symbol (and cents, if shown).
+/// Money set in compact, tabular system figures with a quiet currency symbol and cents.
 struct MoneyText: View {
     var amount: Double
     var showsCents: Bool
@@ -206,14 +206,14 @@ struct MoneyText: View {
 
     var body: some View {
         let parts = parts
-        let small = Font.system(size: size * 0.46, weight: weight, design: .serif)
+        let small = Font.system(size: size * 0.46, weight: weight, design: .rounded)
         let raise = size * 0.38
         let symbol = Text(parts.symbol).font(small).foregroundStyle(.inkSecondary).baselineOffset(raise)
         let fraction = Text(parts.fraction).font(small).foregroundStyle(.inkSecondary).baselineOffset(raise)
         let none = Text(verbatim: "")
 
         Text("\(Text(verbatim: parts.sign))\(parts.symbolLeads ? symbol : none)\(Text(verbatim: parts.whole))\(fraction)\(parts.symbolLeads ? none : symbol)")
-            .font(.system(size: size, weight: weight, design: .serif))
+            .font(.system(size: size, weight: weight, design: .rounded))
             .monospacedDigit()
             .lineLimit(1)
             .minimumScaleFactor(0.5)
@@ -224,9 +224,8 @@ struct MoneyText: View {
 
 // MARK: - Surfaces
 
-/// The canvas, with an optional mist of the accent rising from the top edge.
+/// The canvas, with a very restrained multi-hue atmospheric wash at the top edge.
 struct BudgyBackground: View {
-    @Environment(\.themeColor) private var themeColor
     @Environment(\.colorScheme) private var colorScheme
     var mist = true
 
@@ -234,8 +233,8 @@ struct BudgyBackground: View {
         Color.canvas
             .overlay(alignment: .top) {
                 if mist {
-                    let strong = colorScheme == .dark ? 0.30 : 0.20
-                    let soft = colorScheme == .dark ? 0.16 : 0.11
+                    let strong = colorScheme == .dark ? 0.12 : 0.08
+                    let soft = colorScheme == .dark ? 0.08 : 0.055
                     let clear = Color.canvas.opacity(0)
                     MeshGradient(
                         width: 3, height: 3,
@@ -245,8 +244,8 @@ struct BudgyBackground: View {
                             [0, 1], [0.5, 1], [1, 1]
                         ],
                         colors: [
-                            themeColor.opacity(strong), Color.glacier.opacity(soft), clear,
-                            themeColor.opacity(soft * 0.6), clear, Color.lake.opacity(soft * 0.45),
+                            Color.glacier.opacity(strong), Color.heather.opacity(soft), clear,
+                            Color.sage.opacity(soft), clear, Color.rosehip.opacity(soft * 0.55),
                             clear, clear, clear
                         ]
                     )

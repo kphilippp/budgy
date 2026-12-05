@@ -13,6 +13,24 @@ struct GoalsView: View {
                 ScrollView {
                     VStack(spacing: 16) {
                         EmergencyFundCard(fund: engine.emergencyFund)
+                        let cards = engine.includedAccounts.filter { $0.kind == .creditCard }
+                        if !cards.isEmpty {
+                            NavigationLink {
+                                DebtPlannerView(cards: cards)
+                            } label: {
+                                HStack(spacing: 12) {
+                                    IconBadge(systemImage: "arrow.down.right.circle.fill", color: .blue, size: 38)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text("Debt Payoff Planner").font(.subheadline.weight(.semibold))
+                                        Text("Compare avalanche and snowball plans").font(.caption).foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+                                }
+                                .card(padding: 14)
+                            }
+                            .buttonStyle(.plain)
+                        }
                         if active.isEmpty {
                             VStack(spacing: 14) {
                                 IconBadge(systemImage: "mountain.2.fill", color: themeColor, size: 84)

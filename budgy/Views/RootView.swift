@@ -1,7 +1,7 @@
 import SwiftUI
 import SwiftData
 
-/// Light/dark preference. Dark is the default.
+/// Light/dark preference. New installs follow the system.
 enum AppAppearance: String, CaseIterable, Identifiable {
     case dark, light, system
     var id: String { rawValue }
@@ -36,7 +36,7 @@ final class AppNavigation {
 struct RootView: View {
     @Environment(BiometricLock.self) private var lock
     @Environment(AccountStore.self) private var accounts
-    @AppStorage(SettingsKeys.appearance) private var appearance: AppAppearance = .dark
+    @AppStorage(SettingsKeys.appearance) private var appearance: AppAppearance = .system
     @AppStorage(SettingsKeys.themeColor) private var theme: AppTheme = .blue
     @Query(filter: #Predicate<Transaction> { $0.needsCategoryReview }) private var unsorted: [Transaction]
     @State private var navigation = AppNavigation()

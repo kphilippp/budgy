@@ -109,7 +109,7 @@ enum BudgyColor {
 
 // MARK: - Panels
 
-/// The standard panel: one quiet step off the canvas, a hairline edge, no shadow.
+/// The standard content panel: neutral material, a precise hairline, and restrained depth.
 struct CardBackground: ViewModifier {
     @Environment(\.displayScale) private var displayScale
     @Environment(\.colorSchemeContrast) private var contrast
@@ -120,13 +120,18 @@ struct CardBackground: ViewModifier {
         content
             .padding(padding)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background { shape.fill(Color.surface) }
+            .background {
+                shape
+                    .fill(.regularMaterial)
+                    .overlay { shape.fill(Color.surface.opacity(0.58)) }
+            }
             .overlay {
                 shape.strokeBorder(
                     contrast == .increased ? Color.inkTertiary : Color.hairline,
                     lineWidth: contrast == .increased ? 1 : 1 / displayScale
                 )
             }
+            .shadow(color: Color.black.opacity(0.045), radius: 12, y: 5)
     }
 }
 
@@ -139,7 +144,7 @@ extension View {
 
 // MARK: - Icons
 
-/// An SF Symbol on a soft, tinted pebble. Each symbol gets its own subtly different pebble shape.
+/// An SF Symbol on a quiet rounded tile. Color identifies meaning without becoming decoration.
 struct IconBadge: View {
     var systemImage: String
     var color: Color
@@ -152,8 +157,12 @@ struct IconBadge: View {
             .foregroundStyle(color)
             .frame(width: size, height: size)
             .background {
-                Pebble(seed: systemImage.stableHash)
-                    .fill(color.opacity(0.15))
+                RoundedRectangle(cornerRadius: size * 0.31, style: .continuous)
+                    .fill(color.opacity(0.12))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: size * 0.31, style: .continuous)
+                            .strokeBorder(color.opacity(0.12), lineWidth: 0.5)
+                    }
             }
             .accessibilityHidden(true)
     }
@@ -161,7 +170,7 @@ struct IconBadge: View {
 
 // MARK: - Section headers
 
-/// A serif section title above a panel, with an optional quiet detail on the right.
+/// A compact section title above a panel, with an optional quiet detail on the right.
 struct SectionHeader: View {
     var title: String
     var trailing: String?
@@ -169,7 +178,7 @@ struct SectionHeader: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline) {
             Text(title)
-                .font(.display(.title3))
+                .font(.headline.weight(.semibold))
             Spacer()
             if let trailing {
                 Text(trailing)

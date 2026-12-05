@@ -2,10 +2,15 @@ import SwiftUI
 import SwiftData
 import Charts
 
+private enum BudgetStyle: String {
+    case flex, category
+}
+
 struct BudgetView: View {
     @State private var offset = 0
     @State private var editingCategory: Category?
     @State private var showNewCategory = false
+    @AppStorage("budget.style") private var budgetStyle: BudgetStyle = .category
 
     var body: some View {
         NavigationStack {
@@ -13,7 +18,29 @@ struct BudgetView: View {
                 let breakdown = engine.budgetMonthBreakdown(offset: offset)
                 ScrollView {
                     VStack(spacing: 16) {
+                        NavigationLink {
+                            PlanningHubView(engine: engine)
+                        } label: {
+                            HStack(spacing: 12) {
+                                IconBadge(systemImage: "chart.xyaxis.line", color: .blue, size: 38)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Plan & Reports").font(.subheadline.weight(.semibold))
+                                    Text("90-day cash flow and spending map").font(.caption).foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+                            }
+                            .card(padding: 14)
+                        }
+                        .buttonStyle(.plain)
+
                         PeriodNavigator(period: breakdown.period, offset: $offset)
+
+                        Picker("Budget style", selection: $budgetStyle) {
+                            Text("Flex").tag(BudgetStyle.flex)
+                            Text("Categories").tag(BudgetStyle.category)
+                        }
+                        .pickerStyle(.segmented)
 
                         if breakdown.paydayCount > engine.paychecksPerMonth {
                             HStack(spacing: 12) {
@@ -25,30 +52,33 @@ struct BudgetView: View {
                         }
 
                         BudgetSummaryCard(breakdown: breakdown, base: engine.basePaycheck, paychecks: engine.paychecksPerMonth, isOverridden: (engine.schedule?.monthlyIncomeOverride ?? 0) > 0)
-                        WaterfallChart(breakdown: breakdown)
+                        if budgetStyle == .flex {
+                            FlexBudgetCard(breakdown: breakdown)
+                        } else {
+                            WaterfallChart(breakdown: breakdown)
 
-                        LineSection(title: "Pay yourself first", lines: breakdown.payYourselfFirst, color: .moss)
-                        LineSection(title: "Bills", lines: breakdown.bills, color: .ochre)
-                        LineSection(title: "Subscriptions", lines: breakdown.subscriptions, color: .heather)
+                            LineSection(title: "Pay yourself first", lines: breakdown.payYourselfFirst, color: .moss)
+                            LineSection(title: "Bills", lines: breakdown.bills, color: .ochre)
+                            LineSection(title: "Subscriptions", lines: breakdown.subscriptions, color: .heather)
 
-                        NavigationLink {
-                            SubscriptionsView(embedded: true)
-                        } label: {
-                            HStack(spacing: 12) {
-                                IconBadge(systemImage: "repeat.circle.fill", color: .heather, size: 34)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text("Bills & Subscriptions").font(.headline)
-                                    Text("Manage recurring charges and Pay Yourself First").font(.caption).foregroundStyle(.secondary)
+                            NavigationLink {
+                                SubscriptionsView(embedded: true)
+                            } label: {
+                                HStack(spacing: 12) {
+                                    IconBadge(systemImage: "repeat.circle.fill", color: .heather, size: 34)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text("Bills & Subscriptions").font(.headline)
+                                        Text("Manage recurring charges and Pay Yourself First").font(.caption).foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    Image(systemName: "chevron.right").foregroundStyle(.tertiary)
                                 }
-                                Spacer()
-                                Image(systemName: "chevron.right").foregroundStyle(.tertiary)
+                                .card(padding: 14)
                             }
-                            .card(padding: 14)
-                        }
-                        .buttonStyle(.pressable)
-                        LineSection(title: "Goals", lines: breakdown.goals, color: .rosehip)
+                            .buttonStyle(.pressable)
+                            LineSection(title: "Goals", lines: breakdown.goals, color: .rosehip)
 
-                        VStack(alignment: .leading, spacing: 8) {
+                            VStack(alignment: .leading, spacing: 8) {
                             HStack {
                                 SectionHeader(title: "Spending", trailing: "\(breakdown.categorySpentTotal.currencyWhole) of \(breakdown.categoryBudgetTotal.currencyWhole)")
                             }
@@ -70,6 +100,7 @@ struct BudgetView: View {
                                     .frame(maxWidth: .infinity, alignment: .leading)
                             }
                             .card()
+                            }
                         }
                     }
                     .padding(.horizontal)
@@ -85,6 +116,46 @@ struct BudgetView: View {
             .sheet(isPresented: $showNewCategory) {
                 CategoryEditor(category: nil)
             }
+        }
+    }
+}
+
+private struct FlexBudgetCard: View {
+    var breakdown: BudgetBreakdown
+
+    var body: some View {
+        let fixed = breakdown.payYourselfFirstTotal + breakdown.billsTotal + breakdown.subscriptionsTotal
+        let nonMonthly = breakdown.goalsTotal
+        let flexiblePlan = max(breakdown.income - fixed - nonMonthly, 0)
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Flex plan").font(.headline)
+            Text("Protect fixed commitments and future goals first. Everything left is one flexible spending number.")
+                .font(.caption).foregroundStyle(.secondary)
+            FlexBudgetRow(title: "Fixed & recurring", amount: fixed, systemImage: "calendar.badge.clock", color: .ochre)
+            FlexBudgetRow(title: "Goals & non-monthly", amount: nonMonthly, systemImage: "target", color: .rosehip)
+            Divider()
+            FlexBudgetRow(title: "Flexible spending", amount: flexiblePlan, systemImage: "sparkles", color: .blue)
+            BudgetBar(spent: breakdown.categorySpentTotal, budget: flexiblePlan, color: .blue)
+            Text("\(max(flexiblePlan - breakdown.categorySpentTotal, 0).currencyWhole) left across all flexible categories")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(breakdown.categorySpentTotal <= flexiblePlan ? .positive : .negative)
+        }
+        .card()
+    }
+}
+
+private struct FlexBudgetRow: View {
+    var title: String
+    var amount: Double
+    var systemImage: String
+    var color: Color
+
+    var body: some View {
+        HStack {
+            IconBadge(systemImage: systemImage, color: color, size: 32)
+            Text(title).font(.subheadline)
+            Spacer()
+            Text(amount.currencyWhole).font(.subheadline.weight(.semibold).monospacedDigit())
         }
     }
 }

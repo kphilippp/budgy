@@ -219,7 +219,6 @@ struct SpendingFlow {
 }
 
 private struct SpendingFlowView: View {
-    @Environment(\.themeColor) private var themeColor
     var flow: SpendingFlow
 
     private var paceTag: Tag {
@@ -252,20 +251,20 @@ private struct SpendingFlowView: View {
                 }
                 ForEach(flow.points) { point in
                     AreaMark(x: .value("Date", point.date), y: .value("Amount", point.amount))
-                        .foregroundStyle(LinearGradient(colors: [themeColor.opacity(0.30), themeColor.opacity(0)], startPoint: .top, endPoint: .bottom))
+                        .foregroundStyle(LinearGradient(colors: [Color.glacier.opacity(0.24), Color.heather.opacity(0.04)], startPoint: .top, endPoint: .bottom))
                         .interpolationMethod(.monotone)
                     LineMark(x: .value("Date", point.date), y: .value("Amount", point.amount), series: .value("Line", "Spent"))
-                        .foregroundStyle(themeColor)
+                        .foregroundStyle(Color.glacier)
                         .lineStyle(StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
                         .interpolationMethod(.monotone)
                 }
                 if let now = flow.points.last {
                     PointMark(x: .value("Date", now.date), y: .value("Amount", now.amount))
                         .symbolSize(140)
-                        .foregroundStyle(themeColor.opacity(0.25))
+                        .foregroundStyle(Color.heather.opacity(0.22))
                     PointMark(x: .value("Date", now.date), y: .value("Amount", now.amount))
                         .symbolSize(44)
-                        .foregroundStyle(themeColor)
+                        .foregroundStyle(Color.glacier)
                 }
             }
             .chartXScale(domain: flow.start...flow.end)

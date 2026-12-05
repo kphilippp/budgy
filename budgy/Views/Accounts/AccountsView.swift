@@ -200,7 +200,6 @@ private struct CreditHealthRow: View {
 // MARK: - Net worth
 
 private struct NetWorthCard: View {
-    @Environment(\.themeColor) private var themeColor
     var engine: FinanceEngine
 
     private struct Point: Identifiable {
@@ -238,10 +237,10 @@ private struct NetWorthCard: View {
 
                 Chart(points) { point in
                     AreaMark(x: .value("Date", point.date), y: .value("Net Worth", point.value))
-                        .foregroundStyle(LinearGradient(colors: [themeColor.opacity(0.30), themeColor.opacity(0)], startPoint: .top, endPoint: .bottom))
+                        .foregroundStyle(LinearGradient(colors: [Color.sage.opacity(0.24), Color.glacier.opacity(0.04)], startPoint: .top, endPoint: .bottom))
                         .interpolationMethod(.catmullRom)
                     LineMark(x: .value("Date", point.date), y: .value("Net Worth", point.value))
-                        .foregroundStyle(themeColor)
+                        .foregroundStyle(change >= 0 ? Color.sage : Color.rosehip)
                         .interpolationMethod(.catmullRom)
                         .lineStyle(StrokeStyle(lineWidth: 2.5, lineCap: .round))
                 }

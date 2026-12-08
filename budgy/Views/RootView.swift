@@ -36,6 +36,8 @@ final class AppNavigation {
 struct RootView: View {
     @Environment(BiometricLock.self) private var lock
     @Environment(AccountStore.self) private var accounts
+    @Environment(SyncService.self) private var sync
+    @Environment(\.modelContext) private var context
     @AppStorage(SettingsKeys.appearance) private var appearance: AppAppearance = .system
     @AppStorage(SettingsKeys.themeColor) private var theme: AppTheme = .blue
     @Query(filter: #Predicate<Transaction> { $0.needsCategoryReview }) private var unsorted: [Transaction]
@@ -83,6 +85,11 @@ struct RootView: View {
         .animation(Motion.gentle, value: lock.isUnlocked)
         .animation(Motion.gentle, value: accounts.hasCompletedOnboarding)
         .animation(Motion.gentle, value: accounts.isSignedIn && !accounts.isFinishingSetup)
+        // Signing in (a fresh install, or after signing out) brings the account onto this iPhone
+        // right away, instead of at the next launch.
+        .onChange(of: accounts.isSignedIn && !accounts.isFinishingSetup) { _, isReady in
+            if isReady { Task { await sync.sync(context: context) } }
+        }
         // Mineral ink instead of pure black/white; `.secondary` and `.tertiary` derive from it.
         .foregroundStyle(.ink)
         .tint(theme.color)

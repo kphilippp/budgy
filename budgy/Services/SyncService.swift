@@ -218,12 +218,12 @@ final class SyncService {
         do {
             // Ask the server to fetch from the banks, then bring the account onto this iPhone. A
             // first import arrives in parts, so keep going while the server says more is coming.
-            var more = try await api.refreshBanks()
+            var more = try await refreshBanks(api)
             try await engine.sync(context: context, userID: userID)
             var rounds = 0
             while more && rounds < 5 {
                 rounds += 1
-                more = try await api.refreshBanks()
+                more = try await refreshBanks(api)
                 try await engine.sync(context: context, userID: userID)
             }
             // Once, on iPhones that ran Budgy before its App Group: bring back the earlier setup.
@@ -240,6 +240,21 @@ final class SyncService {
         } catch {
             syncLog.error("Sync failed: \(String(describing: error), privacy: .public)")
             lastError = error.localizedDescription
+        }
+    }
+
+    /// Asks the server to fetch from the banks; true while a first import has more to come. A bank
+    /// problem never stops the rest of the account from syncing; only being offline or signed out does.
+    private func refreshBanks(_ api: APIClient) async throws -> Bool {
+        do {
+            return try await api.refreshBanks()
+        } catch APIError.offline {
+            throw APIError.offline
+        } catch APIError.signedOut {
+            throw APIError.signedOut
+        } catch {
+            syncLog.error("Bank refresh failed: \(String(describing: error), privacy: .public)")
+            return false
         }
     }
 

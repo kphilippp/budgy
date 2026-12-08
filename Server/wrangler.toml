@@ -27,6 +27,8 @@ PUBLIC_URL = "https://budgy.thebudgyapp.workers.dev"
 APPLE_BUNDLE_ID = "com.kevinphilip.budgy"
 APPLE_TEAM_ID = "ZY527898U9"
 APPLE_SIWA_KEY_ID = "VGLUZ6H3NV"
+# One-time: the cron removes the old relay's unused bank connections at Plaid (see src/legacy.ts).
+LEGACY_CLEANUP = "remove"
 
 [[d1_databases]]
 binding = "DB"

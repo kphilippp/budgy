@@ -25,6 +25,8 @@ export interface Env {
   APPLE_SIWA_PRIVATE_KEY?: string;
   /** The Budgy user allowed to claim the old relay's bank connections. Production only. */
   LEGACY_OWNER_USER_ID?: string;
+  /** "remove" makes the cron remove the old relay's unused bank connections at Plaid, once. */
+  LEGACY_CLEANUP?: string;
   /** Enables /dev/login in the dev environment only. */
   DEV_TEST_LOGIN_SECRET?: string;
 }

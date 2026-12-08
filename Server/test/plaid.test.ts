@@ -280,6 +280,35 @@ describe("legacy relay claim", () => {
     expect(await testEnv.LEGACY_ITEMS!.get("item:legacy-1")).not.toBeNull();
   });
 
+  it("removes unused relay connections at Plaid once, keeping any the app uses", async () => {
+    await testEnv.LEGACY_ITEMS!.put("item:old-1", JSON.stringify({ access_token: "access-old-1", institution_name: "Chase" }));
+    await testEnv.LEGACY_ITEMS!.put("item:old-2", JSON.stringify({ access_token: "access-old-2", institution_name: "SoFi" }));
+    await testEnv.LEGACY_ITEMS!.put("item:old-3", JSON.stringify({ access_token: "access-old-3", institution_name: "Chase" }));
+    await testEnv.LEGACY_ITEMS!.put("item:claimed", JSON.stringify({ access_token: "access-claimed", institution_name: "Ally" }));
+    const owner = await createUser("owner");
+    await seedItem(owner.id, "claimed");
+    const calls = mockFetch({
+      "/item/remove": (body) => (body.access_token === "access-old-2" ? plaidError("ITEM_NOT_FOUND") : body.access_token === "access-old-3" ? plaidError("INTERNAL_SERVER_ERROR", 500) : { removed: true }),
+    });
+
+    const run = async (overrides: Partial<Env>) => {
+      const ctx = createExecutionContext();
+      await worker.scheduled!(createScheduledController({ scheduledTime: Date.UTC(2026, 11, 5, 12, 0), cron: "*/10 * * * *" }), { ...testEnv, ...overrides } as Env, ctx);
+      await waitOnExecutionContext(ctx);
+    };
+
+    await run({});
+    expect(calls.filter((c) => c.url.endsWith("/item/remove"))).toHaveLength(0);
+
+    await run({ LEGACY_CLEANUP: "remove" });
+    const removals = calls.filter((c) => c.url.endsWith("/item/remove")).map((c) => c.body.access_token).sort();
+    expect(removals).toEqual(["access-old-1", "access-old-2", "access-old-3"]);
+    expect(await testEnv.LEGACY_ITEMS!.get("item:old-1")).toBeNull();
+    expect(await testEnv.LEGACY_ITEMS!.get("item:old-2")).toBeNull();
+    expect(await testEnv.LEGACY_ITEMS!.get("item:old-3")).not.toBeNull();
+    expect(await testEnv.LEGACY_ITEMS!.get("item:claimed")).not.toBeNull();
+  });
+
   it("refuses when no owner is configured", async () => {
     const user = await createUser();
     expect((await callJson("/migrate/claim-legacy", { token: user.token, body: {} })).status).toBe(403);

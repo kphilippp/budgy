@@ -5,7 +5,7 @@ import { pullChanges, pushChanges, refreshBanks } from "./data/sync";
 import { PULL_TABLES } from "./data/tables";
 import { devFireWebhook, devLogin, devRoutesEnabled, devSandboxItem } from "./dev";
 import type { Env } from "./env";
-import { claimLegacyItems } from "./legacy";
+import { claimLegacyItems, removeLegacyItems } from "./legacy";
 import { ApiError, errorResponse, json } from "./lib/http";
 import { PlaidError, itemErrorMessage } from "./plaid/client";
 import { privacyPage, supportPage } from "./pages";
@@ -68,6 +68,10 @@ function toResponse(error: unknown, label: string): Response {
 }
 
 async function runCron(env: Env, scheduledTime: number): Promise<void> {
+  // A run that removes old relay connections skips the rest, to stay well inside the subrequest
+  // limit. If removals only fail, the normal sync still runs.
+  const cleanup = await removeLegacyItems(env);
+  if (cleanup && cleanup.removed > 0) return;
   const synced = await runScheduledSync(env);
   const now = Date.now();
   await env.DB.batch([

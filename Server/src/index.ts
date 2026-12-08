@@ -8,6 +8,7 @@ import type { Env } from "./env";
 import { claimLegacyItems } from "./legacy";
 import { ApiError, errorResponse, json } from "./lib/http";
 import { PlaidError, itemErrorMessage } from "./plaid/client";
+import { privacyPage, supportPage } from "./pages";
 import { completeLink, createLink, removeItem } from "./plaid/link";
 import { runScheduledSync } from "./plaid/sync";
 import { handlePlaidWebhook } from "./plaid/webhook";
@@ -23,6 +24,9 @@ const authed =
 
 const routes: { method: string; pattern: RegExp; label: string; handler: Handler; dev?: true }[] = [
   { method: "GET", pattern: /^\/health$/, label: "/health", handler: async (_r, env) => health(env) },
+  { method: "GET", pattern: /^\/$/, label: "/", handler: async () => new Response(null, { status: 302, headers: { location: "/support" } }) },
+  { method: "GET", pattern: /^\/privacy$/, label: "/privacy", handler: async (_r, env) => privacyPage(env) },
+  { method: "GET", pattern: /^\/support$/, label: "/support", handler: async (_r, env) => supportPage(env) },
   { method: "POST", pattern: /^\/auth\/apple$/, label: "/auth/apple", handler: (r, env) => signInWithApple(r, env) },
   { method: "POST", pattern: /^\/auth\/refresh$/, label: "/auth/refresh", handler: (r, env) => refresh(r, env) },
   { method: "POST", pattern: /^\/auth\/signout$/, label: "/auth/signout", handler: (r, env) => signOutRoute(r, env) },
@@ -87,7 +91,9 @@ export default {
     let label = "unknown";
     let response: Response;
     try {
-      const route = routes.find((r) => r.method === request.method && r.pattern.test(path) && (!r.dev || devRoutesEnabled(env)));
+      // HEAD is answered like GET without the body (link checkers use it on the web pages).
+      const method = request.method === "HEAD" ? "GET" : request.method;
+      const route = routes.find((r) => r.method === method && r.pattern.test(path) && (!r.dev || devRoutesEnabled(env)));
       if (!route) throw new ApiError(404, "not_found", "Not found.");
       label = route.label;
       response = await route.handler(request, env, ctx, route.pattern.exec(path)!.slice(1));
@@ -95,7 +101,7 @@ export default {
       response = toResponse(error, label);
     }
     console.log(JSON.stringify({ event: "request", method: request.method, route: label, status: response.status, ms: Date.now() - started }));
-    return response;
+    return request.method === "HEAD" ? new Response(null, response) : response;
   },
 
   async scheduled(controller, env, ctx): Promise<void> {

@@ -27,6 +27,12 @@ struct SettingsView: View {
                     DeveloperSection()
                     #endif
                     Section {
+                        Link(destination: ServerConfig.baseURL.appending(path: "support")) {
+                            Label("Help & Support", systemImage: "questionmark.circle.fill")
+                        }
+                        Link(destination: ServerConfig.baseURL.appending(path: "privacy")) {
+                            Label("Privacy Policy", systemImage: "hand.raised.fill")
+                        }
                         LabeledContent("Version", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0")
                     } footer: {
                         Text("Your budget is saved to your Budgy account, so it's safe if you lose your iPhone. Banks connect through Plaid, and the Advisor runs on Apple's on-device model. No ads, no tracking, and your data is never sold.")
@@ -342,7 +348,7 @@ private struct PreferencesSection: View {
     @AppStorage(SettingsKeys.notificationsEnabled) private var notifications = false
     @AppStorage(SettingsKeys.usePrivateCloudCompute) private var usePCC = false
     @AppStorage("rothAnnualLimit") private var rothLimit: Double = 7_500
-    @AppStorage(SettingsKeys.appearance) private var appearance: AppAppearance = .dark
+    @AppStorage(SettingsKeys.appearance) private var appearance: AppAppearance = .system
     @AppStorage(SettingsKeys.themeColor) private var theme: AppTheme = .blue
 
     var body: some View {

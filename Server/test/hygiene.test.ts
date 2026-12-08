@@ -35,6 +35,24 @@ describe("API hygiene", () => {
     }
   });
 
+  it("serves the privacy and support pages as locked-down HTML", async () => {
+    for (const path of ["/privacy", "/support"]) {
+      const response = await call(path, { method: "GET" });
+      expect(response.status, path).toBe(200);
+      expect(response.headers.get("content-type")).toContain("text/html");
+      expect(response.headers.get("content-security-policy")).toContain("default-src 'none'");
+      const html = await response.text();
+      expect(html).toContain("thebudgyapp@gmail.com");
+      expect(html).not.toMatch(/<script/i);
+    }
+    const head = await call("/privacy", { method: "HEAD" });
+    expect(head.status).toBe(200);
+    expect(await head.text()).toBe("");
+    const root = await call("/", { method: "GET" });
+    expect(root.status).toBe(302);
+    expect(root.headers.get("location")).toBe("/support");
+  });
+
   it("hides the dev-only routes in production", async () => {
     expect((await call("/dev/login", { body: { secret: "x", name: "a" } })).status).toBe(404);
   });

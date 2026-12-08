@@ -5,7 +5,6 @@ import { pullChanges, pushChanges, refreshBanks } from "./data/sync";
 import { PULL_TABLES } from "./data/tables";
 import { devFireWebhook, devLogin, devRoutesEnabled, devSandboxItem } from "./dev";
 import type { Env } from "./env";
-import { claimLegacyItems, removeLegacyItems } from "./legacy";
 import { ApiError, errorResponse, json } from "./lib/http";
 import { PlaidError, itemErrorMessage } from "./plaid/client";
 import { privacyPage, supportPage } from "./pages";
@@ -39,7 +38,6 @@ const routes: { method: string; pattern: RegExp; label: string; handler: Handler
   { method: "POST", pattern: /^\/link\/complete$/, label: "/link/complete", handler: authed((r, env, user, ctx) => completeLink(r, env, user, ctx)) },
   { method: "DELETE", pattern: /^\/items\/([^/]+)$/, label: "/items/:id", handler: authed((_r, env, user, _ctx, [id]) => removeItem(env, user, decodeURIComponent(id))) },
   { method: "POST", pattern: /^\/plaid\/webhook$/, label: "/plaid/webhook", handler: (r, env, ctx) => handlePlaidWebhook(r, env, ctx) },
-  { method: "POST", pattern: /^\/migrate\/claim-legacy$/, label: "/migrate/claim-legacy", handler: authed((_r, env, user) => claimLegacyItems(env, user)) },
   { method: "POST", pattern: /^\/dev\/login$/, label: "/dev/login", handler: (r, env) => devLogin(r, env), dev: true },
   { method: "POST", pattern: /^\/dev\/sandbox-item$/, label: "/dev/sandbox-item", handler: (r, env, ctx) => devSandboxItem(r, env, ctx), dev: true },
   { method: "POST", pattern: /^\/dev\/fire-webhook$/, label: "/dev/fire-webhook", handler: (r, env) => devFireWebhook(r, env), dev: true },
@@ -68,10 +66,6 @@ function toResponse(error: unknown, label: string): Response {
 }
 
 async function runCron(env: Env, scheduledTime: number): Promise<void> {
-  // A run that removes old relay connections skips the rest, to stay well inside the subrequest
-  // limit. If removals only fail, the normal sync still runs.
-  const cleanup = await removeLegacyItems(env);
-  if (cleanup && cleanup.removed > 0) return;
   const synced = await runScheduledSync(env);
   const now = Date.now();
   await env.DB.batch([

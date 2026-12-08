@@ -1,6 +1,5 @@
 import { createExecutionContext, createScheduledController, waitOnExecutionContext } from "cloudflare:test";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Env } from "../src/env";
 import worker from "../src/index";
 import { appleTokenContext, seal } from "../src/lib/crypto";
 import {
@@ -252,65 +251,5 @@ describe("account deletion", () => {
     expect(response.status).toBe(502);
     expect(response.body.error.message).toMatch(/Nothing was deleted/);
     expect((await callJson("/me", { token: user.token })).status).toBe(200);
-  });
-});
-
-describe("legacy relay claim", () => {
-  it("moves the old relay's banks to the owner, once", async () => {
-    await testEnv.LEGACY_ITEMS!.put("item:legacy-1", JSON.stringify({ access_token: "access-legacy-1", institution_name: "Chase", is_investments: false }));
-    const owner = await createUser("owner");
-    const other = await createUser("other");
-    const asOwner: Partial<Env> = { LEGACY_OWNER_USER_ID: owner.id };
-    const calls = mockFetch({ "/item/webhook/update": () => ({}) });
-
-    expect((await callJson("/migrate/claim-legacy", { token: other.token, body: {} }, asOwner)).status).toBe(403);
-
-    const claimed = await callJson("/migrate/claim-legacy", { token: owner.token, body: {} }, asOwner);
-    expect(claimed.status).toBe(200);
-    expect(claimed.body.items).toEqual([{ id: "legacy-1", institution_name: "Chase", is_investments: false }]);
-    const stored = await item("legacy-1");
-    expect(stored).toMatchObject({ user_id: owner.id, is_legacy: 1, needs_sync: 1 });
-    expect(stored!.access_token).not.toContain("access-legacy-1");
-    expect(calls.find((c) => c.url.endsWith("/item/webhook/update"))!.body).toEqual({
-      access_token: "access-legacy-1",
-      webhook: "https://budgy.thebudgyapp.workers.dev/plaid/webhook",
-    });
-
-    expect((await callJson("/migrate/claim-legacy", { token: owner.token, body: {} }, asOwner)).status).toBe(409);
-    expect(await testEnv.LEGACY_ITEMS!.get("item:legacy-1")).not.toBeNull();
-  });
-
-  it("removes unused relay connections at Plaid once, keeping any the app uses", async () => {
-    await testEnv.LEGACY_ITEMS!.put("item:old-1", JSON.stringify({ access_token: "access-old-1", institution_name: "Chase" }));
-    await testEnv.LEGACY_ITEMS!.put("item:old-2", JSON.stringify({ access_token: "access-old-2", institution_name: "SoFi" }));
-    await testEnv.LEGACY_ITEMS!.put("item:old-3", JSON.stringify({ access_token: "access-old-3", institution_name: "Chase" }));
-    await testEnv.LEGACY_ITEMS!.put("item:claimed", JSON.stringify({ access_token: "access-claimed", institution_name: "Ally" }));
-    const owner = await createUser("owner");
-    await seedItem(owner.id, "claimed");
-    const calls = mockFetch({
-      "/item/remove": (body) => (body.access_token === "access-old-2" ? plaidError("ITEM_NOT_FOUND") : body.access_token === "access-old-3" ? plaidError("INTERNAL_SERVER_ERROR", 500) : { removed: true }),
-    });
-
-    const run = async (overrides: Partial<Env>) => {
-      const ctx = createExecutionContext();
-      await worker.scheduled!(createScheduledController({ scheduledTime: Date.UTC(2026, 11, 5, 12, 0), cron: "*/10 * * * *" }), { ...testEnv, ...overrides } as Env, ctx);
-      await waitOnExecutionContext(ctx);
-    };
-
-    await run({});
-    expect(calls.filter((c) => c.url.endsWith("/item/remove"))).toHaveLength(0);
-
-    await run({ LEGACY_CLEANUP: "remove" });
-    const removals = calls.filter((c) => c.url.endsWith("/item/remove")).map((c) => c.body.access_token).sort();
-    expect(removals).toEqual(["access-old-1", "access-old-2", "access-old-3"]);
-    expect(await testEnv.LEGACY_ITEMS!.get("item:old-1")).toBeNull();
-    expect(await testEnv.LEGACY_ITEMS!.get("item:old-2")).toBeNull();
-    expect(await testEnv.LEGACY_ITEMS!.get("item:old-3")).not.toBeNull();
-    expect(await testEnv.LEGACY_ITEMS!.get("item:claimed")).not.toBeNull();
-  });
-
-  it("refuses when no owner is configured", async () => {
-    const user = await createUser();
-    expect((await callJson("/migrate/claim-legacy", { token: user.token, body: {} })).status).toBe(403);
   });
 });

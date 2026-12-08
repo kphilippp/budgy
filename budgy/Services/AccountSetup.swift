@@ -7,23 +7,18 @@ private let setupLog = Logger(subsystem: "com.kevinphilip.budgy", category: "Acc
 /// One-time work after signing in, retried on later launches until it's done:
 /// 1. If this iPhone's data belongs to a different Apple ID, erase it first.
 /// 2. For a brand-new account, save the data Budgy kept on this iPhone to the account.
-/// 3. Ask the server for the bank connections from Budgy's old single-user relay (only the
-///    owner's account gets them), so no bank has to be linked (and billed) again.
 @MainActor
 enum AccountSetup {
     private enum Keys {
         static let dataOwner = "localDataOwnerAppleID"
         static let pendingUploadPrefix = "pendingInitialUpload."
-        static let legacyClaimPrefix = "legacyClaimDone."
-        static let legacyClaimFirstTriedPrefix = "legacyClaimFirstTried."
         static var pendingUpload: String { pendingUploadPrefix + ServerConfig.storageKey }
-        static var legacyClaimDone: String { legacyClaimPrefix + ServerConfig.storageKey }
-        static var legacyClaimFirstTried: String { legacyClaimFirstTriedPrefix + ServerConfig.storageKey }
+        /// Left by the old relay-claim step (since removed); forgetDevice still clears them.
+        static let retiredPrefixes = ["legacyClaimDone.", "legacyClaimFirstTried."]
     }
 
     enum Step {
         case savingData
-        case movingBanks
     }
 
     /// Called right after a successful sign-in.
@@ -64,14 +59,6 @@ enum AccountSetup {
                 try await LocalDataUpload.run(api: api, context: context)
                 defaults.set(false, forKey: Keys.pendingUpload)
             }
-            if !defaults.bool(forKey: Keys.legacyClaimDone) {
-                if ServerConfig.isProduction {
-                    onStep?(.movingBanks)
-                    try await claimRelayBanks(api: api, context: context, sync: sync)
-                } else {
-                    defaults.set(true, forKey: Keys.legacyClaimDone)  // the dev server never had a relay
-                }
-            }
         } catch APIError.offline {
             return nil
         } catch {
@@ -79,34 +66,6 @@ enum AccountSetup {
             return error.localizedDescription
         }
         return nil
-    }
-
-    private static func claimRelayBanks(api: APIClient, context: ModelContext, sync: SyncService) async throws {
-        do {
-            let items = try await api.claimLegacyBanks()
-            UserDefaults.standard.set(true, forKey: Keys.legacyClaimDone)
-            setupLog.info("Moved \(items.count, privacy: .public) bank connections to this account")
-            await sync.registerServerItems(items, context: context)
-            _ = try? await api.refreshBanks()
-        } catch let error as APIError {
-            switch error.code {
-            case "already_claimed", "not_found":
-                // Already moved, or this server never had a relay.
-                UserDefaults.standard.set(true, forKey: Keys.legacyClaimDone)
-            case "not_owner":
-                // Either these banks belong to someone else, or the server hasn't been told this
-                // account owns them yet. Keep asking on launch for two days, then stop.
-                let defaults = UserDefaults.standard
-                let firstTried = defaults.object(forKey: Keys.legacyClaimFirstTried) as? Date ?? .now
-                defaults.set(firstTried, forKey: Keys.legacyClaimFirstTried)
-                if Date.now.timeIntervalSince(firstTried) > 2 * 86_400 {
-                    defaults.set(true, forKey: Keys.legacyClaimDone)
-                }
-                setupLog.info("Relay banks not claimable by this account")
-            default:
-                throw error
-            }
-        }
     }
 
     /// Erases Budgy's data on this iPhone (the account and server copy are untouched).
@@ -129,7 +88,7 @@ enum AccountSetup {
         let defaults = UserDefaults.standard
         defaults.removeObject(forKey: Keys.dataOwner)
         for key in defaults.dictionaryRepresentation().keys
-        where key.hasPrefix(Keys.pendingUploadPrefix) || key.hasPrefix(Keys.legacyClaimPrefix) || key.hasPrefix(Keys.legacyClaimFirstTriedPrefix) {
+        where key.hasPrefix(Keys.pendingUploadPrefix) || Keys.retiredPrefixes.contains(where: key.hasPrefix) {
             defaults.removeObject(forKey: key)
         }
         SyncEngine.forgetAll()

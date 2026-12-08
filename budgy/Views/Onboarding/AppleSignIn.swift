@@ -19,14 +19,13 @@ struct AppleSignInButton: View {
     @State private var errorMessage: String?
 
     private enum Phase: Equatable {
-        case idle, signingIn, savingData, movingBanks
+        case idle, signingIn, savingData
 
         var message: String {
             switch self {
             case .idle: ""
             case .signingIn: "Signing in…"
             case .savingData: "Saving your budget to your account…"
-            case .movingBanks: "Moving your bank connections…"
             }
         }
     }
@@ -98,8 +97,8 @@ struct AppleSignInButton: View {
                 AccountSetup.prepare(for: user, isNewUser: isNewUser, context: context, sync: sync)
             }
             // If a setup step fails, Budgy retries it on the next launch; signing in still worked.
-            let setupProblem = await AccountSetup.resume(api: accounts.api, context: context, sync: sync) { step in
-                phase = step == .savingData ? .savingData : .movingBanks
+            let setupProblem = await AccountSetup.resume(api: accounts.api, context: context, sync: sync) { _ in
+                phase = .savingData
             }
             if let setupProblem {
                 signInLog.error("First-run setup will retry: \(setupProblem, privacy: .public)")

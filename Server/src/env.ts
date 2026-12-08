@@ -1,8 +1,6 @@
 /** Bindings, variables, and secrets the worker runs with. See wrangler.toml and Server/README.md. */
 export interface Env {
   DB: D1Database;
-  /** The old single-user relay's KV namespace. Production only, until the legacy claim is cleaned up. */
-  LEGACY_ITEMS?: KVNamespace;
   AUTH_LIMITER?: RateLimit;
   CF_VERSION_METADATA?: WorkerVersionMetadata;
 
@@ -23,10 +21,6 @@ export interface Env {
   SESSION_SIGNING_KEY: string;
   /** Contents of the Sign in with Apple .p8 key. */
   APPLE_SIWA_PRIVATE_KEY?: string;
-  /** The Budgy user allowed to claim the old relay's bank connections. Production only. */
-  LEGACY_OWNER_USER_ID?: string;
-  /** "remove" makes the cron remove the old relay's unused bank connections at Plaid, once. */
-  LEGACY_CLEANUP?: string;
   /** Enables /dev/login in the dev environment only. */
   DEV_TEST_LOGIN_SECRET?: string;
 }

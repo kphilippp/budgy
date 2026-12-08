@@ -29,7 +29,6 @@ describe("API hygiene", () => {
       ["POST", "/link/create"],
       ["POST", "/link/complete"],
       ["DELETE", "/items/x"],
-      ["POST", "/migrate/claim-legacy"],
     ]) {
       expect((await call(path, { method, body: method === "POST" ? {} : undefined })).status, `${method} ${path}`).toBe(401);
     }

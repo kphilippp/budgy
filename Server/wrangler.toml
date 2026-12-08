@@ -27,19 +27,12 @@ PUBLIC_URL = "https://budgy.thebudgyapp.workers.dev"
 APPLE_BUNDLE_ID = "com.kevinphilip.budgy"
 APPLE_TEAM_ID = "ZY527898U9"
 APPLE_SIWA_KEY_ID = "VGLUZ6H3NV"
-# One-time: the cron removes the old relay's unused bank connections at Plaid (see src/legacy.ts).
-LEGACY_CLEANUP = "remove"
 
 [[d1_databases]]
 binding = "DB"
 database_name = "budgy-prod"
 database_id = "c6eba7c2-a0fc-4259-81f9-16c1f4117816"
 migrations_dir = "migrations"
-
-# The old relay's bank connections, read once by /migrate/claim-legacy. Remove after cleanup.
-[[kv_namespaces]]
-binding = "LEGACY_ITEMS"
-id = "406b620f779b40baa8671ac000f6c803"
 
 [[ratelimits]]
 name = "AUTH_LIMITER"

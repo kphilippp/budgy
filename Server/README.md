@@ -38,9 +38,7 @@ Set with `npx wrangler secret put NAME` (add `--env dev` for dev). Never paste t
 | `TOKEN_KEYS` | AES-256 keys that encrypt Plaid access tokens and Apple refresh tokens in D1, as JSON `{"1": "<base64>"}`. **Production's is backed up in the Mac's login Keychain as "Budgy production TOKEN_KEYS"**; losing it means re-linking every bank. |
 | `SESSION_SIGNING_KEY` | Signs Budgy's one-hour access tokens (losing it just signs everyone out) |
 | `APPLE_SIWA_PRIVATE_KEY` | The Sign in with Apple key (`AuthKey_VGLUZ6H3NV.p8` in `~/.appstoreconnect/private_keys/`) |
-| `LEGACY_OWNER_USER_ID` | Production only: the account allowed to claim the old relay's bank connections |
 | `DEV_TEST_LOGIN_SECRET` | Dev only: enables `/dev/login` for scripted tests (copy kept in `Server/.dev.vars`) |
-| `APP_TOKEN` | Leftover from the old relay; unused, delete during cleanup |
 
 ## API
 
@@ -59,7 +57,6 @@ All bodies are JSON. Errors look like `{"error": {"code": "…", "message": "…
 | `POST /link/create`, `POST /link/complete` | ✓ | Plaid Hosted Link; pass `item_id` to reconnect a bank |
 | `DELETE /items/:id` | ✓ | Disconnect a bank (stops Plaid billing); its accounts stay as manual ones |
 | `POST /plaid/webhook` | Plaid signature | Plaid's updates, verified before use |
-| `POST /migrate/claim-legacy` | ✓ owner | One-time move of the old relay's banks into the owner's account |
 
 ## How sync works
 

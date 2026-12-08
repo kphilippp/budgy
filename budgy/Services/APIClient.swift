@@ -310,13 +310,6 @@ extension APIClient {
         return response.pending
     }
 
-    /// Moves the bank connections from Budgy's old single-user relay into this account.
-    func claimLegacyBanks() async throws -> [LinkedItem] {
-        struct Response: Decodable { let items: [LinkedItem] }
-        let response: Response = try await post("/migrate/claim-legacy", body: Empty())
-        return response.items
-    }
-
     func deleteAccount() async throws {
         try await delete("/me")
     }

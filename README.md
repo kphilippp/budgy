@@ -17,9 +17,42 @@ A private, Apple-native personal finance app for iPhone, built with SwiftUI, Swi
 | Folder | Contents |
 |---|---|
 | `budgy/` | The iOS app (open `budgy.xcodeproj` in Xcode) |
-| `Server/` | Cloudflare Worker relay that keeps Plaid keys off the phone; see `Server/README.md` |
+| `Server/` | Cloudflare Worker and D1 database: sign-in, sync, and Plaid; see `Server/README.md` |
+| `scripts/` | Run on a phone, ship to TestFlight |
 
 ## Testing without a bank
-In the app, go to **Settings → Bank Connections → Connect Demo Bank** for realistic fake accounts and transactions.
+Choose **Try with demo data** during setup, or go to **Settings → Bank Connections → Try with Demo Data**,
+for realistic fake accounts and transactions. Demo data stays on the phone.
 
-Secrets (Plaid keys, the relay app token) are never stored in this repository.
+## Runbook
+
+### Run on your iPhone
+```sh
+scripts/run-on-phone.sh
+```
+
+### Ship the server
+Pushing to `main` deploys production automatically (Cloudflare Workers Builds, about 5 minutes),
+including new database migrations. Before pushing, in `Server/`: `npm test`, `npm run typecheck`,
+then `npm run deploy:dev` and `npm run e2e:dev`.
+
+Then check that https://budgy.thebudgyapp.workers.dev/health shows a new version.
+
+### Ship the app to TestFlight
+```sh
+scripts/testflight.sh
+```
+Deploy the server first if the app needs something new from it, and keep the server working with older
+builds until testers have updated. TestFlight builds expire 90 days after upload.
+
+### When something breaks
+| Problem | What to do |
+|---|---|
+| Bad server deploy | In `Server/`: `npx wrangler rollback`. Then fix or revert on `main`, or the next push brings it back. Rollbacks don't undo database migrations. |
+| Errors in production | In `Server/`: `npx wrangler tail`, or Cloudflare dashboard → Workers → `budgy` → Logs |
+| Lost or damaged data | "Restoring the database" in `Server/README.md` |
+| A bank stops updating | In Budgy: Settings → Bank Connections, and reconnect it |
+
+### Secrets
+Plaid keys, signing keys, and encryption keys are never stored in this repository. `Server/README.md`
+lists each one, where it lives, and what losing it means.

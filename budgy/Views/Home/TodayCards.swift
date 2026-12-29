@@ -297,11 +297,10 @@ struct SyncProblemCard: View {
 
 struct SampleDataBanner: View {
     @Environment(\.modelContext) private var context
-    @Environment(\.themeColor) private var themeColor
 
     var body: some View {
         HStack(spacing: 12) {
-            IconBadge(systemImage: "sparkles", color: themeColor, size: 36)
+            IconBadge(systemImage: "sparkles", color: .accentInk, size: 36)
             VStack(alignment: .leading, spacing: 2) {
                 Text("You're looking at sample data").font(.subheadline.weight(.semibold))
                 Text("Connect your bank in Settings, or remove it when you're ready.")

@@ -2,7 +2,8 @@ import SwiftUI
 import UIKit
 
 // Budgy's palette: plain paper, deep green ink, and one deep color per stream.
-// Every color resolves separately for light and dark mode. Rules: .claude/skills/budgy-design/SKILL.md
+// Every color resolves separately for light and dark mode. Surfaces, ink and the main streams come from the
+// color style chosen in Settings (StyleStore.swift); the rest never change. Rules: .claude/skills/budgy-design/SKILL.md
 
 extension UIColor {
     convenience init(hex: UInt32, alpha: Double = 1) {
@@ -27,20 +28,23 @@ extension Color {
 
     // MARK: Surfaces
 
-    /// The page: white in light mode, deep green-black in dark mode.
-    static let canvas = Color(light: 0xFFFFFF, dark: 0x0F1714)
+    /// The page: white in light mode, nearly black in dark mode.
+    static var canvas: Color { StyleStore.shared.palette.canvas }
     /// Panels that sit on the canvas.
-    static let surface = Color(light: 0xF6F9F7, dark: 0x18231E)
+    static var surface: Color { StyleStore.shared.palette.surface }
     /// Things that float above panels (the swipe card, sheets' fields).
-    static let surfaceRaised = Color(light: 0xFFFFFF, dark: 0x1E2B25)
+    static var surfaceRaised: Color { StyleStore.shared.palette.surfaceRaised }
     /// Panel edges and dividers.
-    static let hairline = Color(light: 0xE1E8E4, dark: 0x26332D)
+    static var hairline: Color { StyleStore.shared.palette.hairline }
 
     // MARK: Ink
 
-    static let ink = Color(light: 0x15211C, dark: 0xEDF3EF)
-    static let inkSecondary = Color(light: 0x5A6862, dark: 0x9CAAA3)
-    static let inkTertiary = Color(light: 0x7C8983, dark: 0x74827B)
+    static var ink: Color { StyleStore.shared.palette.ink }
+    static var inkSecondary: Color { StyleStore.shared.palette.inkSecondary }
+    static var inkTertiary: Color { StyleStore.shared.palette.inkTertiary }
+
+    /// Links and small marks on the page, in the style's main color.
+    static var accentInk: Color { StyleStore.shared.palette.accentInk }
 
     // MARK: Organic hues (categories, goals, accounts, semantics)
 
@@ -61,12 +65,12 @@ extension Color {
 
     // MARK: Streams (deep enough in both modes to carry white labels)
 
-    static let streamBills = Color(light: 0x7A3E2E, dark: 0xA4573F)
-    static let streamSpending = Color(light: 0x0F5A48, dark: 0x1B7A62)
-    static let streamSaving = Color(light: 0x2C4A86, dark: 0x4167B5)
+    static var streamBills: Color { StyleStore.shared.palette.bills }
+    static var streamSpending: Color { StyleStore.shared.palette.spending }
+    static var streamSaving: Color { StyleStore.shared.palette.saving }
     /// Money with no job yet. Pale: its labels are dark.
-    static let streamFree = Color(light: 0xA8D5C4, dark: 0xA8D5C4)
-    static let streamMore = Color(light: 0x66756E, dark: 0x4D5C55)
+    static var streamFree: Color { StyleStore.shared.palette.free }
+    static var streamMore: Color { StyleStore.shared.palette.more }
 
     /// The stream for a group or goal, by its stored color name.
     static func stream(named name: String) -> Color {
@@ -106,6 +110,7 @@ extension ShapeStyle where Self == Color {
     static var ink: Color { Color.ink }
     static var inkSecondary: Color { Color.inkSecondary }
     static var inkTertiary: Color { Color.inkTertiary }
+    static var accentInk: Color { Color.accentInk }
     static var spruce: Color { Color.spruce }
     static var moss: Color { Color.moss }
     static var ochre: Color { Color.ochre }

@@ -40,5 +40,5 @@ enum SettingsKeys {
     static let lastSync = "lastPlaidSync"
     static let demoBankEnabled = "demoBankEnabled"
     static let appearance = "appearance"
-    static let themeColor = "themeColor"
+    static let colorStyle = "colorStyle"
 }

@@ -101,7 +101,11 @@ landscape the whole page scrolls. Lists use `StreamList`; the columns choice is 
 - Streams: `.streamBills`, `.streamSpending` (also the accent), `.streamSaving`, `.streamFree` (pale,
   dark labels), `.streamMore`, and `Color.stream(named:)` for groups and goals. All but `streamFree`
   carry white labels in both modes.
-- Meaning: `.positive`, `.caution`, `.negative`. There is no accent picker.
+- Meaning: `.positive`, `.caution`, `.negative`. These and the group colors never change.
+- **Color styles.** Settings > Colors and icon offers 18 (`ColorStyle.swift`), each with a matching icon. A style turns the
+  surfaces, ink and four main streams to its own hues at the *same lightness*, so contrast holds. Never assume `.streamSpending`
+  is green or name a stream by its color in copy; use `.accentInk` for links. Never store these colors: read them in `body`.
+  After changing a logo color, run `scripts/make-icons.sh`. `-colorStyle harbor` opens the app in a style.
 - `BudgyColor.named(_:)` hues are pastel in dark mode: never put white text on them. Stored color names
   never change.
 - No gradients, no shadows, no glass behind content. Liquid Glass is for toolbars and buttons only.
@@ -191,7 +195,7 @@ xcrun simctl launch booted com.kevinphilip.budgy -BudgyDemo YES -BudgyNoPayday Y
 `-BudgyDemo YES` signs into the test account with the Demo Bank (first run only),
 `-BudgyNoPayday YES` keeps the payday flow closed, `-BudgyTab` is `home|budget|sort|goals|accounts`,
 `-appearance` is `dark|light`, `-hasCompletedOnboarding NO` shows onboarding.
-`-BudgyOpen bills|bill|found|transactions|purchase|group|months|days|debt|settings|ask|paycheck` opens a screen
+`-BudgyOpen bills|bill|found|transactions|purchase|group|months|days|debt|settings|ask|paycheck|colors` opens a screen
 directly, `-BudgyAsk "Can I spend $400?|What bills are due?"` asks each question in Ask Budgy,
 and `-BudgyGoals YES` adds two goals to an account with none.
 

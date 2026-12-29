@@ -31,11 +31,6 @@ extension Date {
 
 // MARK: - Colors
 
-extension EnvironmentValues {
-    /// The accent for buttons and selection. White labels stay legible on it in both modes.
-    @Entry var themeColor: Color = .streamSpending
-}
-
 enum BudgyColor {
 
     /// Names you can pick for categories and goals. Stored by name, so these strings never change.

@@ -48,7 +48,7 @@ struct InsightCards: View {
                     Image(systemName: "chevron.right").imageScale(.small)
                 }
                 .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.spruce)
+                .foregroundStyle(.accentInk)
             }
             .monospacedDigit()
             .fixedSize(horizontal: false, vertical: typeSize.isAccessibilitySize)
@@ -78,7 +78,7 @@ struct InsightCards: View {
         case .chargedAfterCancel, .chargedTwice, .overUsual: .negative
         case .shortCheck, .priceUp, .cardNearLimit, .fees: .caution
         case .underUsual: .positive
-        case .renewing, .habit, .maybeEnded: .spruce
+        case .renewing, .habit, .maybeEnded: .accentInk
         }
     }
 

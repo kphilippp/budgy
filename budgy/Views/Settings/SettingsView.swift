@@ -122,7 +122,7 @@ private struct PhoneSettings: View {
             Picker("Appearance", selection: $appearance) { ForEach(AppAppearance.allCases) { Text($0 == .system ? "Same as phone" : $0.title).tag($0) } }
                 .labelsHidden().fixedSize().tint(.inkSecondary).padding(.trailing, -12)
         }
-        SettingLink(name: "App icon", showsDivider: false) { AppIconPicker() }
+        SettingLink(name: "Colors and icon", value: StyleStore.shared.style.title, showsDivider: false) { ColorStylePicker() }
     }
 }
 

@@ -34,7 +34,7 @@
         "resources",
       ],
       "build-settings": {
-        "ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES": "AppIcon-Midnight AppIcon-Sunset AppIcon-Ocean AppIcon-Mono",
+        "ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES": "AppIcon-Harbor AppIcon-Dusk AppIcon-Lantern AppIcon-Slate AppIcon-Rosewood AppIcon-Cobalt AppIcon-Marigold AppIcon-Terracotta AppIcon-Olive AppIcon-Orchid AppIcon-Ink AppIcon-Cherry AppIcon-Walnut AppIcon-Lagoon AppIcon-Violet AppIcon-Lime AppIcon-Ember AppIcon-Midnight AppIcon-Sunset AppIcon-Ocean AppIcon-Mono",
         "ASSETCATALOG_COMPILER_APPICON_NAME": "AppIcon",
         "BUDGY_API_BASE_URL": "https://budgy.thebudgyapp.workers.dev",
         "BUDGY_DEV_API_BASE_URL": "https://budgy-dev.thebudgyapp.workers.dev",

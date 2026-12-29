@@ -78,6 +78,10 @@ struct StreamSource: Equatable {
     /// How much of the bar income really covers. Less than 1 means the plan is short.
     var covered = 1.0
     var shortLabel = ""
+    /// Follows a finger: goes exactly where it's put.
+    var isHeld = false
+
+    var frame: CGRect { CGRect(x: x, y: y, width: width, height: height) }
 }
 
 /// Everything a stream field should show right now. The simulation carries the picture there.

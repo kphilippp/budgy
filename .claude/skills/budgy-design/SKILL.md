@@ -13,7 +13,7 @@ they care most about motion that never steps, jumps, or shows a gap.
 Approved reference: `build/motion-study/app/index.html` (local only, not in git). When a
 web-flavored skill conflicts with this file, this file wins.
 
-Status: all five tabs are on Streams. Onboarding, payday, detail screens, planning, subscriptions,
+Status: the opening, setup, sign-in, payday, the lock screen and all five tabs are on Streams. Detail screens, planning, subscriptions,
 settings and the advisor still use panels and SF Symbol tiles until they're rebuilt. Don't add new
 screens in the old style.
 
@@ -29,6 +29,8 @@ Platform: iOS 27.2+, SwiftUI. Check every screen in light **and** dark.
 | `StreamRow`, `StreamList` (rows or two columns), `ColumnsButton` | `budgy/Views/Streams/StreamList.swift` |
 | `StreamTabBar`, `StreamIcon` | `budgy/Views/Streams/StreamTabBar.swift` |
 | `StreamPage`, `StreamHeader`, `StreamListHeader`, `FactStrip`, `PageSection`, `FigureRow`, `LinkRow`, `ListNote` | `budgy/Views/Streams/StreamPage.swift` |
+| Full-screen moments: `StreamStage`, `StageTitle`, `StageButtonStyle`, `StageLinkStyle`, `StreamGrip` | `budgy/Views/Streams/StreamStage.swift` |
+| The logo opening: `BudgyMark`, `OpeningView`, `Opening` (its launch-screen twin is `LaunchMark` in the assets) | `budgy/Views/Streams/Opening.swift` |
 | How a page describes its streams (the pattern to copy) | `TodayStreams`, `BudgetStreams`, `SortStreams`, `GoalStreams`, `AccountStreams`, each beside its page |
 | Colors | `budgy/Views/Components/Palette.swift` |
 | Figtree text styles, `MoneyText`, `Motion`, `Radius`, `.budgyCanvas()`, `Haptics`, `.pressable` | `budgy/Views/Components/DesignSystem.swift` |
@@ -62,6 +64,10 @@ Platform: iOS 27.2+, SwiftUI. Check every screen in light **and** dark.
   purchase bending toward a group. Goals, monthly saving into tanks that fill (`tank`), with handles on
   the edges to move money between neighbors. Accounts, everything you have pouring into one bar, then
   into yours and owed.
+- **Flows (setup, payday):** one `StreamStage` for the whole flow, never a new field per step. Keep a
+  stream's id when it means the same thing on the next step, so it bends instead of draining. White
+  button on a stream, ink button on the page. Changing the logo means changing `BudgyMark` and both
+  `LaunchMark` files, or the launch jumps.
 - **Dragging a stream:** set `isHeld` so its top edge is exactly under the finger, and raise `stiffness`
   so the rest keeps up. Show the result live in the list, save once on release, and put everything back
   if the system cancels the touch. Every drag also needs buttons that do the same thing.

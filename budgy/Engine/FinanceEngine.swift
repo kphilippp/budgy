@@ -161,6 +161,20 @@ struct FinanceEngine {
         goals.filter { !$0.isArchived && !$0.isComplete && $0.contributionPerPaycheck > 0 && !$0.isFunded(forPeriodStarting: currentPeriod.start) }
     }
 
+    /// Bills Budgy found on its own, due before your next payday, that you haven't confirmed.
+    /// Safe to Spend doesn't hold money back for these, so anything showing it should say so.
+    var unconfirmedCharges: [UpcomingCharge] {
+        let today = calendar.startOfDay(for: now)
+        return recurring
+            .filter { $0.needsReview && $0.kind != .payYourselfFirst }
+            .flatMap { item in
+                item.dueDates(from: today, to: calendar.startOfDay(for: nextPayday), includingUnreviewed: true, calendar: calendar).map {
+                    UpcomingCharge(name: item.name, amount: item.amount, date: $0, source: item.kind == .bill ? .bill : .subscription, systemImage: item.systemImage)
+                }
+            }
+            .sorted { $0.date < $1.date }
+    }
+
     func safeToSpend(until date: Date? = nil) -> SafeToSpendResult {
         let until = calendar.startOfDay(for: date ?? nextPayday)
         let today = calendar.startOfDay(for: now)

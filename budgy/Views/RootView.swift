@@ -46,6 +46,7 @@ struct RootView: View {
     @AppStorage(SettingsKeys.appearance) private var appearance: AppAppearance = .system
     @Query(filter: #Predicate<Transaction> { $0.needsCategoryReview }) private var unsorted: [Transaction]
     @State private var navigation = AppNavigation()
+    @State private var opening = Opening()
     @State private var isKeyboardUp = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -81,11 +82,16 @@ struct RootView: View {
             .transition(reduceMotion ? .opacity : .scale(scale: 0.96).combined(with: .opacity))
             }
 
+            if !opening.isDone {
+                OpeningView(canStart: !lock.isEnabled || lock.isUnlocked)
+            }
+
             if lock.isEnabled && !lock.isUnlocked {
                 LockScreen()
                     .transition(.opacity)
             }
         }
+        .environment(opening)
         .animation(Motion.gentle, value: lock.isUnlocked)
         .animation(Motion.gentle, value: accounts.hasCompletedOnboarding)
         .animation(Motion.gentle, value: accounts.isSignedIn && !accounts.isFinishingSetup)
@@ -123,32 +129,25 @@ struct RootView: View {
 /// Covers the app until Face ID succeeds.
 private struct LockScreen: View {
     @Environment(BiometricLock.self) private var lock
-    @Environment(\.themeColor) private var themeColor
 
     var body: some View {
-        VStack(spacing: 18) {
+        VStack(spacing: 12) {
             Spacer()
-            IconBadge(systemImage: "lock.fill", color: themeColor, size: 76)
-            Text("Budgy")
-                .font(.display(.largeTitle))
             Text("Locked to keep your money private.")
                 .font(.subheadline)
-                .foregroundStyle(.secondary)
-            Spacer()
+                .foregroundStyle(.inkSecondary)
             Button {
                 Task { await lock.unlock() }
             } label: {
                 Label("Unlock with Face ID", systemImage: "faceid")
-                    .frame(maxWidth: .infinity)
             }
-            .buttonStyle(.glassProminent)
-            .foregroundStyle(.white)
-            .controlSize(.large)
+            .buttonStyle(StageButtonStyle())
             .padding(.horizontal, 24)
             .padding(.bottom, 32)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background { BudgyBackground() }
+        // In the same place the opening draws it, so unlocking carries straight on.
+        .background { ZStack { Color.canvas; BudgyMark() }.ignoresSafeArea() }
     }
 }
 

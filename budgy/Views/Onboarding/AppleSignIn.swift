@@ -11,6 +11,8 @@ struct AppleSignInButton: View {
     @Environment(SyncService.self) private var sync
     @Environment(\.modelContext) private var context
     @Environment(\.colorScheme) private var colorScheme
+    /// Sitting on a stream, which is deep in light and dark mode alike.
+    var isOnStream = false
     /// Called once signed in and set up, with whether the account is brand new.
     var onSignedIn: (_ isNewUser: Bool) -> Void
 
@@ -39,7 +41,7 @@ struct AppleSignInButton: View {
             } onCompletion: { result in
                 Task { await handle(result) }
             }
-            .signInWithAppleButtonStyle(colorScheme == .dark ? .white : .black)
+            .signInWithAppleButtonStyle(isOnStream || colorScheme == .dark ? .white : .black)
             // The style is read once when the button is made; rebuild it when the appearance changes.
             .id(colorScheme)
             .frame(height: 54)
@@ -49,17 +51,20 @@ struct AppleSignInButton: View {
 
             if phase != .idle {
                 HStack(spacing: 10) {
-                    ProgressView()
+                    ProgressView().tint(isOnStream ? .white : .inkSecondary)
                     Text(phase.message)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(isOnStream ? .white : .inkSecondary)
                         .contentTransition(.opacity)
                 }
                 .transition(.opacity)
             } else if let errorMessage {
                 Label(errorMessage, systemImage: "exclamationmark.circle.fill")
-                    .font(.subheadline)
+                    .font(.subheadline.weight(.medium))
                     .foregroundStyle(.negative)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .background(Color.canvas, in: .rect(cornerRadius: 14))
                     .transition(.opacity)
             }
         }
@@ -113,43 +118,13 @@ struct AppleSignInButton: View {
 /// Shown when Budgy has been set up before but nobody is signed in (after signing out, or the
 /// first launch after accounts moved to Sign in with Apple).
 struct SignInView: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var isShown = false
-
     var body: some View {
-        VStack(spacing: 28) {
-            Spacer()
-            Image("IconPreview-Teal")
-                .resizable()
-                .frame(width: 96, height: 96)
-                .clipShape(.rect(cornerRadius: 22, style: .continuous))
-                .shadow(color: .black.opacity(0.25), radius: 14, y: 6)
-                .accessibilityHidden(true)
-            VStack(spacing: 10) {
-                Text("Welcome back")
-                    .font(.display(.largeTitle))
-                Text("Sign in to pick up where you left off. Budgy saves your budget to your account, so it's safe on any iPhone.")
-                    .font(.body)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-            }
-            Spacer()
-            VStack(spacing: 16) {
-                AppleSignInButton { _ in }
-                Text("Budgy uses your Apple ID only to sign you in. Your bank password always stays with your bank.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-            }
+        StreamStage(step: 0, landsOpening: true, scene: { SetupStreams.account($0) }) {
+            StageTitle("Welcome back", detail: "Sign in to pick up where you left off. Your budget is saved to your account, so it's safe on any iPhone.")
+                .padding(.top, 60)
+        } controls: {
+            AppleSignInButton(isOnStream: true) { _ in }
         }
-        .padding(.horizontal, 24)
-        .padding(.bottom, 32)
-        .opacity(isShown ? 1 : 0)
-        .offset(y: isShown || reduceMotion ? 0 : 12)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .budgyCanvas()
-        .onAppear {
-            withAnimation(Motion.animation(Motion.gentle, reduceMotion: reduceMotion)) { isShown = true }
-        }
+        .background { BudgyBackground() }
     }
 }

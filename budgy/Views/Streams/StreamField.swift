@@ -6,21 +6,38 @@ struct StreamField: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.self) private var environment
+    /// Read on its own: a change of appearance doesn't always refresh `\.self`, and colors would stay behind.
+    @Environment(\.colorScheme) private var colorScheme
     @State private var simulation = StreamSimulation()
     @State private var isVisible = false
 
+    @Environment(Opening.self) private var opening: Opening?
+
     var height: Double
+    /// The logo turns into this field's bar when Budgy opens.
+    var landsOpening = false
     var scene: (_ width: Double) -> StreamScene
     var onTap: (Ribbon.ID) -> Void
 
     var body: some View {
         GeometryReader { proxy in
             let target = scene(proxy.size.width)
-            TimelineView(.animation(paused: reduceMotion || !isVisible || scenePhase != .active)) { timeline in
-                Canvas { context, _ in
-                    simulation.step(to: target, at: timeline.date, environment: environment, animated: !reduceMotion)
-                    simulation.draw(in: &context, scene: target)
+            let environment = colors
+            Group {
+                // Nothing pours until the logo has landed.
+                if opening?.isDone ?? true {
+                    TimelineView(.animation(paused: reduceMotion || !isVisible || scenePhase != .active)) { timeline in
+                        Canvas { context, _ in
+                            simulation.step(to: target, at: timeline.date, environment: environment, animated: !reduceMotion)
+                            simulation.draw(in: &context, scene: target)
+                        }
+                    }
+                } else {
+                    Color.clear
                 }
+            }
+            .onChange(of: landing(target, in: proxy), initial: true) { _, bar in
+                if let bar { opening?.landing = bar }
             }
             .contentShape(.rect)
             .onTapGesture { location in
@@ -39,6 +56,18 @@ struct StreamField: View {
         .dynamicTypeSize(.large)
         .onAppear { isVisible = true }
         .onDisappear { isVisible = false }
+    }
+
+    private var colors: EnvironmentValues {
+        var values = environment
+        values.colorScheme = colorScheme
+        return values
+    }
+
+    private func landing(_ scene: StreamScene, in proxy: GeometryProxy) -> CGRect? {
+        guard landsOpening, let opening, !opening.isDone, scene.source.width > 0 else { return nil }
+        let origin = proxy.frame(in: .global).origin
+        return scene.source.frame.offsetBy(dx: origin.x, dy: origin.y)
     }
 }
 
@@ -75,7 +104,7 @@ final class StreamSimulation {
     private var lastDate: Date?
     private var time = 0.0
     private var source = StreamSource()
-    private var sourceSpeed = 0.0
+    private var sourceSpeed = [0.0, 0.0, 0.0]
     private var coveredSpeed = 0.0
     private var paceY: Double?
     private var paceSpeed = 0.0
@@ -134,9 +163,15 @@ final class StreamSimulation {
         let wasSource = source
         source = scene.source
         if animated && !isFirst {
-            source.width = wasSource.width
             source.covered = wasSource.covered
-            StreamMath.spring(&source.width, &sourceSpeed, to: scene.source.width, stiffness: Self.stiffness, dt: dt)
+            if source.isHeld {
+                sourceSpeed = [0, 0, 0]
+            } else {
+                (source.x, source.y, source.width) = (wasSource.x, wasSource.y, wasSource.width)
+                StreamMath.spring(&source.x, &sourceSpeed[0], to: scene.source.x, stiffness: Self.stiffness, dt: dt)
+                StreamMath.spring(&source.y, &sourceSpeed[1], to: scene.source.y, stiffness: Self.stiffness, dt: dt)
+                StreamMath.spring(&source.width, &sourceSpeed[2], to: scene.source.width, stiffness: Self.stiffness, dt: dt)
+            }
             StreamMath.spring(&source.covered, &coveredSpeed, to: scene.source.covered, stiffness: Self.stiffness, dt: dt)
         }
 

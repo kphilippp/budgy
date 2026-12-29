@@ -46,8 +46,10 @@ extension FinanceEngine {
     // MARK: Budget month
 
     /// How many paychecks Budgy counts on per budget month. A third biweekly check is treated as extra pay.
-    var paychecksPerMonth: Int {
-        switch schedule?.frequency ?? .biweekly {
+    var paychecksPerMonth: Int { Self.paychecksPerMonth(schedule?.frequency ?? .biweekly) }
+
+    static func paychecksPerMonth(_ frequency: Frequency) -> Int {
+        switch frequency {
         case .weekly: 4
         case .biweekly, .semimonthly: 2
         case .monthly, .quarterly, .yearly: 1

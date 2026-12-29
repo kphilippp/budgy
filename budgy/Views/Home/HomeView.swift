@@ -18,7 +18,9 @@ struct HomeView: View {
                         #endif
                         guard let paycheckID,
                               paydayPaycheck == nil,
-                              let paycheck = engine.paychecks.first(where: { $0.id == paycheckID }) else { return }
+                              let paycheck = engine.paychecks.first(where: { $0.id == paycheckID }),
+                              // "You just got paid" only while it's true. After that, Today's reminder is enough.
+                              paycheck.date > Date.now.addingTimeInterval(-5 * 86_400) else { return }
                         paydayPaycheck = paycheck
                     }
                     .fullScreenCover(item: $paydayPaycheck) { paycheck in
@@ -29,6 +31,7 @@ struct HomeView: View {
                                 paycheck: paycheck,
                                 savingsAmount: engine.basePaycheck * schedule.savingsRate,
                                 reservedCharges: safe.upcoming.filter { $0.source == .bill || $0.source == .subscription },
+                                unconfirmedCharges: engine.unconfirmedCharges,
                                 safeToSpend: safe.amount,
                                 nextPayday: engine.nextPayday
                             )
@@ -146,7 +149,7 @@ private struct TodayPage: View {
         VStack(spacing: 0) {
             TodayHeader(monthly: today.monthly, plan: streams.plan, schedule: engine.schedule)
             AttentionBar(today: today, shortfall: streams.shortfall)
-            StreamField(height: streams.height, scene: streams.scene, onTap: { tap($0, streams: streams) })
+            StreamField(height: streams.height, landsOpening: true, scene: streams.scene, onTap: { tap($0, streams: streams) })
                 .padding(.top, 10)
                 .sensoryFeedback(.selection, trigger: selection)
         }

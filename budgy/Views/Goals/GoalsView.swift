@@ -180,15 +180,7 @@ private struct GoalHandle: View {
     @GestureState private var isDown = false
 
     var body: some View {
-        ZStack {
-            Circle().fill(Color.canvas).frame(width: 28, height: 28)
-            Circle().fill(Color.ink).frame(width: 22, height: 22)
-            HStack(spacing: 4) {
-                Capsule().frame(width: 1.6, height: 8)
-                Capsule().frame(width: 1.6, height: 8)
-            }
-            .foregroundStyle(.canvas)
-        }
+        StreamGrip()
         .scaleEffect(isDown ? 1.18 : 1)
         .animation(Motion.quick, value: isDown)
         .frame(width: 44, height: 44)

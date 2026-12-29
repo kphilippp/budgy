@@ -54,7 +54,7 @@ struct StreamPagesTests {
         let trip = data.goal("Trip", perPaycheck: 100), car = data.goal("Car", perPaycheck: 60)
         car.sortOrder = 1
         let engine = try data.engine()
-        return (GoalStreams(goals: engine.goals, plan: engine.streamPlan(), paychecks: engine.paychecksPerMonth, shift: shift), [trip, car])
+        return (GoalStreams(goals: engine.goals.sorted { $0.sortOrder < $1.sortOrder }, plan: engine.streamPlan(), paychecks: engine.paychecksPerMonth, shift: shift), [trip, car])
     }
 
     @Test("Goals: dragging an edge moves money across it without changing the total")

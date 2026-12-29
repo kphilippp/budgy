@@ -39,8 +39,15 @@ then `npm run deploy:dev` and `npm run e2e:dev`.
 Then check that https://budgy.thebudgyapp.workers.dev/health shows a new version.
 
 ### Ship the app to TestFlight
+Pushing app changes to `main` or `streams` runs the tests on GitHub, then uploads the build
+(`.github/workflows/testflight.yml`). Progress is under the repository's **Actions** tab. It needs three
+repository secrets: `ASC_KEY_ID` and `ASC_ISSUER_ID` (the values in `scripts/testflight.env`) and
+`ASC_PRIVATE_KEY` (the whole `.p8` file).
+
+To upload from a Mac instead, or to check signing without uploading:
 ```sh
 scripts/testflight.sh
+scripts/testflight.sh --check
 ```
 Deploy the server first if the app needs something new from it, and keep the server working with older
 builds until testers have updated. TestFlight builds expire 90 days after upload.

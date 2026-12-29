@@ -2,7 +2,7 @@ import SwiftUI
 import SwiftData
 import AuthenticationServices
 
-/// First-run setup: welcome → Sign in with Apple → bank → paycheck → what you keep → reminders → your
+/// First-run setup: welcome → Sign in with Apple → bank → which deposit is pay → how much → what you keep → reminders → your
 /// first Safe to Spend. One set of streams runs underneath and changes shape with every answer.
 /// Debug builds add a Testing menu in the top-right corner.
 struct OnboardingView: View {
@@ -17,7 +17,11 @@ struct OnboardingView: View {
 /// What setup knows so far, worked out once per change, so a drag never waits on math.
 private struct SetupData {
     var schedule: PaySchedule?
-    /// The smallest paycheck the bank has shown, or 0 if it hasn't shown any.
+    /// Deposits that could be pay, likeliest first.
+    var sources: [PaySource]
+    /// How the deposits Budgy takes for pay start, if there are any.
+    var detectedRule: String?
+    /// The usual check from what the bank has shown, or 0 if it hasn't shown any.
     var detectedPay: Double
     /// The latest payday the bank has shown.
     var detectedPayday: Date?
@@ -34,7 +38,9 @@ private struct SetupData {
 
     init(engine: FinanceEngine) {
         schedule = engine.schedule
-        detectedPay = engine.paychecks.map { -$0.amount }.filter { $0 > 0 }.min() ?? 0
+        sources = Array(engine.paySources.prefix(4))
+        detectedRule = engine.paychecks.first.map { PaycheckRule.start(of: $0) }
+        detectedPay = engine.detectedPaycheck ?? 0
         detectedPayday = engine.paychecks.first?.date
         basePaycheck = engine.basePaycheck
         income = engine.monthlyIncome
@@ -62,7 +68,7 @@ private struct SetupFlow: View {
     @AppStorage(SettingsKeys.notificationsEnabled) private var notifications = false
 
     enum Step: String, CaseIterable {
-        case welcome, account, bank, pay, keep, reminders, done
+        case welcome, account, bank, source, pay, keep, reminders, done
         var number: Int { Self.allCases.firstIndex(of: self) ?? 0 }
     }
 
@@ -77,6 +83,7 @@ private struct SetupFlow: View {
     @State private var bankError: String?
 
     /// Answers, once given. Until then each step shows what Budgy already knows.
+    @State private var pickedRule: String?
     @State private var pay: Double?
     @State private var frequency: Frequency?
     @State private var payday: Date?
@@ -177,6 +184,13 @@ private struct SetupFlow: View {
                     Label(bankError, systemImage: "exclamationmark.circle.fill").font(.subheadline).foregroundStyle(.negative)
                 }
             }
+        case .source:
+            VStack(alignment: .leading, spacing: 10) {
+                StageTitle("Which one is your paycheck?", detail: "Budgy goes by the name, so short weeks and overtime still count.")
+                PaySourceList(sources: data.sources, selection: pickedRule ?? data.detectedRule) { source in
+                    withAnimation(Motion.quick) { pickedRule = source.rule }
+                }
+            }
         case .pay: payWords
         case .keep: keepWords
         case .reminders:
@@ -213,7 +227,7 @@ private struct SetupFlow: View {
     private var payWords: some View {
         VStack(alignment: .leading, spacing: 10) {
             StageTitle("What lands on each payday?",
-                       detail: data.detectedPay > 0 ? "Budgy found this in your account. Change it if it's not your usual." : "Your usual paycheck after taxes, without overtime.")
+                       detail: data.detectedPay > 0 ? "This is your usual check. Change it if that looks off." : "Your usual paycheck after taxes, without overtime.")
             Button { typedPay = payAmount > 0 ? payAmount : nil; isTypingPay = true } label: {
                 MoneyText(payAmount > 0 ? payAmount : SetupStreams.pay(at: payPosition), size: 60)
                     .foregroundStyle(payAmount > 0 ? Color.ink : .inkTertiary)
@@ -355,12 +369,25 @@ private struct SetupFlow: View {
                 .buttonStyle(StageLinkStyle())
                 .disabled(connecting != nil)
             } else {
-                Button("Continue") { advance(to: .pay) }
+                Button("Continue") { advance(to: data.sources.isEmpty ? .pay : .source) }
                     .buttonStyle(StageButtonStyle(isOnStream: onStream))
                 Button(connecting == .bank ? "Connecting…" : "Connect another") { Task { await connectBank() } }
                     .buttonStyle(StageLinkStyle(isOnStream: onStream))
                     .disabled(connecting != nil)
             }
+        case .source:
+            Button("Continue") {
+                if let source = data.sources.first(where: { $0.rule == pickedRule ?? data.detectedRule }) {
+                    SyncService.usePaycheck(source, context: context)
+                    pay = nil
+                    frequency = nil
+                }
+                advance(to: .pay)
+            }
+            .buttonStyle(StageButtonStyle(isOnStream: onStream))
+            .disabled((pickedRule ?? data.detectedRule) == nil)
+            Button("None of these") { advance(to: .pay) }
+                .buttonStyle(StageLinkStyle(isOnStream: onStream))
         case .pay:
             Button(payAmount > 0 ? "Continue" : "Skip for now") {
                 savePay()
@@ -389,6 +416,7 @@ private struct SetupFlow: View {
         case .welcome: SetupStreams.welcome(space)
         case .account: SetupStreams.account(space)
         case .bank: SetupStreams.banks(items.map { .init(id: $0.itemID, name: $0.institutionName) }, found: found, space)
+        case .source: SetupStreams.source(data.sources.first { $0.rule == pickedRule ?? data.detectedRule }, space)
         case .pay:
             SetupStreams.pay(position: drag?.value ?? payPosition, monthly: payAmount * Double(checks), checks: checks,
                              isSet: payAmount > 0, isHeld: drag != nil, space)

@@ -38,7 +38,6 @@ enum SettingsKeys {
     static let notificationsEnabled = "notificationsEnabled"
     static let hasSeededSampleData = "hasSeededSampleData"
     static let lastSync = "lastPlaidSync"
-    static let usePrivateCloudCompute = "usePrivateCloudCompute"
     static let demoBankEnabled = "demoBankEnabled"
     static let appearance = "appearance"
     static let themeColor = "themeColor"

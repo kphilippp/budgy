@@ -32,7 +32,7 @@ Platform: iOS 27.2+, SwiftUI. Check every screen in light **and** dark.
 | Detail screens: `DetailHeader`, `NoticeLabel`, `TextTabs`, `LedgerRow`, `ControlRow`, `LedgerHeading`, `HistoryStreams` | `budgy/Views/Streams/DetailParts.swift` |
 | A stream that changes width as it runs down (months, 90 days, debt): `River`, `RiverField` | `budgy/Views/Streams/River.swift` |
 | Dragging sideways inside a scrolling page | `budgy/Views/Streams/SidewaysPan.swift` |
-| Ask Budgy: the conversation, and the picture drawn from what a tool looked up (`AdvisorTopic`, `AnswerPicture`) | `budgy/Advisor/` |
+| Ask Budgy: the conversation, and the picture drawn from the same numbers as the answer (`AdvisorTopic`, `AnswerPicture`) | `budgy/Advisor/` |
 | The logo opening: `BudgyMark`, `OpeningView`, `Opening` (its launch-screen twin is `LaunchMark` in the assets) | `budgy/Views/Streams/Opening.swift` |
 | How a page describes its streams (the pattern to copy) | `TodayStreams`, `BudgetStreams`, `SortStreams`, `GoalStreams`, `AccountStreams`, each beside its page |
 | Colors | `budgy/Views/Components/Palette.swift` |
@@ -191,8 +191,8 @@ xcrun simctl launch booted com.kevinphilip.budgy -BudgyDemo YES -BudgyNoPayday Y
 `-BudgyDemo YES` signs into the test account with the Demo Bank (first run only),
 `-BudgyNoPayday YES` keeps the payday flow closed, `-BudgyTab` is `home|budget|sort|goals|accounts`,
 `-appearance` is `dark|light`, `-hasCompletedOnboarding NO` shows onboarding.
-`-BudgyOpen bills|bill|found|transactions|purchase|group|months|days|debt|settings|ask` opens a screen
-directly, `-BudgyAnswers YES` fills Ask Budgy with sample answers (the simulator has no Apple Intelligence),
+`-BudgyOpen bills|bill|found|transactions|purchase|group|months|days|debt|settings|ask|paycheck` opens a screen
+directly, `-BudgyAsk "Can I spend $400?|What bills are due?"` asks each question in Ask Budgy,
 and `-BudgyGoals YES` adds two goals to an account with none.
 
 ## Before you call it done

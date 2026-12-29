@@ -99,6 +99,7 @@ struct FinanceEngine {
     var schedule: PaySchedule?
     var now: Date = .now
     var calendar: Calendar = .current
+    let paycheckCache = PaycheckCache()
 
     /// Accounts and transactions the user has chosen to include in Budgy.
     var includedAccounts: [Account] { accounts.filter { !$0.isHidden } }
@@ -110,26 +111,19 @@ struct FinanceEngine {
     // MARK: Paychecks
 
     var payCycle: PayCycle {
-        if let schedule { return PayCycle(schedule: schedule, calendar: calendar) }
+        if let schedule {
+            let cycle = PayCycle(schedule: schedule, calendar: calendar)
+            // Banks post early around weekends and holidays. Count from the day the last check really landed.
+            guard cycle.frequency == .weekly || cycle.frequency == .biweekly, let last = paychecks.first?.date else { return cycle }
+            let expected = cycle.period(containing: last), day = calendar.startOfDay(for: last)
+            let isNear = [expected.start, expected.end].contains { abs(calendar.dateComponents([.day], from: $0, to: day).day ?? 99) <= 3 }
+            return isNear ? PayCycle(frequency: cycle.frequency, anchor: day, calendar: calendar) : cycle
+        }
         return PayCycle(frequency: .biweekly, anchor: now, calendar: calendar)
     }
 
     var currentPeriod: PayPeriod { payCycle.period(containing: now) }
     var nextPayday: Date { currentPeriod.end }
-
-    var paychecks: [Transaction] {
-        includedTransactions.filter { $0.kind == .income }.sorted { $0.date > $1.date }
-    }
-
-    /// The onboarding estimate is the initial base. Any lower paycheck seen later
-    /// becomes the new base, while larger checks remain extra pay.
-    var basePaycheck: Double {
-        if let schedule, schedule.baseAmountOverride > 0 { return schedule.baseAmountOverride }
-        let detected = paychecks.map { -$0.amount }.filter { $0 > 0 }.min()
-        let provided = schedule?.estimatedAmount ?? 0
-        if provided > 0, let detected { return min(provided, detected) }
-        return detected ?? provided
-    }
 
     /// Paychecks with pay above your base that you haven't assigned yet.
     var unassignedExtraPay: [(transaction: Transaction, extra: Double)] {
@@ -151,7 +145,8 @@ struct FinanceEngine {
               let paycheck = paychecks.first,
               currentPeriod.contains(paycheck.date),
               schedule.lastSavingsTransferPaycheckID != paycheck.id else { return nil }
-        let amount = basePaycheck * min(max(schedule.savingsRate, 0), 1)
+        // A short check gives a smaller share.
+        let amount = min(basePaycheck, -paycheck.amount) * min(max(schedule.savingsRate, 0), 1)
         return amount > 0 ? (paycheck, amount.rounded(toPlaces: 2)) : nil
     }
 

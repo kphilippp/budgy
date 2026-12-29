@@ -29,7 +29,7 @@ struct HomeView: View {
                             PaydayFlowView(
                                 schedule: schedule,
                                 paycheck: paycheck,
-                                savingsAmount: engine.basePaycheck * schedule.savingsRate,
+                                savingsAmount: engine.savingsTransferDue?.amount ?? min(engine.basePaycheck, -paycheck.amount) * schedule.savingsRate,
                                 reservedCharges: safe.upcoming.filter { $0.source == .bill || $0.source == .subscription },
                                 safeToSpend: safe.amount,
                                 nextPayday: engine.nextPayday
@@ -64,7 +64,8 @@ private struct TodayData {
     var engine: FinanceEngine
     var monthly: MonthlySpendResult
     var plan: StreamPlan
-    var step: MoneyStep
+    var insights: [Insight]
+    var needsPaycheck: Bool
     var recent: [Transaction]
     var nextBill: NextBill?
     var cash: Double
@@ -81,8 +82,8 @@ private struct TodayData {
         self.engine = engine
         monthly = engine.monthlySpend()
         plan = engine.streamPlan()
-        let rothLimit = UserDefaults.standard.object(forKey: "rothAnnualLimit") as? Double ?? 7_500
-        step = engine.nextMoneyStep(rothLimit: rothLimit)
+        insights = engine.insights()
+        needsPaycheck = engine.needsPaycheckChoice
         recent = Array(engine.includedTransactions.sorted { $0.date > $1.date }.prefix(5))
         nextBill = plan.bills.compactMap { bill in
             if case .due(let date) = bill.status { NextBill(name: bill.name, amount: bill.left, date: date) } else { nil }
@@ -101,7 +102,7 @@ private struct TodayData {
         [
             nextBill.map { Fact(title: $0.name, value: $0.amount.currencyWhole, detail: "due \($0.date.relativeDayText)") }
                 ?? Fact(title: "Next bill", value: "None due", detail: "this month"),
-            engine.schedule == nil
+            engine.schedule == nil || basePaycheck <= 0
                 ? Fact(title: "Payday", value: "Not set", detail: "add it in Settings")
                 : Fact(title: "Payday", value: basePaycheck.currencyWhole, detail: engine.nextPayday.relativeDayText),
             Fact(title: "In checking", value: cash.currencyWhole, detail: owed > 0.5 ? "\(owed.currencyWhole) on cards" : "cards paid off")
@@ -169,7 +170,9 @@ private struct TodayPage: View {
         .id(streams.selection)
         .transition(.opacity)
 
-        NextMoneyStepCard(step: today.step)
+        if !today.insights.isEmpty {
+            InsightCards(insights: today.insights, cards: engine.includedAccounts.filter { $0.kind == .creditCard })
+        }
         RecentTransactionsCard(transactions: today.recent)
     }
 
@@ -324,6 +327,7 @@ private struct AttentionBar: View {
     private var headlines: [String] {
         var result: [String] = []
         if syncProblem != nil { result.append("Your bank needs a look") }
+        if today.needsPaycheck { result.append("Show Budgy your paycheck") }
         if shortfall > 0 { result.append("Your plan is \(shortfall.currencyWhole) over income") }
         if let transfer = today.savingsTransfer { result.append("Move \(transfer.amount.currencyWhole) to savings") }
         result += today.extraPay.map { "\($0.extra.currencyWhole) of extra pay to place" }
@@ -384,6 +388,20 @@ private struct AttentionSheet: View {
             ScrollView {
                 VStack(spacing: 14) {
                     if let syncProblem { SyncProblemCard(message: syncProblem) }
+                    if today.needsPaycheck {
+                        NavigationLink { PaycheckPicker() } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Which deposit is your paycheck?").font(.headline)
+                                    Text("Pick it once and Budgy spots the rest, whatever the amount.").font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.leading)
+                                }
+                                Spacer()
+                                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+                            }
+                            .card()
+                        }
+                        .buttonStyle(.pressable)
+                    }
                     if shortfall > 0 {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("Your plan is \(shortfall.currencyWhole) more than you earn").font(.headline)

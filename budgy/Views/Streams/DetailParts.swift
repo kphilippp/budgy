@@ -148,6 +148,8 @@ struct LedgerRow: View {
                     if !valueNote.isEmpty { Text(valueNote).font(.footnote).foregroundStyle(.inkSecondary).lineLimit(1) }
                 }
                 .frame(minWidth: detail.isEmpty ? 0 : 62, alignment: .trailing)
+                // A long name gives way, never the amount.
+                .fixedSize(horizontal: !isQuiet, vertical: false)
             }
         }
     }

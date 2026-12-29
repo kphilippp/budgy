@@ -37,7 +37,6 @@ private struct SettingsContent: View {
             VStack(alignment: .leading, spacing: 0) {
                 MoneySettings(engine: engine)
                 PhoneSettings()
-                CloudSettings()
                 HelpLinks()
                 AccountSettings()
                 DataSection()
@@ -127,17 +126,6 @@ private struct PhoneSettings: View {
     }
 }
 
-private struct CloudSettings: View {
-    @AppStorage(SettingsKeys.usePrivateCloudCompute) private var usesCloud = false
-
-    var body: some View {
-        LedgerHeading(title: "Ask Budgy")
-        ControlRow(title: "Use Apple's private cloud", note: "Better answers when it's available. Apple can't see your data.", showsDivider: false) {
-            Toggle("Use Apple's private cloud", isOn: $usesCloud).labelsHidden().tint(.streamSpending)
-        }
-    }
-}
-
 private struct HelpLinks: View {
     var body: some View {
         LedgerHeading(title: "Help")
@@ -200,13 +188,14 @@ private struct PaySchedulePage: View {
                         PayScheduleForm(part: part, schedule: schedule, engine: engine)
                     } else {
                         Section {
-                            Button("Set up my paycheck") {
+                            if !engine.paySources.isEmpty { NavigationLink("Choose it from my deposits") { PaycheckPicker() } }
+                            Button("Type it in") {
                                 let schedule = PaySchedule(employerName: "Paycheck", frequency: .biweekly, anchorPayDate: .now, estimatedAmount: 2_000)
                                 context.insert(schedule)
                                 try? context.save()
                             }
                         } footer: {
-                            Text("Once your bank is connected, Budgy detects your paychecks automatically.")
+                            Text("Once your bank is connected, you can pick your paycheck from your deposits.")
                         }
                     }
                 }
@@ -236,6 +225,7 @@ private struct PayScheduleForm: View {
             }
         }
         .onDisappear {
+            if part == .paycheck { SyncService.markPaychecks(rule: schedule.matchText, context: context) }
             try? context.save()
             SyncService.performHousekeeping(context: context)
         }
@@ -243,7 +233,13 @@ private struct PayScheduleForm: View {
 
     @ViewBuilder private var paycheck: some View {
         Section {
-            TextField("Employer", text: $schedule.employerName)
+            if engine.paySources.isEmpty {
+                TextField("Employer", text: $schedule.employerName)
+            } else {
+                NavigationLink { PaycheckPicker() } label: {
+                    LabeledContent("Comes from", value: engine.paychecks.first?.displayName ?? "Choose a deposit")
+                }
+            }
             Picker("Paid", selection: Binding(get: { schedule.frequency }, set: { schedule.frequency = $0 })) {
                 ForEach([Frequency.weekly, .biweekly, .semimonthly, .monthly]) { Text($0.displayName).tag($0) }
             }
@@ -254,10 +250,12 @@ private struct PayScheduleForm: View {
         .onChange(of: useOverride) { _, on in if !on { schedule.baseAmountOverride = 0 } }
 
         Section {
-            LabeledContent("Typical check") {
-                CurrencyField("Amount", value: $schedule.estimatedAmount)
+            if engine.detectedPaycheck == nil {
+                LabeledContent("Usual check") {
+                    CurrencyField("Amount", value: $schedule.estimatedAmount)
+                }
             }
-            Toggle("Set base amount manually", isOn: $useOverride.animation())
+            Toggle("Set the amount myself", isOn: $useOverride.animation())
             if useOverride {
                 LabeledContent("Base paycheck") {
                     CurrencyField("Amount", value: $schedule.baseAmountOverride)
@@ -267,7 +265,7 @@ private struct PayScheduleForm: View {
         } header: {
             Text("Base paycheck")
         } footer: {
-            Text("Budgy starts with the amount you provide. If a lower paycheck arrives, that becomes your new base; anything above the base is extra pay you can send to a goal.")
+            Text("Budgy plans on your usual check, the middle of your last six. A short week doesn't lower it, and anything above it is extra pay you can send to a goal.")
         }
 
         Section {
@@ -290,8 +288,12 @@ private struct PayScheduleForm: View {
             TextField("e.g. acme payroll", text: $schedule.matchText)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
+                .submitLabel(.done)
+                .onSubmit { SyncService.markPaychecks(rule: schedule.matchText, context: context) }
         } header: {
-            Text("Paycheck deposits contain")
+            Text("Paychecks start with")
+        } footer: {
+            Text("Any deposit whose name starts this way counts as a paycheck, whatever the amount.")
         }
 
         if !engine.paychecks.isEmpty {
@@ -302,10 +304,10 @@ private struct PayScheduleForm: View {
                         Spacer()
                         Text((-paycheck.amount).currency).monospacedDigit()
                         let extra = -paycheck.amount - engine.basePaycheck
-                        if extra > 25 {
-                            Text("+\(extra.currencyWhole)")
+                        if abs(extra) > 25 {
+                            Text("\(abs(extra).currencyWhole) \(extra > 0 ? "over" : "under")")
                                 .font(.caption.weight(.semibold))
-                                .foregroundStyle(.moss)
+                                .foregroundStyle(extra > 0 ? Color.positive : .caution)
                         }
                     }
                 }

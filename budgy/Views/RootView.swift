@@ -139,7 +139,7 @@ struct RootView: View {
 
 #if DEBUG
 private enum ReviewScreen: String, Identifiable {
-    case bills, bill, found, transactions, purchase, group, months, days, debt, settings, ask
+    case bills, bill, found, transactions, purchase, group, months, days, debt, settings, ask, paycheck
     var id: String { rawValue }
 
     @ViewBuilder var page: some View {
@@ -159,6 +159,7 @@ private enum ReviewScreen: String, Identifiable {
         case .group: if let group = engine.categories.filter({ $0.systemRole.isEmpty }).max(by: { ($0.transactions?.count ?? 0) < ($1.transactions?.count ?? 0) }) { GroupDetailView(category: group) }
         case .months: SpendingByMonthView()
         case .days: NextDaysView()
+        case .paycheck: PaycheckPicker()
         case .debt: DebtPayoffView(cards: engine.includedAccounts.filter { $0.kind == .creditCard })
         default: BillsPage()
         }

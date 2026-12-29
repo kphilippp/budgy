@@ -171,58 +171,6 @@ struct SavingsTransferReminderCard: View {
     }
 }
 
-/// The one thing to do with spare money right now, from the save → debt → invest ladder.
-struct NextMoneyStepCard: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.themeColor) private var themeColor
-    var step: MoneyStep
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .top, spacing: 12) {
-                IconBadge(systemImage: step.systemImage, color: themeColor, size: 40)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Next money step · \(step.number) of \(MoneyStep.stepCount)")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.secondary)
-                    Text(step.title)
-                        .font(.headline)
-                }
-            }
-            Text(step.detail)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            if let progress = step.progress {
-                ProgressBar(value: progress, color: themeColor)
-                    .accessibilityLabel("Progress")
-            }
-            StepDots(current: step.number, total: MoneyStep.stepCount, color: themeColor)
-        }
-        .card()
-        .accessibilityElement(children: .combine)
-        .animation(Motion.animation(Motion.gentle, reduceMotion: reduceMotion), value: step.id)
-    }
-}
-
-/// Where you are on the money ladder: done steps filled, the current one longer.
-private struct StepDots: View {
-    var current: Int
-    var total: Int
-    var color: Color
-
-    var body: some View {
-        HStack(spacing: 5) {
-            ForEach(1...total, id: \.self) { index in
-                Capsule()
-                    .fill(index <= current ? color : Color.ink.opacity(0.1))
-                    .frame(width: index == current ? 18 : 6, height: 6)
-            }
-        }
-        .accessibilityHidden(true)
-    }
-}
-
 struct ExtraPayCard: View {
     @Environment(\.modelContext) private var context
     var paycheck: Transaction

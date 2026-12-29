@@ -20,7 +20,10 @@ struct Categorizer {
         let key = (merchant.isEmpty ? name : merchant).merchantKey
         let text = "\(name) \(merchant)".lowercased()
 
-        // 1. Your own rules always win.
+        // 1. Your own rules always win, starting with what a paycheck looks like.
+        if amount < 0, accountKind != .creditCard, let schedule, PaycheckRule.matches(name: name, merchant: merchant, rule: schedule.matchText) {
+            return Result(kind: .income, category: nil, isConfident: true)
+        }
         if let rule = rules.first(where: { !$0.merchantKey.isEmpty && key.hasPrefix($0.merchantKey) }) {
             let kind = TransactionKind(rawValue: rule.kindRaw) ?? .expense
             return Result(kind: kind, category: categories.first { $0.id == rule.categoryID }, isConfident: true)
@@ -30,7 +33,6 @@ struct Categorizer {
         if amount < 0 {
             let looksLikePay = plaidPrimary == "INCOME"
                 || text.contains("payroll") || text.contains("direct dep") || text.contains("dir dep")
-                || (schedule.map { !$0.matchText.isEmpty && text.contains($0.matchText) } ?? false)
             if accountKind == .creditCard { return Result(kind: .creditCardPayment, category: nil, isConfident: true) }
             if looksLikePay { return Result(kind: .income, category: nil, isConfident: true) }
             if plaidPrimary == "TRANSFER_IN" { return Result(kind: .transfer, category: nil, isConfident: true) }

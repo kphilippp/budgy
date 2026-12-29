@@ -18,14 +18,24 @@ the well-established rules, and never guarantees outcomes.
 | Rule area | Code |
 |---|---|
 | Safe to Spend, budget month, pay-yourself-first reserve | `budgy/Engine/FinanceEngine.swift`, `BudgetMonth.swift` |
-| Credit, emergency fund, next-dollar ladder, subscription insights | `budgy/Engine/MoneyHealth.swift` |
+| Credit, emergency fund, subscription insights | `budgy/Engine/MoneyHealth.swift` |
 | Recurring detection and price changes | `budgy/Engine/RecurringDetector.swift` |
 | Per-card utilization, statement/due dates | `Account` in `budgy/Models/Models.swift` |
 | Reminders (statement close, due date, renewals, payday) | `budgy/Services/NotificationService.swift` |
-| On-device Advisor (Foundation Models tools + instructions) | `budgy/Advisor/AdvisorTools.swift`, `AdvisorView.swift` |
+| Which deposits are pay, and the usual check | `budgy/Engine/Paychecks.swift` |
+| "From your transactions" cards on Today | `budgy/Engine/Insights.swift` |
+| Ask Budgy: reading the question, then the answer | `budgy/Advisor/MoneyQuestion.swift`, `MoneyAnswer.swift` |
 
 Keep calculations in the engine (pure, testable structs over model arrays). Views only format.
-The Advisor gets numbers through `FinanceContext`, never by computing them in a prompt.
+Ask Budgy works out every answer in code from `FinanceContext`. Apple's on-device model only sorts odd
+phrasings into a subject; it never sees a balance or writes an answer, because it refused ordinary money
+questions and made up amounts.
+
+**What counts as a paycheck.** The user picks the deposit once. Budgy remembers how its name starts
+(`PaySchedule.matchText`) and counts every deposit that starts that way, whatever the amount, so short weeks
+and overtime still count. The usual check is the lower median of the last six, never the smallest: one $1
+deposit used to drag everything down. Interest, dividends, refunds and deposits under $50 are never pay
+unless picked.
 
 ---
 
@@ -48,7 +58,7 @@ on purpose; never budget on them.
 ## 2. Investing: the next-dollar ladder
 
 When someone asks "where should my next dollar go?", walk this order and stop at the first
-unmet step. `FinanceEngine.nextMoneyStep` implements it.
+unmet step. It guides copy; no screen shows the ladder itself.
 
 1. **Starter cushion** ($1,000 or one month, whichever is smaller), so a surprise bill
    doesn't land on a credit card.
@@ -132,7 +142,8 @@ and `TOMBSTONED` to ended. Don't show tombstoned streams as active.
   utilization".
 - No guarantees, no point estimates for credit scores, no specific securities, no tax advice
   beyond "check with a professional when it matters".
-- One next step at a time. The ladder exists so Home shows *one* thing to do, not six.
+- Today shows what Budgy found in the user's own transactions, never generic advice: at most six cards, most
+  important first, each opening the charges behind it. Skip trivia (a couple of dollars of interest isn't a card).
 - Follow `budgy-design` §7 for tone (plain, calm, no exclamation marks in body copy).
 
 ## Before you call it done
@@ -141,5 +152,5 @@ and `TOMBSTONED` to ended. Don't show tombstoned streams as active.
 - [ ] Per-card *and* overall utilization handled; statement date used for reporting advice.
 - [ ] Nothing suggests closing cards, opening credit for mix, or promises score points.
 - [ ] Savings never counted as spendable; extra pay never budgeted.
-- [ ] New Advisor facts are added to `FinanceContext` and exposed through a tool.
+- [ ] New Ask Budgy facts are added to `FinanceContext`, answered in `MoneyAnswer`, and tested.
 - [ ] New `@Model` properties have defaults (CloudKit-compatible, lightweight migration).

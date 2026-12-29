@@ -51,7 +51,7 @@ struct PaydayFlowView: View {
             case .saving:
                 StageTitle("Move your savings first")
                 MoneyText(savingsAmount, size: 60)
-                line("\(schedule.savingsRate.formatted(.percent.precision(.fractionLength(0)))) of your base paycheck. Move it in your bank's app, then tell Budgy it's done.")
+                line("\(schedule.savingsRate.formatted(.percent.precision(.fractionLength(0)))) of \(savingsAmount < -paycheck.amount * schedule.savingsRate - 1 ? "your usual paycheck" : "this paycheck"). Move it in your bank's app, then tell Budgy it's done.")
             case .bills:
                 StageTitle(reservedCharges.isEmpty ? "No bills before \(day)" : "Hold this back for bills")
                 if reservedCharges.isEmpty {

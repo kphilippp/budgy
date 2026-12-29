@@ -18,7 +18,7 @@ struct AdvisorView: View {
                     VStack(alignment: .leading, spacing: 28) {
                         if advisor.exchanges.isEmpty { welcome }
                         ForEach(advisor.exchanges) { exchange in
-                            ExchangeView(exchange: exchange, finance: advisor.finance, isLast: exchange.id == advisor.exchanges.last?.id) { ask($0) }
+                            ExchangeView(exchange: exchange, finance: advisor.finance, isLast: exchange.id == advisor.exchanges.last?.id, suggestions: advisor.finance.map(suggestions) ?? []) { ask($0) }
                                 .id(exchange.id)
                         }
                     }
@@ -30,7 +30,7 @@ struct AdvisorView: View {
                     withAnimation(Motion.animation(Motion.gentle, reduceMotion: reduceMotion)) { proxy.scrollTo(id, anchor: .top) }
                 }
             }
-            .safeAreaInset(edge: .bottom) { if canAsk { composer } }
+            .safeAreaInset(edge: .bottom) { composer }
             .budgyCanvas()
             .navigationTitle(advisor.exchanges.isEmpty ? "" : "Ask Budgy")
             .navigationBarTitleDisplayMode(.inline)
@@ -42,39 +42,29 @@ struct AdvisorView: View {
             guard advisor.finance == nil else { return }
             advisor.prepare(with: FinanceEngine.fetch(from: context).advisorContext(rothLimit: rothLimit))
             #if DEBUG
-            if UserDefaults.standard.bool(forKey: "BudgyAnswers") { advisor.showSamples() }
+            // `-BudgyAsk "Can I spend $400?|What bills are due?"` asks each one, for design review.
+            for question in UserDefaults.standard.string(forKey: "BudgyAsk")?.split(separator: "|") ?? [] { await advisor.send(String(question)) }
             #endif
         }
     }
-
-    private var canAsk: Bool { if case .available = advisor.availability { true } else { false } }
 
     // MARK: Before the first question
 
     private var welcome: some View {
         VStack(alignment: .leading, spacing: 0) {
-            StageTitle("What do you want to figure out?", detail: note).padding(.horizontal, 24)
+            StageTitle("What do you want to figure out?", detail: "Worked out on your iPhone, from your own numbers.").padding(.horizontal, 24)
             if let finance = advisor.finance {
                 StreamField(height: 190) { AnswerPicture.opening(finance).scene(width: $0, y: 0, runsOff: true) } onTap: { _ in }
                     .padding(.top, 20)
                     .accessibilityHidden(true)
-                if canAsk {
-                    VStack(spacing: 0) {
-                        ForEach(suggestions(finance), id: \.self) { question in
-                            Button { ask(question) } label: { LedgerRow(name: question, showsChevron: true) }.buttonStyle(.pressable)
-                        }
+                VStack(spacing: 0) {
+                    ForEach(suggestions(finance), id: \.self) { question in
+                        Button { ask(question) } label: { LedgerRow(name: question, showsChevron: true) }.buttonStyle(.pressable)
                     }
-                    .padding(.horizontal, 24)
-                    .padding(.top, 12)
                 }
+                .padding(.horizontal, 24)
+                .padding(.top, 12)
             }
-        }
-    }
-
-    private var note: String {
-        switch advisor.availability {
-        case .available(let isCloud): isCloud ? "Runs on Apple's private cloud. Apple can't see your numbers." : "Runs on your iPhone. Your numbers stay here."
-        case .unavailable(let reason): reason
         }
     }
 
@@ -118,7 +108,7 @@ struct AdvisorView: View {
         guard !advisor.isResponding else { return }
         draft = ""
         isTyping = false
-        Task { if question == Self.planQuestion { await advisor.planPaycheck() } else { await advisor.send(question) } }
+        Task { await advisor.send(question) }
     }
 }
 
@@ -126,6 +116,7 @@ private struct ExchangeView: View {
     var exchange: Exchange
     var finance: FinanceContext?
     var isLast: Bool
+    var suggestions: [String]
     var ask: (String) -> Void
 
     var body: some View {
@@ -140,8 +131,6 @@ private struct ExchangeView: View {
 
             if exchange.isThinking {
                 ThinkingBlocks().padding(.horizontal, 24)
-            } else if let problem = exchange.problem {
-                Text(problem).font(.subheadline.weight(.medium)).padding(.horizontal, 24)
             } else {
                 answer.transition(.opacity)
             }
@@ -152,7 +141,7 @@ private struct ExchangeView: View {
     @ViewBuilder private var answer: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(exchange.headline).scaledFont(size: 23, weight: .bold, relativeTo: .title2).accessibilityAddTraits(.isHeader)
-            Text(exchange.text).font(.subheadline).foregroundStyle(.inkSecondary)
+            if !exchange.text.isEmpty { Text(exchange.text).font(.subheadline).foregroundStyle(.inkSecondary) }
         }
         .fixedSize(horizontal: false, vertical: true)
         .textSelection(.enabled)
@@ -166,8 +155,9 @@ private struct ExchangeView: View {
     }
 
     @ViewBuilder private var followUps: some View {
+        if exchange.isUnclear { ForEach(suggestions, id: \.self) { question($0) } }
         switch exchange.topic {
-        case .afford(let amount, _): question("What if it's \((amount * 2).currencyWhole)?")
+        case .afford(let amount): question("What if it's \((amount * 2).currencyWhole)?")
         case .spending: link("See spending by month") { SpendingByMonthView() }
         case .bills: link("See all my bills") { BillsPage() }
         case .payoff, .credit: EngineReader { engine in link("Open my payoff plan") { DebtPayoffView(cards: engine.includedAccounts.filter { $0.kind == .creditCard }) } }
@@ -238,7 +228,7 @@ private struct PlanRows: View {
     }
 }
 
-/// The numbers behind an answer as one bar splitting into parts. Drawn from what the tools looked up, never from the model's words.
+/// The numbers behind an answer as one bar splitting into parts. Always the same numbers the answer used.
 struct AnswerPicture {
     struct Part: Equatable {
         var name: String
@@ -277,10 +267,9 @@ struct AnswerPicture {
             case nil: return nil
             case .month:
                 self = .opening(finance)
-            case .afford(let amount, let day):
-                let days = finance.safeToSpendByDay
-                guard amount > 0, !days.isEmpty else { return nil }
-                let free = max(days[min(max(day, 1), days.count - 1)], 0)
+            case .afford(let amount):
+                guard amount > 0 else { return nil }
+                let free = max(finance.safeToSpendUntilPayday, 0)
                 if free >= amount {
                     title = "Safe to spend"
                     parts = [Part(name: "This", amount: amount, color: .stream(named: "orange")), Part(name: "Still free", amount: free - amount, color: .streamFree)]

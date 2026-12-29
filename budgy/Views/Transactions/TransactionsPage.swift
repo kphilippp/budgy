@@ -40,10 +40,12 @@ struct TransactionRow: View {
 
 /// Transactions: this month's spending as streams you can tap to filter, then every purchase by day.
 struct TransactionsPage: View {
+    /// Opens already looking for this place.
+    var search = ""
     @State private var isAdding = false
 
     var body: some View {
-        EngineReader { engine in TransactionsContent(data: TransactionsData(engine: engine)) }
+        EngineReader { engine in TransactionsContent(data: TransactionsData(engine: engine), search: search) }
             .budgyCanvas()
             .navigationTitle("Transactions")
             .navigationBarTitleDisplayMode(.inline)
@@ -79,8 +81,13 @@ private struct TransactionsData {
 private struct TransactionsContent: View {
     var data: TransactionsData
     @State private var selection: String?
-    @State private var search = ""
+    @State private var search: String
     @FocusState private var isSearching: Bool
+
+    init(data: TransactionsData, search: String) {
+        self.data = data
+        _search = State(initialValue: search)
+    }
 
     var body: some View {
         let part = data.streams.first { $0.id == selection }

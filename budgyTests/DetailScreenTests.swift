@@ -188,7 +188,7 @@ struct DetailStreamTests {
         #expect(river.x(1, 1, at: 100) == 30)
     }
 
-    @Test("Ask Budgy: a picture only shows numbers a tool looked up")
+    @Test("Ask Budgy: a picture shows the same numbers as the answer")
     func pictures() throws {
         let data = try Fixture()
         data.paySchedule()
@@ -196,16 +196,11 @@ struct DetailStreamTests {
         let finance = try data.engine().advisorContext(rothLimit: 7_500)
         var exchange = Exchange(question: "Can I?")
         #expect(AnswerPicture(exchange, finance) == nil)
-        exchange.topic = .afford(amount: 400, day: 0)
+        exchange.topic = .afford(amount: 400)
         let yes = try #require(AnswerPicture(exchange, finance))
         #expect(yes.parts.map(\.name).contains("This"))
-        #expect(abs(yes.total - finance.safeToSpendByDay[1]) < 0.01)
-        exchange.topic = .afford(amount: 1_000_000, day: 0)
+        #expect(abs(yes.total - max(finance.safeToSpendUntilPayday, 400)) < 0.01)
+        exchange.topic = .afford(amount: 1_000_000)
         #expect(AnswerPicture(exchange, finance)?.parts.map(\.name).contains("Short") == true)
-        let trace = ToolTrace()
-        trace.note(.bills)
-        trace.note(.month)
-        #expect(trace.take() == .bills)
-        #expect(trace.take() == nil)
     }
 }

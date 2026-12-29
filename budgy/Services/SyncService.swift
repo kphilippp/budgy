@@ -412,18 +412,50 @@ final class SyncService {
         }
     }
 
-    /// Creates a pay schedule from detected paychecks if you haven't set one up.
-    static func inferPaySchedule(context: ModelContext) {
-        guard ((try? context.fetch(FetchDescriptor<PaySchedule>())) ?? []).isEmpty else { return }
-        let paychecks = ((try? context.fetch(FetchDescriptor<Transaction>())) ?? [])
-            .filter { $0.kind == .income }
-            .sorted { $0.date < $1.date }
-        guard paychecks.count >= 2, let last = paychecks.last else { return }
-        let gaps = zip(paychecks.dropFirst(), paychecks).map { $0.date.timeIntervalSince($1.date) / 86_400 }
-        let medianGap = gaps.sorted()[gaps.count / 2]
-        let frequency = [Frequency.weekly, .biweekly, .semimonthly, .monthly].min { abs($0.approximateDays - medianGap) < abs($1.approximateDays - medianGap) } ?? .biweekly
-        let schedule = PaySchedule(employerName: last.displayName, frequency: frequency, anchorPayDate: last.date, estimatedAmount: -last.amount, matchText: last.displayName.merchantKey)
-        context.insert(schedule)
+    /// Sets up your paycheck from what the bank shows, or fixes a setup that took interest or a test
+    /// deposit for pay. Never changes one that works, or an amount you typed.
+    @discardableResult
+    static func inferPaySchedule(context: ModelContext, engine: FinanceEngine? = nil) -> Bool {
+        let engine = engine ?? FinanceEngine.fetch(from: context)
+        guard let source = engine.paySources.first(where: \.isLikely) else { return false }
+        if let schedule = engine.schedule {
+            let works = engine.paySources.contains { source in
+                source.deposits.contains { PaycheckRule.matches(name: $0.name, merchant: $0.merchant, rule: schedule.matchText) }
+            }
+            guard !works, schedule.baseAmountOverride <= 0 else { return false }
+        } else if source.deposits.count < 2 {
+            return false
+        }
+        usePaycheck(source, context: context)
+        return true
+    }
+
+    /// Makes these deposits your paychecks: past ones, and any that start the same way from now on.
+    static func usePaycheck(_ source: PaySource, context: ModelContext) {
+        let schedule = (try? context.fetch(FetchDescriptor<PaySchedule>()))?.first ?? {
+            let new = PaySchedule(employerName: source.name, frequency: .biweekly, anchorPayDate: source.last, estimatedAmount: source.usual)
+            context.insert(new)
+            return new
+        }()
+        schedule.employerName = source.name
+        schedule.matchText = source.rule
+        schedule.estimatedAmount = source.usual
+        schedule.baseAmountOverride = 0
+        schedule.anchorPayDate = source.last
+        if let frequency = source.frequency { schedule.frequency = frequency }
+        markPaychecks(rule: source.rule, context: context)
+        try? context.save()
+    }
+
+    /// Banks sometimes file pay as a transfer or a refund. Anything matching your rule is income.
+    static func markPaychecks(rule: String, context: ModelContext) {
+        let transactions = (try? context.fetch(FetchDescriptor<Transaction>(predicate: #Predicate { $0.amount < 0 }))) ?? []
+        for transaction in transactions where transaction.kind != .income && transaction.account?.kind != .creditCard
+            && PaycheckRule.matches(name: transaction.name, merchant: transaction.merchant, rule: rule) {
+            transaction.kind = .income
+            transaction.category = nil
+            transaction.needsCategoryReview = false
+        }
     }
 
     private static func kind(for account: BankFeed.RemoteAccount) -> AccountKind {
@@ -454,7 +486,8 @@ final class SyncService {
         }
         try? context.save()
 
-        let engine = FinanceEngine.fetch(from: context)
+        var engine = FinanceEngine.fetch(from: context)
+        if inferPaySchedule(context: context, engine: engine) { engine = FinanceEngine.fetch(from: context) }
         SnapshotStore.write(engine: engine)
         Task { await NotificationService.shared.reschedule(recurring: recurring, engine: engine) }
     }

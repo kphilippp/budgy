@@ -76,7 +76,7 @@ export function privacyPage(_env: Env): Response {
 <ul>
   <li>To show your balances, transactions, budgets and goals, keep them in sync across your devices, and bring them back if you reinstall Budgy or get a new iPhone.</li>
   <li>To fetch new transactions in the background when your bank reports them.</li>
-  <li>Budgy's Advisor uses Apple Intelligence, on your iPhone or on Apple's Private Cloud Compute. Budgy doesn't send your financial data to any other AI service.</li>
+  <li>Budgy's Advisor uses Apple Intelligence, on your iPhone. Budgy doesn't send your financial data to any other AI service.</li>
 </ul>
 
 <h2>What Budgy doesn't do</h2>

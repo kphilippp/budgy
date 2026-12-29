@@ -75,6 +75,15 @@ enum SetupStreams {
 
     // MARK: Pay
 
+    /// The deposit that's picked, about to become the stream on the next step.
+    static func source(_ source: PaySource?, _ space: StageSpace) -> StreamScene {
+        StreamScene(
+            source: StreamSource(x: space.left, width: space.inner, y: space.top, height: bar, title: source?.name ?? "Pick a deposit", value: source?.usual.currencyWhole ?? ""),
+            ribbons: [gathered(from: space.top + bar, x: space.left, width: space.inner, in: space)],
+            height: space.bottom
+        )
+    }
+
     static let payRange = 200.0...12_000.0
 
     /// Where an amount sits between the smallest and largest paycheck, 0 to 1. Each inch is the same

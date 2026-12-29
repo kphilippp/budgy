@@ -193,6 +193,14 @@ final class Transaction {
         }
     }
 
+    /// Whether a bill or subscription accounts for it.
+    var isBill: Bool { recurringItem.map { $0.kind != .payYourselfFirst } ?? (category?.systemRole.isEmpty == false) }
+
+    /// Spending with bills included, even ones paid by transfer, like rent sent to a landlord.
+    var countedAmount: Double {
+        kind == .transfer && recurringItem != nil && isBill ? max(amount, 0) : spendingAmount
+    }
+
     var displayName: String { merchant.isEmpty ? name : merchant }
 
     init(name: String, merchant: String = "", amount: Double, date: Date, kind: TransactionKind, isSample: Bool = false) {

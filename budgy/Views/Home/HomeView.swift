@@ -235,7 +235,7 @@ private struct TodayPage: View {
         let hasBudget = stream.planned > 0
         return StreamRow(
             id: stream.id, name: stream.name,
-            detail: !hasBudget ? "No budget" : stream.isOver ? "\((-stream.left).currencyWhole) over" : "\(stream.left.currencyWhole) left",
+            detail: stream.actual < -0.5 ? "Money back" : !hasBudget ? "No budget" : stream.isOver ? "\((-stream.left).currencyWhole) over" : "\(stream.left.currencyWhole) left",
             value: stream.actual,
             fraction: hasBudget ? stream.actual / stream.planned : 0, color: color,
             isOver: hasBudget && stream.isOver, destination: .group(category)

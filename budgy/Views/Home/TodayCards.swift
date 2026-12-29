@@ -339,18 +339,10 @@ struct RecentTransactionsCard: View {
                         .padding(.vertical, 8)
                 }
                 ForEach(transactions) { transaction in
-                    NavigationLink {
-                        TransactionEditor(transaction: transaction)
-                    } label: {
-                        TransactionRow(transaction: transaction)
-                    }
-                    .buttonStyle(.plain)
-                    .padding(.vertical, 8)
-                    if transaction.id != transactions.last?.id {
-                        Divider().overlay(Color.hairline).padding(.leading, 48)
-                    }
+                    TransactionLink(transaction: transaction, showsDivider: transaction.id != transactions.last?.id)
                 }
             }
+            .padding(.vertical, -8)
             .card(padding: 14)
         }
     }

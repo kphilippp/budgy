@@ -174,11 +174,17 @@ struct DetailStreamTests {
         let data = try Fixture()
         data.paySchedule()
         for index in 0..<6 { data.charge("Shop", Double(100 - index), day(12, 5), category: data.group("Group \(index)", budget: 0, order: index)) }
-        let plan = try data.engine().streamPlan(), parts = TransactionStreams.parts(of: plan)
-        #expect(abs(parts.reduce(0) { $0 + $1.amount } - plan.spent) < 0.001)
+        let engine = try data.engine(), parts = TransactionStreams.parts(of: engine.transactions)
+        #expect(abs(parts.reduce(0) { $0 + $1.amount } - engine.streamPlan().out) < 0.001)
         let closed = TransactionStreams(parts: parts).scene(width: 390).ribbons, open = TransactionStreams(parts: parts, selection: parts[0].id).scene(width: 390).ribbons
         #expect(open[0].w1 > closed[0].w1)
         #expect(open.filter(\.isPale).count == open.count - 1)
+        // Six groups: three and "3 more", then the other three.
+        let next = TransactionStreams(parts: parts, page: 1).scene(width: 390)
+        #expect(closed.map(\.title) == ["Group 0", "Group 1", "Group 2", "3 more"])
+        #expect(next.ribbons.map(\.title) == ["Group 3", "Group 4", "Group 5"])
+        #expect(TransactionStreams(parts: parts, page: 9).current == 1, "Stays in range when groups disappear")
+        #expect(TransactionStreams(parts: Array(parts.prefix(4))).pages.count == 1)
     }
 
     @Test("A river's streams always touch, whatever the height")

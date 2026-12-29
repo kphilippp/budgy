@@ -46,6 +46,12 @@ struct StreamPlan {
     var saving: [Stream]
     /// How much of the month has gone by, 0 to 1. The "even pace" line.
     var pace: Double
+    /// Everything that went out this month, bills included, and what came back from refunds.
+    var out = 0.0
+    var back = 0.0
+
+    /// What the month has really cost. Today and Transactions both say this number.
+    var spentWithBills: Double { out - back }
 
     var billsTotal: Double { Self.total(bills) }
     var spendingTotal: Double { Self.total(spending) }
@@ -106,7 +112,9 @@ extension FinanceEngine {
             spending: spending,
             saving: savingStreams(transfers: itemized.filter { $0.kind == .payYourselfFirst }.map(\.stream)),
             // Today counts as gone by: its spending is already in the totals.
-            pace: min(max(Double(elapsed + 1) / Double(period.dayCount), 0), 1)
+            pace: min(max(Double(elapsed + 1) / Double(period.dayCount), 0), 1),
+            out: inPeriod.reduce(0) { $0 + max($1.countedAmount, 0) },
+            back: inPeriod.reduce(0) { $0 - min($1.countedAmount, 0) }
         )
     }
 

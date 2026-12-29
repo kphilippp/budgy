@@ -183,8 +183,25 @@ struct RecurringDetector {
         return nil
     }
 
-    /// Links a transaction to its recurring item, tracks price changes, and advances the due date.
-    func apply(_ transaction: Transaction, to item: RecurringItem, categories: [Category] = []) {
+    /// Matches recent bank charges to their bills. A charge often shows up as pending first: it's linked then, so it isn't
+    /// also counted as other spending, and moves the bill's due date and price only once it's final.
+    func link(_ transactions: [Transaction], to items: [RecurringItem], categories: [Category]) {
+        for transaction in transactions.sorted(by: { $0.date < $1.date }) where !transaction.plaidTransactionID.isEmpty && transaction.amount > 0 {
+            // A transfer the bank didn't call one is a purchase someone chose not to count.
+            guard transaction.kind == .expense || transaction.kind == .contribution
+                    || transaction.kind == .transfer && transaction.plaidCategory.hasPrefix("TRANSFER") else { continue }
+            let known = transaction.recurringItem
+            guard let item = known ?? item(for: transaction, in: items) else { continue }
+            let isLatest = item.lastChargedDate.map { $0 < transaction.date } ?? true
+            if isLatest, !transaction.isPending {
+                apply(transaction, to: item, categories: categories)
+            } else if known == nil {
+                file(transaction, under: item, categories: categories)
+            }
+        }
+    }
+
+    private func file(_ transaction: Transaction, under item: RecurringItem, categories: [Category]) {
         transaction.recurringItem = item
         // Recurring charges go straight into the Subscriptions or Bills group.
         if transaction.kind == .expense, let role = CategoryRole.role(for: item.kind),
@@ -192,9 +209,12 @@ struct RecurringDetector {
             transaction.category = group
             transaction.needsCategoryReview = false
         }
-        if item.kind == .payYourselfFirst {
-            transaction.kind = .contribution
-        }
+        if item.kind == .payYourselfFirst { transaction.kind = .contribution }
+    }
+
+    /// Links a transaction to its recurring item, tracks price changes, and advances the due date.
+    func apply(_ transaction: Transaction, to item: RecurringItem, categories: [Category] = []) {
+        file(transaction, under: item, categories: categories)
         let charged = abs(transaction.amount)
         if item.kind != .payYourselfFirst && abs(charged - item.amount) > 0.009 {
             item.previousAmount = item.amount
@@ -203,7 +223,21 @@ struct RecurringDetector {
         if item.lastChargedDate.map({ transaction.date > $0 }) ?? true {
             item.lastChargedDate = transaction.date
         }
-        item.rollForward(past: transaction.date)
+        // A charge a few days early still pays the one that was coming.
+        let early = Calendar.current.date(byAdding: .day, value: item.frequency.daysEarly, to: transaction.date) ?? transaction.date
+        item.rollForward(past: early)
         if item.category == nil { item.category = transaction.category }
+    }
+}
+
+private extension Frequency {
+    /// How far ahead of its due date a charge can land.
+    var daysEarly: Int {
+        switch self {
+        case .weekly: 1
+        case .biweekly: 2
+        case .semimonthly: 3
+        case .monthly, .quarterly, .yearly: 5
+        }
     }
 }

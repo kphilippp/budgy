@@ -95,6 +95,7 @@ struct RootView: View {
             }
         }
         .environment(opening)
+        .movesTransactions()
         .animation(Motion.gentle, value: lock.isUnlocked)
         .animation(Motion.gentle, value: accounts.hasCompletedOnboarding)
         .animation(Motion.gentle, value: accounts.isSignedIn && !accounts.isFinishingSetup)
@@ -122,7 +123,7 @@ struct RootView: View {
             }
             if let raw = UserDefaults.standard.string(forKey: "BudgyOpen") { screen = ReviewScreen(rawValue: raw) }
         }
-        .fullScreenCover(item: $screen) { $0.page.environment(navigation).environment(opening).font(.body).foregroundStyle(.ink).tint(.streamSpending).preferredColorScheme(appearance.colorScheme) }
+        .fullScreenCover(item: $screen) { $0.page.movesTransactions().environment(navigation).environment(opening).font(.body).foregroundStyle(.ink).tint(.streamSpending).preferredColorScheme(appearance.colorScheme) }
         #endif
     }
 

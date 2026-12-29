@@ -77,8 +77,7 @@ private struct GroupContent: View {
             LazyVStack(alignment: .leading, spacing: 0) {
                 if purchases.isEmpty { ListNote("Nothing here yet.") }
                 ForEach(purchases.prefix(200)) { transaction in
-                    NavigationLink { TransactionEditor(transaction: transaction) } label: { TransactionRow(transaction: transaction, showsDivider: true) }
-                        .buttonStyle(.pressable)
+                    TransactionLink(transaction: transaction, showsDivider: true)
                 }
             }
             .padding(.horizontal, 8)

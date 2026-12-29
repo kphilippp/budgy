@@ -7,6 +7,8 @@ struct SidewaysPan: UIGestureRecognizerRepresentable {
     var isEnabled = true
     /// Grips take any direction, because a finger on one can only mean to drag it.
     var anyDirection = false
+    /// Off where a swipe right should still go back a page.
+    var allowsRight = true
     var onChange: (CGSize) -> Void
     /// Where it was let go, or nil if the system took the touch away (a call, a swipe home).
     var onEnd: (CGSize?) -> Void
@@ -25,6 +27,7 @@ struct SidewaysPan: UIGestureRecognizerRepresentable {
 
     private func update(_ pan: UIPanGestureRecognizer, _ coordinator: Coordinator) {
         coordinator.anyDirection = anyDirection
+        coordinator.allowsRight = allowsRight
         if pan.isEnabled != isEnabled { pan.isEnabled = isEnabled }
     }
 
@@ -41,16 +44,19 @@ struct SidewaysPan: UIGestureRecognizerRepresentable {
 
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
         var anyDirection = false
+        var allowsRight = true
 
         func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
             guard let pan = recognizer as? UIPanGestureRecognizer else { return true }
             let speed = pan.velocity(in: nil)
-            return anyDirection || abs(speed.x) > abs(speed.y)
+            return anyDirection || abs(speed.x) > abs(speed.y) && (allowsRight || speed.x < 0)
         }
 
         /// The page only scrolls once this has decided it isn't a drag.
         func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
-            other is UIPanGestureRecognizer && other.view is UIScrollView
+            guard other is UIPanGestureRecognizer else { return false }
+            // The same goes for swiping back, which the page's container listens for.
+            return other.view is UIScrollView || other.view?.next is UINavigationController
         }
     }
 }

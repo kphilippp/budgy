@@ -476,11 +476,27 @@ final class SyncService {
 
     // MARK: Housekeeping
 
+    /// Matches recent charges to bills, including ones first seen while pending, and once ever puts old refunds right.
+    private static func settleBankCharges(context: ModelContext, recurring: [RecurringItem]) {
+        let since = Calendar.current.date(byAdding: .day, value: -35, to: .now) ?? .now
+        let recent = (try? context.fetch(FetchDescriptor<Transaction>(predicate: #Predicate { $0.date >= since && $0.plaidTransactionID != "" }))) ?? []
+        let categories = (try? context.fetch(FetchDescriptor<Category>())) ?? []
+        if !recurring.isEmpty { RecurringDetector().link(recent, to: recurring, categories: categories) }
+
+        let key = "hasFixedRefunds"
+        guard !recent.isEmpty, !UserDefaults.standard.bool(forKey: key) else { return }
+        let moneyIn = (try? context.fetch(FetchDescriptor<Transaction>(predicate: #Predicate { $0.amount < 0 && $0.plaidTransactionID != "" }))) ?? []
+        let rules = (try? context.fetch(FetchDescriptor<MerchantRule>())) ?? []
+        Categorizer(categories: categories, rules: rules, schedule: nil).fixRefunds(in: moneyIn)
+        UserDefaults.standard.set(true, forKey: key)
+    }
+
     /// Work that runs after every launch and sync, with or without Plaid:
     /// rolls past-due recurring items forward, refreshes reminders, and updates the widget.
     static func performHousekeeping(context: ModelContext) {
         let startOfToday = Calendar.current.startOfDay(for: .now)
         let recurring = (try? context.fetch(FetchDescriptor<RecurringItem>())) ?? []
+        settleBankCharges(context: context, recurring: recurring)
         for item in recurring where item.nextDueDate < startOfToday {
             item.rollForward(past: startOfToday.addingTimeInterval(-1))
         }

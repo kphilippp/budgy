@@ -158,7 +158,7 @@ struct TodayStreams {
         case .bills:
             let toGo = plan.bills.reduce(0) { $0 + max($1.left, 0) }
             return plan.bills.isEmpty ? "" : toGo < 0.5 ? "all paid" : "\(toGo.currencyWhole) of \(plan.billsTotal.currencyWhole) to go"
-        case .spending: return "\(plan.spent.currencyWhole) spent"
+        case .spending: return "\(plan.spentWithBills.currencyWhole) spent with bills"
         case .saving: return "\(plan.savingTotal.currencyWhole) a month"
         case .unplanned: return "this month"
         }

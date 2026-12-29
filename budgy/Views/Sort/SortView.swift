@@ -1,21 +1,73 @@
 import SwiftUI
 import SwiftData
 
-/// Tinder-style sorting for transactions Budgy couldn't group on its own.
-/// Swipe right to accept the suggestion, swipe left to pick a different group,
-/// or tap a group below the card.
+/// Sort: purchases Budgy couldn't place on its own. Drag the card and its stream bends to a group;
+/// let go and it pours in.
 struct SortView: View {
-    @Environment(\.modelContext) private var context
     @Query(filter: #Predicate<Transaction> { $0.needsCategoryReview }, sort: \Transaction.date, order: .reverse)
     private var pending: [Transaction]
-    @Query(sort: \Category.sortOrder) private var groups: [Category]
+    @Query private var rules: [MerchantRule]
 
+    var body: some View {
+        NavigationStack {
+            EngineReader { engine in
+                SortPage(data: SortData(engine: engine, pending: pending, learned: rules.count))
+            }
+            .budgyCanvas()
+            .navigationTitle("Sort")
+            .toolbarTitleDisplayMode(.inlineLarge)
+            .budgyToolbar()
+        }
+    }
+}
+
+/// Everything Sort shows, worked out once when the data changes, so dragging never waits on math.
+private struct SortData {
+    var queue: [Transaction]
+    var groups: [Category]
+    /// Spent in each group this month.
+    var spent: [UUID: Double]
+    var budgets: [UUID: Double]
+    /// Purchases ever sorted into each group.
+    var uses: [UUID: Int]
+    var sortedThisMonth: Int
+    var learned: Int
+
+    init(engine: FinanceEngine, pending: [Transaction], learned: Int) {
+        let plan = engine.streamPlan()
+        queue = pending.filter { $0.kind == .expense }
+        groups = engine.categories.sorted { $0.sortOrder < $1.sortOrder }
+        spent = Dictionary(plan.spending.compactMap { stream in stream.sourceID.map { ($0, stream.actual) } }) { first, _ in first }
+        budgets = Dictionary(plan.spending.compactMap { stream in stream.sourceID.map { ($0, stream.planned) } }) { first, _ in first }
+        uses = engine.transactions.reduce(into: [:]) { counts, transaction in
+            if !transaction.needsCategoryReview, let id = transaction.category?.id { counts[id, default: 0] += 1 }
+        }
+        sortedThisMonth = engine.includedTransactions.count {
+            plan.period.contains($0.date) && $0.kind == .expense && $0.category != nil && !$0.needsCategoryReview
+        }
+        self.learned = learned
+    }
+}
+
+private struct SortPage: View {
+    @Environment(\.modelContext) private var context
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var dragOffset: CGSize = .zero
+    @Environment(\.dynamicTypeSize) private var typeSize
+    var data: SortData
+
+    @State private var drag: CGSize = .zero
+    /// Where the stream was pointing when the finger went down.
+    @State private var dragStart = 0
     @GestureState private var isDragging = false
+    /// The lane chosen by hand for the purchase on top. Nil points at the suggestion.
+    @State private var aimed: Int?
+    /// A group picked from the full list, which takes over a lane.
+    @State private var picked: Category?
+    @State private var isChoosing = false
+    /// The purchase on its way into a group. Nothing else can be sorted until it lands.
+    @State private var pouring: UUID?
     @State private var sortCount = 0
     @State private var undoCount = 0
-    @State private var showPicker = false
     @State private var rememberMerchant = true
     @State private var lastAction: SortAction?
     @State private var showNewGroup = false
@@ -26,179 +78,239 @@ struct SortView: View {
         var rule: MerchantRule?
     }
 
-    private var queue: [Transaction] { pending.filter { $0.kind == .expense } }
+    private var current: Transaction? { data.queue.first }
+    private var lanes: [SortStreams.Lane] {
+        let chosen = SortStreams.choose(from: data.groups, uses: data.uses, including: picked ?? current?.category)
+        let rest = data.groups.count - chosen.count
+        return chosen.map {
+            .init(id: $0.id.uuidString, groupID: $0.id, name: $0.name, color: .stream(named: $0.colorName), spent: max(data.spent[$0.id] ?? 0, 0))
+        } + [.init(id: SortStreams.allID, name: rest > 0 ? "\(rest) more" : "Other", color: .streamMore, spent: 0)]
+    }
+
+    private func resting(_ lanes: [SortStreams.Lane]) -> Int {
+        let wanted = (picked ?? current?.category)?.id
+        return lanes.firstIndex { $0.groupID != nil && $0.groupID == wanted } ?? lanes.count - 1
+    }
 
     var body: some View {
-        NavigationStack {
-            VStack(spacing: 20) {
-                if let current = queue.first {
-                    Text("\(queue.count) left to sort")
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(.secondary)
-                        .contentTransition(.numericText(value: Double(queue.count)))
+        let lanes = self.lanes
+        let aim = min(aimed ?? resting(lanes), lanes.count - 1)
+        let streams = SortStreams(purchaseID: current?.id, lanes: lanes, aimed: aim, drag: drag.width)
 
-                    cardStack(current: current)
-                        .frame(maxHeight: 380)
-
-                    Toggle("Always group \(current.displayName) this way", isOn: $rememberMerchant)
-                        .font(.subheadline)
-                        .padding(.horizontal, 4)
-
-                    groupChips(for: current)
-                } else {
-                    Spacer()
-                    ContentUnavailableView {
-                        Label("All sorted", systemImage: "checkmark.seal.fill")
-                    } description: {
-                        Text("Budgy will ask here when it isn't sure which group a purchase belongs in.")
-                    }
-                    Spacer()
-                }
+        StreamPage(facts: facts) {
+            header
+            StreamField(height: SortStreams.height, scene: streams.scene) { tap($0, lanes: lanes) }
+                .overlay(alignment: .top) { card }
+                .padding(.top, 10)
+                // At the largest text sizes the page itself scrolls, so sorting is by buttons only.
+                .gesture(dragGesture(lanes: lanes, aim: aim), isEnabled: current != nil && !typeSize.isAccessibilitySize)
+        } listHeader: {
+            if current != nil { action(for: lanes[aim]) }
+        } content: {
+            if let current {
+                if isChoosing { everyGroup(for: current) } else { waiting(current) }
+            } else {
+                Group { ListNote("Budgy asks here when it isn't sure which group a purchase belongs in.") }.padding(.horizontal, 8)
             }
-            .padding()
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .budgyCanvas()
-            .navigationTitle("Sort")
-            .toolbar {
-                if lastAction != nil {
-                    ToolbarItem(placement: .topBarLeading) {
-                        Button("Undo", systemImage: "arrow.uturn.backward") { undo() }
-                    }
-                }
-            }
-            .budgyToolbar()
-            .sheet(isPresented: $showPicker) {
-                if let current = queue.first {
-                    GroupPickerSheet(transaction: current, groups: groups) { group in
-                        sort(current, into: group)
-                    } onNotSpending: {
-                        markNotSpending(current)
-                    }
-                }
-            }
-            .sheet(isPresented: $showNewGroup) { CategoryEditor(category: nil) }
-            // A detent tick as the card crosses the commit line (either way), only while dragging.
-            .sensoryFeedback(trigger: swipeZone) { _, zone in
-                isDragging && zone != 0 ? .selection : nil
-            }
-            .sensoryFeedback(.impact(weight: .medium), trigger: sortCount)
-            .sensoryFeedback(.impact(weight: .light), trigger: undoCount)
         }
+        .toolbar {
+            if lastAction != nil {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Undo", systemImage: "arrow.uturn.backward") { undo() }
+                }
+            }
+        }
+        .sheet(isPresented: $showNewGroup) { CategoryEditor(category: nil) }
+        .onChange(of: current?.id) { reset() }
+        .onChange(of: isDragging) { _, isDragging in
+            // The system can take a touch away (a call, a swipe home). Put the card back.
+            if !isDragging, drag != .zero { settle() }
+        }
+        // A tick each time the stream reaches a different group, only while dragging.
+        .sensoryFeedback(trigger: aim) { _, _ in isDragging ? .selection : nil }
+        .sensoryFeedback(.impact(weight: .medium), trigger: sortCount)
+        .sensoryFeedback(.impact(weight: .light), trigger: undoCount)
     }
 
-    // MARK: Swipe
+    // MARK: Top
 
-    private static let swipeThreshold: CGFloat = 110
-
-    /// -1 past the left commit line, 1 past the right one, 0 in between.
-    private var swipeZone: Int {
-        if dragOffset.width > Self.swipeThreshold { return 1 }
-        if dragOffset.width < -Self.swipeThreshold { return -1 }
-        return 0
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(data.queue.isEmpty ? "Nothing waiting" : "\(data.queue.reduce(0) { $0 + $1.amount }.currencyWhole) to place")
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(.inkSecondary)
+            Text(data.queue.isEmpty ? "All sorted" : "\(data.queue.count) left")
+                .scaledFont(size: 34, weight: .bold)
+                .monospacedDigit()
+                .contentTransition(.numericText(value: Double(data.queue.count)))
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 24)
+        .animation(Motion.animation(Motion.gentle, reduceMotion: reduceMotion), value: data.queue.count)
     }
 
-    // MARK: Cards
-
-    private func cardStack(current: Transaction) -> some View {
+    @ViewBuilder private var card: some View {
         ZStack {
-            // Peek at the next two cards behind the current one.
-            ForEach(Array(queue.prefix(3).enumerated().reversed()), id: \.element.id) { index, transaction in
-                if index == 0 {
-                    SortCard(transaction: transaction, suggestion: transaction.category, swipe: dragOffset.width)
-                        .offset(dragOffset)
-                        .rotationEffect(.degrees(reduceMotion ? 0 : Double(dragOffset.width / 18)))
-                        .gesture(swipeGesture(for: transaction))
-                } else {
-                    SortCard(transaction: transaction, suggestion: transaction.category, swipe: 0)
-                        .scaleEffect(1 - CGFloat(index) * 0.05)
-                        .offset(y: CGFloat(index) * 14)
-                        .opacity(1 - Double(index) * 0.25)
-                        .allowsHitTesting(false)
+            if let current {
+                PurchaseCard(transaction: current)
+                    .offset(x: SortStreams.cardOffset(drag.width), y: rubberBand(drag.height, dimension: 40))
+                    .id(current.id)
+                    .transition(reduceMotion ? .opacity : .asymmetric(
+                        insertion: .offset(y: -24).combined(with: .opacity),
+                        // Leaves down into the stream it just poured.
+                        removal: .offset(y: 46).combined(with: .scale(scale: 0.7)).combined(with: .opacity)
+                    ))
+            }
+        }
+        .frame(height: SortStreams.cardHeight)
+        .padding(.horizontal, 48)
+        // One size with the streams it sits on. The buttons below repeat everything at any size.
+        .dynamicTypeSize(...DynamicTypeSize.xLarge)
+    }
+
+    /// Says what letting go will do, and does it with a tap.
+    private func action(for lane: SortStreams.Lane) -> some View {
+        Button {
+            if isChoosing { withAnimation(Motion.standard) { isChoosing = false } } else { choose(lane) }
+        } label: {
+            Text(isChoosing ? "Back" : lane.groupID == nil ? "Choose a group" : "Add to \(lane.name)")
+                .font(.headline)
+                .lineLimit(1)
+                .contentTransition(.identity)
+                .frame(maxWidth: .infinity, minHeight: 48)
+                .foregroundStyle(isChoosing ? Color.ink : .white)
+                .background(isChoosing ? Color.surface : lane.color, in: .rect(cornerRadius: 14))
+        }
+        .buttonStyle(.pressable)
+        .animation(Motion.animation(Motion.quick, reduceMotion: reduceMotion), value: lane)
+        .disabled(pouring != nil)
+        .padding(.horizontal, 24)
+        .padding(.vertical, 8)
+    }
+
+    // MARK: Below
+
+    @ViewBuilder private func waiting(_ current: Transaction) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Toggle("Always sort \(current.displayName) this way", isOn: $rememberMerchant)
+                .font(.subheadline)
+                .tint(.streamSpending)
+                .frame(minHeight: 44)
+            if data.queue.count > 1 {
+                Text("Up next").font(.headline.weight(.bold)).accessibilityAddTraits(.isHeader).padding(.top, 8)
+                ForEach(data.queue.dropFirst().prefix(12)) { purchase in
+                    FigureRow(name: purchase.displayName, detail: purchase.date.formatted(.dateTime.month(.abbreviated).day()), value: purchase.amount.currency)
                 }
             }
         }
-        .animation(Motion.animation(Motion.standard, reduceMotion: reduceMotion), value: queue.first?.id)
+        .padding(.horizontal, 8)
+        .transition(.opacity)
     }
 
-    private func swipeGesture(for transaction: Transaction) -> some Gesture {
+    private func everyGroup(for current: Transaction) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            StreamList(rows: data.groups.map { group in
+                let budget = data.budgets[group.id] ?? 0, spent = data.spent[group.id] ?? 0
+                return StreamRow(
+                    id: group.id.uuidString, name: group.name,
+                    detail: budget <= 0 ? "" : spent > budget ? "\((spent - budget).currencyWhole) over" : "\((budget - spent).currencyWhole) left",
+                    value: max(spent, 0), fraction: budget > 0 ? spent / budget : 0, color: .stream(named: group.colorName),
+                    isOver: budget > 0 && spent > budget, destination: .action { pick(group) }
+                )
+            }, columns: true)
+            HStack {
+                AddRowButton("New group") { showNewGroup = true }
+                Spacer()
+                Button("Not spending") { pour(current) { markNotSpending(current) } }
+                    .font(.subheadline.weight(.semibold))
+                    .frame(minHeight: 44)
+                    .accessibilityHint("For transfers and anything else that isn't a purchase")
+            }
+        }
+        .padding(.horizontal, 8)
+        .transition(.opacity)
+    }
+
+    private var facts: [Fact] {
+        [
+            Fact(title: "Sorted", value: "\(data.sortedThisMonth)", detail: "this month"),
+            Fact(title: "To sort", value: "\(data.queue.count)", detail: data.queue.count == 1 ? "purchase" : "purchases"),
+            Fact(title: "Learned", value: "\(data.learned)", detail: data.learned == 1 ? "place" : "places")
+        ]
+    }
+
+    // MARK: Aiming
+
+    private func dragGesture(lanes: [SortStreams.Lane], aim: Int) -> some Gesture {
         DragGesture(minimumDistance: 10)
             .updating($isDragging) { _, state, _ in state = true }
             .onChanged { value in
-                // Track phase: glued to the finger horizontally, resisting vertically.
-                dragOffset = CGSize(
-                    width: value.translation.width,
-                    height: rubberBand(value.translation.height, dimension: 300)
-                )
+                guard pouring == nil else { return }
+                if drag == .zero { dragStart = aim }
+                drag = value.translation
+                aimed = SortStreams.lane(from: dragStart, drag: value.translation.width, count: lanes.count)
             }
             .onEnded { value in
-                // Release phase: decide from where the flick is *going*, not where it let go,
-                // so a short fast flick commits just like a long drag.
-                let projected = value.predictedEndTranslation.width
-                let committedRight = projected > Self.swipeThreshold
-                let committedLeft = projected < -Self.swipeThreshold
-
-                if committedRight, let suggestion = transaction.category {
-                    flyOff(direction: 1, velocity: value.velocity.width) { sort(transaction, into: suggestion) }
-                } else {
-                    withAnimation(Motion.animation(Motion.momentum, reduceMotion: reduceMotion)) { dragOffset = .zero }
-                    // No suggestion, or swiped left: choose a group.
-                    if committedRight || committedLeft { showPicker = true }
-                }
+                guard pouring == nil, drag != .zero else { return }
+                let isDeliberate = hypot(value.translation.width, value.translation.height) > 24
+                // What the stream points at when you let go is what happens. Back where it started means never mind.
+                if isDeliberate, let aimed { choose(lanes[aimed]) } else { aimed = nil }
+                settle()
             }
     }
 
-    /// Throws the card off-screen, carrying the finger's release speed, then runs `action`.
-    private func flyOff(direction: CGFloat, velocity: CGFloat = 0, then action: @escaping () -> Void) {
-        guard !reduceMotion else {
-            // No slide under Reduce Motion: the queue swap crossfades instead.
-            action()
-            dragOffset = .zero
+    private func settle() {
+        withAnimation(Motion.animation(Motion.momentum, reduceMotion: reduceMotion)) { drag = .zero }
+    }
+
+    private func tap(_ id: Ribbon.ID, lanes: [SortStreams.Lane]) {
+        guard pouring == nil, let index = lanes.indices.first(where: { id == "lane-\($0)-\(lanes[$0].id)" }) else { return }
+        aimed = index
+        choose(lanes[index], afterBending: true)
+    }
+
+    private func choose(_ lane: SortStreams.Lane, afterBending: Bool = false) {
+        guard let current else { return }
+        if let group = data.groups.first(where: { $0.id == lane.groupID }) {
+            pour(current, afterBending: afterBending) { sort(current, into: group) }
+        } else {
+            withAnimation(Motion.animation(Motion.standard, reduceMotion: reduceMotion)) { isChoosing = true }
+        }
+    }
+
+    private func pick(_ group: Category) {
+        guard let current, pouring == nil else { return }
+        withAnimation(Motion.animation(Motion.standard, reduceMotion: reduceMotion)) {
+            picked = group
+            aimed = nil
+            isChoosing = false
+        }
+        pour(current, afterBending: true) { sort(current, into: group) }
+    }
+
+    /// Lets the stream reach the group before the purchase drains into it.
+    private func pour(_ transaction: Transaction, afterBending: Bool = false, then action: @escaping () -> Void) {
+        guard pouring == nil else { return }
+        guard afterBending, !reduceMotion else {
+            withAnimation(Motion.animation(Motion.standard, reduceMotion: reduceMotion), action)
             return
         }
-        let target = CGSize(width: direction * 600, height: dragOffset.height + 40)
-        let remaining = max(abs(target.width - dragOffset.width), 1)
-        // SwiftUI wants initial velocity relative to the distance still to travel.
-        let relativeVelocity = abs(velocity) / remaining
-        withAnimation(
-            .interpolatingSpring(duration: 0.3, bounce: 0, initialVelocity: relativeVelocity),
-            completionCriteria: .logicallyComplete
-        ) {
-            dragOffset = target
-        } completion: {
-            action()
-            dragOffset = .zero
+        pouring = transaction.id
+        Task {
+            try? await Task.sleep(for: .seconds(0.42))
+            pouring = nil
+            // It may have been sorted or changed somewhere else (a sync) in the meantime.
+            guard current?.id == transaction.id else { return }
+            withAnimation(Motion.standard, action)
         }
     }
 
-    // MARK: Group chips
-
-    private func groupChips(for transaction: Transaction) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Or tap a group")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(groups) { group in
-                        Button {
-                            flyOff(direction: 1) { sort(transaction, into: group) }
-                        } label: {
-                            Label(group.name, systemImage: group.systemImage)
-                        }
-                        .buttonStyle(.glass)
-                        .tint(BudgyColor.named(group.colorName))
-                    }
-                    Button("Not Spending", systemImage: "arrow.left.arrow.right") {
-                        flyOff(direction: -1) { markNotSpending(transaction) }
-                    }
-                    .buttonStyle(.glass)
-                    Button("New Group", systemImage: "plus") { showNewGroup = true }
-                        .buttonStyle(.glass)
-                }
-                .font(.subheadline.weight(.medium))
-            }
-            .scrollClipDisabled()
-        }
+    private func reset() {
+        aimed = nil
+        picked = nil
+        isChoosing = false
+        rememberMerchant = true
+        drag = .zero
     }
 
     // MARK: Actions
@@ -215,7 +327,7 @@ struct SortView: View {
                 context.insert(newRule)
                 rule = newRule
                 // Sort the rest of this merchant's pending charges the same way.
-                for other in queue where other.id != transaction.id && other.displayName.merchantKey == key {
+                for other in data.queue where other.id != transaction.id && other.displayName.merchantKey == key {
                     changed.append((other, other.category, other.kind))
                     other.category = group
                     other.needsCategoryReview = false
@@ -252,125 +364,26 @@ struct SortView: View {
     }
 }
 
-/// One transaction to sort.
-private struct SortCard: View {
-    @Environment(\.themeColor) private var themeColor
+/// The purchase being sorted.
+private struct PurchaseCard: View {
     var transaction: Transaction
-    var suggestion: Category?
-    /// Horizontal drag, used to fade in the accept / choose hints.
-    var swipe: CGFloat
-
-    /// 0...1 toward accepting (right) and choosing (left), for the hints and the card's wash of color.
-    private var acceptProgress: Double { Double(min(max(swipe, 0) / 110, 1)) }
-    private var chooseProgress: Double { Double(min(max(-swipe, 0) / 110, 1)) }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: Radius.feature, style: .continuous)
-        VStack(spacing: 16) {
-            HStack {
-                Tag("Choose", systemImage: "square.grid.2x2", color: .caution)
-                    .opacity(chooseProgress)
-                Spacer()
-                Tag(suggestion.map { "Add to \($0.name)" } ?? "Choose", systemImage: "checkmark", color: themeColor)
-                    .opacity(acceptProgress)
-            }
-            .frame(height: 28)
-
+        VStack(alignment: .leading, spacing: 2) {
+            Text(transaction.displayName).font(.headline.weight(.bold)).lineLimit(1)
+            Text([transaction.date.formatted(.dateTime.weekday(.wide).month().day()), transaction.account?.name]
+                .compactMap { $0 }.joined(separator: " · "))
+                .font(.footnote)
+                .foregroundStyle(.inkSecondary)
+                .lineLimit(1)
             Spacer(minLength: 0)
-
-            MoneyText(transaction.amount, size: 56, showsCents: true)
-            VStack(spacing: 4) {
-                Text(transaction.displayName)
-                    .font(.display(.title2))
-                    .multilineTextAlignment(.center)
-                    .lineLimit(2)
-                Text([transaction.date.formatted(.dateTime.weekday(.wide).month().day()), transaction.account?.name]
-                    .compactMap { $0 }.joined(separator: " · "))
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            }
-
-            Spacer(minLength: 0)
-
-            if let suggestion {
-                HStack(spacing: 10) {
-                    IconBadge(systemImage: suggestion.systemImage, color: BudgyColor.named(suggestion.colorName), size: 30)
-                    Text("Looks like **\(suggestion.name)**")
-                        .font(.subheadline)
-                }
-                Text("Swipe right to accept · left to choose")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            } else {
-                Text("Swipe either way to choose a group")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
+            MoneyText(transaction.amount, size: 34, showsCents: true)
         }
-        .padding(24)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background {
-            shape.fill(Color.surfaceRaised)
-            // A wash of the destination's color deepens as the card is dragged toward it.
-            shape.fill(themeColor.opacity(0.16 * acceptProgress))
-            shape.fill(Color.caution.opacity(0.14 * chooseProgress))
-        }
-        .overlay { shape.strokeBorder(Color.hairline, lineWidth: 1) }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 16)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .background(Color.surfaceRaised, in: .rect(cornerRadius: 22, style: .continuous))
+        .overlay { RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Color.hairline, lineWidth: 1) }
         .accessibilityElement(children: .combine)
-        .accessibilityHint("Swipe right to accept the suggestion, or use the group buttons below.")
-    }
-}
-
-/// Full list of groups, shown after a left swipe.
-private struct GroupPickerSheet: View {
-    @Environment(\.dismiss) private var dismiss
-    var transaction: Transaction
-    var groups: [Category]
-    var onPick: (Category) -> Void
-    var onNotSpending: () -> Void
-
-    private let columns = Array(repeating: GridItem(.flexible(), spacing: 12), count: 3)
-
-    var body: some View {
-        NavigationStack {
-            ScrollView {
-                LazyVGrid(columns: columns, spacing: 16) {
-                    ForEach(groups) { group in
-                        Button {
-                            onPick(group)
-                            dismiss()
-                        } label: {
-                            VStack(spacing: 8) {
-                                IconBadge(systemImage: group.systemImage, color: BudgyColor.named(group.colorName), size: 48)
-                                Text(group.name)
-                                    .font(.caption.weight(.medium))
-                                    .multilineTextAlignment(.center)
-                                    .lineLimit(2)
-                            }
-                            .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.pressable)
-                    }
-                    Button {
-                        onNotSpending()
-                        dismiss()
-                    } label: {
-                        VStack(spacing: 8) {
-                            IconBadge(systemImage: "arrow.left.arrow.right", color: .stone, size: 48)
-                            Text("Not Spending").font(.caption.weight(.medium))
-                        }
-                        .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.pressable)
-                }
-                .padding()
-            }
-            .navigationTitle(transaction.displayName)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel", systemImage: "xmark") { dismiss() } }
-            }
-        }
-        .presentationDetents([.medium, .large])
     }
 }

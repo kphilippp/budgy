@@ -30,9 +30,43 @@ struct Ribbon: Identifiable, Equatable {
     var accessibilityLabel = ""
     var isSelected = false
 
+    /// How far down the stream is solid, 0 to 1. The rest is a faint outline of the plan.
+    var fill = 1.0
+    /// Fits the name to the stream's width instead of trusting it to fit.
+    var fitsTitle = false
+    /// Labels sit at the wide end the stream starts from.
+    var labelsAtTop = false
+    /// Labels sit below the stream, on the page.
+    var labelsBelow = false
+    var isValueNegative = false
+    /// A short amount on the stream itself, near its top.
+    var topValue: String?
+    /// What the stream pours into.
+    var tank: Tank?
+    /// Follows a finger: its top edge goes exactly where it's put.
+    var isHeld = false
+    /// How quickly it gets to a new place.
+    var stiffness = StreamMath.stiffness
+
+    /// A container that fills up as a goal is saved.
+    struct Tank: Equatable {
+        var width: Double
+        var height: Double
+        /// 0 to 1.
+        var level: Double
+        var color: Color
+    }
+
     var bottom: Double { y1 + tail }
+    private var reach: Double { labelsBelow ? labelY + 24 : tank.map { y1 + $0.height } ?? bottom }
+
+    /// Whether a touch lands on the stream, following its curve.
     func contains(_ point: CGPoint) -> Bool {
-        point.x >= x1 - 4 && point.x <= x1 + w1 + 4 && point.y >= y0 + (y1 - y0) * 0.35 && point.y <= bottom + 4
+        guard point.y >= y0, point.y <= reach + 4 else { return false }
+        let along = y1 > y0 ? StreamMath.smooth((point.y - y0) / (y1 - y0)) : 1
+        var left = x0 + (x1 - x0) * along, width = w0 + (w1 - w0) * along
+        if let tank, point.y >= y1 { left += (width - tank.width) / 2; width = tank.width }
+        return point.x >= left - 4 && point.x <= left + width + 4
     }
 }
 
@@ -51,11 +85,20 @@ struct StreamScene: Equatable {
     var source = StreamSource()
     var ribbons: [Ribbon] = []
     var height = 0.0
+    /// A dashed line across the streams: where even spending would be today.
+    var pace: Pace?
+
+    struct Pace: Equatable {
+        var y: Double
+        var label: String
+    }
 }
 
 // MARK: - Sharing out width
 
 enum StreamMath {
+    static let stiffness = 11.5
+
     struct Span: Equatable {
         var start: Double
         var width: Double

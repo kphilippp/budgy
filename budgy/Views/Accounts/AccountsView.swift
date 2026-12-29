@@ -2,460 +2,289 @@ import SwiftUI
 import SwiftData
 import Charts
 
+/// Accounts: everything you have, what's owed, and what's left as yours.
 struct AccountsView: View {
-    @Environment(\.modelContext) private var context
-    @Environment(SyncService.self) private var sync
     @State private var showAddAccount = false
-    @Namespace private var zoom
 
     var body: some View {
         NavigationStack {
             EngineReader { engine in
-                ScrollView {
-                    VStack(spacing: 16) {
-                        NetWorthCard(engine: engine)
-
-                        let ordered = engine.accounts.sorted { $0.sortOrder < $1.sortOrder }
-                        let creditCards = ordered.filter { $0.kind == .creditCard && !$0.isHidden }
-                        if !creditCards.isEmpty {
-                            // Highest utilization first: that's the card to pay down first.
-                            CreditHealthCard(cards: creditCards.sorted { $0.utilization > $1.utilization }, credit: engine.credit, zoom: zoom)
-                        }
-                        AccountGroup(title: "Cash", accounts: ordered.filter { $0.kind == .checking || $0.kind == .savings || $0.kind == .other }, engine: engine, zoom: zoom)
-                        AccountGroup(title: "Credit Cards", accounts: ordered.filter { $0.kind == .creditCard }, engine: engine, zoom: zoom)
-                        AccountGroup(title: "Investments & Retirement", accounts: ordered.filter(\.kind.isInvestment), engine: engine, zoom: zoom)
-
-                        if engine.includedAccounts.contains(where: { $0.kind == .rothIRA }) {
-                            RothProgressCard(engine: engine)
-                        }
-
-                        Button {
-                            showAddAccount = true
-                        } label: {
-                            Label("Add Account Manually", systemImage: "plus")
-                                .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.glass)
-                        .controlSize(.large)
-                    }
-                    .padding(.horizontal)
-                    .padding(.bottom, 24)
-                }
-                .budgyCanvas()
-                .refreshable { await sync.sync(context: context) }
+                AccountsPage(data: AccountsData(engine: engine), addAccount: { showAddAccount = true })
             }
+            .budgyCanvas()
             .navigationTitle("Accounts")
+            .toolbarTitleDisplayMode(.inlineLarge)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Add Account", systemImage: "plus") { showAddAccount = true }
+                }
+            }
             .budgyToolbar()
-            .sheet(isPresented: $showAddAccount) {
-                AccountEditor(account: nil)
-            }
+            .sheet(isPresented: $showAddAccount) { AccountEditor(account: nil) }
         }
     }
 }
 
-// MARK: - Credit health
-
-private struct CreditHealthCard: View {
-    var cards: [Account]
-    var credit: CreditSnapshot
-    var zoom: Namespace.ID
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 12) {
-                IconBadge(systemImage: "creditcard.fill", color: .lake, size: 40)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Credit health")
-                        .font(.headline)
-                    Text("Keep each card under 30%")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-
-            if let overall = credit.overallUtilization, let band = credit.overallBand {
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(alignment: .firstTextBaseline) {
-                        Text("Overall utilization")
-                            .font(.subheadline)
-                        Spacer()
-                        Text(overall, format: .percent.precision(.fractionLength(0)))
-                            .font(.title3.weight(.bold).monospacedDigit())
-                            .foregroundStyle(band.needsAttention ? .ochre : .moss)
-                            .contentTransition(.numericText(value: overall))
-                        Text(band.title)
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                    }
-                    Text(overallHint(band))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                .accessibilityElement(children: .combine)
-                Divider().overlay(Color.hairline)
-            }
-
-            if credit.lateFees12Months > 0 {
-                CreditWarningRow(
-                    systemImage: "exclamationmark.octagon.fill",
-                    color: .clay,
-                    text: "\(credit.lateFees12Months.currency) in late fees this year. A payment 30 days late hurts your score more than anything else, so turn on autopay for at least the minimum."
-                )
-            }
-            if credit.interestPaid90Days > 0.5 {
-                CreditWarningRow(
-                    systemImage: "percent",
-                    color: .ochre,
-                    text: "\(credit.interestPaid90Days.currency) in card interest over 90 days. Pay the full statement balance by the due date to stop it."
-                )
-            }
-
-            ForEach(cards) { card in
-                CreditHealthRow(card: card, zoom: zoom)
-                if card.id != cards.last?.id { Divider().overlay(Color.hairline) }
-            }
-        }
-        .card()
-    }
-
-    private func overallHint(_ band: UtilizationBand) -> String {
-        switch band {
-        case .excellent:
-            "Under 10% overall is where the best scores are. Keep paying before statements close."
-        case .good:
-            "Paying \(credit.paydownToTenPercent.currencyWhole) more before statements close would bring you under 10%, where the best scores are."
-        default:
-            "Start with the card at the highest percentage. Each card counts on its own as well as the total."
-        }
-    }
-}
-
-private struct CreditWarningRow: View {
-    var systemImage: String
-    var color: Color
-    var text: String
-
-    var body: some View {
-        Label {
-            Text(text).font(.caption)
-        } icon: {
-            Image(systemName: systemImage).foregroundStyle(color)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-private struct CreditHealthRow: View {
-    var card: Account
-    var zoom: Namespace.ID
-
-    var body: some View {
-        NavigationLink {
-            AccountDetailView(account: card)
-                .zoomDestination("credit-\(card.id)", in: zoom)
-        } label: {
-            VStack(alignment: .leading, spacing: 7) {
-                HStack {
-                    Text(card.name).font(.subheadline.weight(.semibold))
-                    Spacer()
-                    if card.creditLimit > 0 {
-                        Text(card.utilization, format: .percent.precision(.fractionLength(0)))
-                            .font(.subheadline.weight(.bold).monospacedDigit())
-                            .foregroundStyle(card.utilization < 0.30 ? .moss : .ochre)
-                    } else {
-                        Text("Add card limit")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.ochre)
-                    }
-                }
-
-                if card.creditLimit > 0 {
-                    ProgressBar(value: card.utilization, color: card.utilization < 0.30 ? .positive : .caution, height: 5)
-                    if card.utilizationPaymentNeeded > 0 {
-                        Text("Pay \(card.utilizationPaymentNeeded.currency) before \(statementText) to report below 30%.")
-                            .font(.caption)
-                            .foregroundStyle(.ochre)
-                    } else {
-                        Text("No early payment needed. Pay \(card.balance.currency) in full by \(dueText).")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            }
-            .contentShape(.rect)
-            .zoomSource("credit-\(card.id)", in: zoom, cornerRadius: Radius.field)
-        }
-        .buttonStyle(.plain)
-    }
-
-    private var statementText: String {
-        card.nextStatementClosingDate()?.formatted(.dateTime.month(.abbreviated).day()) ?? "the statement date"
-    }
-
-    private var dueText: String {
-        card.nextPaymentDueDate()?.formatted(.dateTime.month(.abbreviated).day()) ?? "the due date"
-    }
-}
-
-// MARK: - Net worth
-
-private struct NetWorthCard: View {
-    var engine: FinanceEngine
-
-    private struct Point: Identifiable {
+/// Everything Accounts shows, worked out once when the data changes.
+private struct AccountsData {
+    struct Point: Identifiable {
         var id: Date { date }
         var date: Date
         var value: Double
     }
 
-    /// Sums each account's most recent snapshot on or before each date.
-    private var history: [Point] {
-        let accounts = engine.accounts.filter { !$0.isHidden }
-        let snapshotsByAccount = accounts.map { ($0.snapshots ?? []).sorted { $0.date < $1.date } }
-        let dates = Set(snapshotsByAccount.flatMap { $0.map { Calendar.current.startOfDay(for: $0.date) } }).sorted()
-        return dates.map { date in
-            let total = snapshotsByAccount.reduce(0) { sum, snapshots in
-                sum + (snapshots.last { $0.date <= date.addingTimeInterval(86_399) }?.balance ?? 0)
-            }
-            return Point(date: date, value: total)
-        }
-    }
-
-    var body: some View {
-        let points = history
-        let change = (points.last?.value ?? 0) - (points.first?.value ?? 0)
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Net worth")
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(.secondary)
-            MoneyText(engine.netWorth, size: 56)
-                .foregroundStyle(engine.netWorth < 0 ? AnyShapeStyle(.negative) : AnyShapeStyle(.primary))
-            if points.count > 1 {
-                Tag("\(change >= 0 ? "+" : "−")\(abs(change).currencyWhole) since \(points.first?.date.formatted(.dateTime.month(.abbreviated).day()) ?? "")",
-                    systemImage: change >= 0 ? "arrow.up.right" : "arrow.down.right",
-                    color: change >= 0 ? .positive : .negative)
-
-                Chart(points) { point in
-                    AreaMark(x: .value("Date", point.date), y: .value("Net Worth", point.value))
-                        .foregroundStyle(LinearGradient(colors: [Color.sage.opacity(0.24), Color.glacier.opacity(0.04)], startPoint: .top, endPoint: .bottom))
-                        .interpolationMethod(.catmullRom)
-                    LineMark(x: .value("Date", point.date), y: .value("Net Worth", point.value))
-                        .foregroundStyle(change >= 0 ? Color.sage : Color.rosehip)
-                        .interpolationMethod(.catmullRom)
-                        .lineStyle(StrokeStyle(lineWidth: 2.5, lineCap: .round))
-                }
-                .chartYScale(domain: .automatic(includesZero: false))
-                .chartXAxis(.hidden)
-                .chartYAxis(.hidden)
-                .frame(height: 120)
-                .padding(.top, 10)
-                .accessibilityHidden(true)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.top, 4)
-        .padding(.bottom, 6)
-    }
-}
-
-// MARK: - Groups
-
-/// Include or leave out an account, as a small eye instead of a full-width switch.
-private struct IncludeToggle: View {
-    var name: String
-    @Binding var isIncluded: Bool
-
-    var body: some View {
-        Button {
-            withAnimation(Motion.quick) { isIncluded.toggle() }
-        } label: {
-            Image(systemName: isIncluded ? "eye" : "eye.slash")
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(isIncluded ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
-                .contentTransition(.symbolEffect(.replace))
-                .frame(width: 36, height: 36)
-
-                .contentShape(.circle)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Include \(name)")
-        .accessibilityValue(isIncluded ? "Included" : "Left out")
-        .accessibilityAddTraits(.isToggle)
-        .accessibilityHint("Includes this account in Budgy calculations and on Today")
-        .sensoryFeedback(.selection, trigger: isIncluded)
-    }
-}
-
-private struct AccountGroup: View {
-    @Environment(\.modelContext) private var context
-    var title: String
     var accounts: [Account]
-    var engine: FinanceEngine
-    var zoom: Namespace.ID
-
-    var body: some View {
-        if !accounts.isEmpty {
-            VStack(alignment: .leading, spacing: 8) {
-                SectionHeader(title: title, trailing: accounts.reduce(0) { $0 + $1.signedBalance }.currencyWhole)
-                VStack(spacing: 0) {
-                    ForEach(accounts) { account in
-                        HStack(alignment: .top, spacing: 8) {
-                            NavigationLink {
-                                AccountDetailView(account: account)
-                                    .zoomDestination(account.id, in: zoom)
-                            } label: {
-                                AccountRow(account: account, engine: engine)
-                                    .opacity(account.isHidden ? 0.55 : 1)
-                                    .zoomSource(account.id, in: zoom, cornerRadius: Radius.field)
-                            }
-                            .buttonStyle(.plain)
-
-                            IncludeToggle(name: account.name, isIncluded: inclusionBinding(for: account))
-                                .padding(.top, 7)
-                        }
-                        if account.id != accounts.last?.id { Divider().overlay(Color.hairline).padding(.leading, 52) }
-                    }
-                }
-                .card(padding: 14)
-            }
-        }
-    }
-
-    private func inclusionBinding(for account: Account) -> Binding<Bool> {
-        Binding(
-            get: { !account.isHidden },
-            set: { isIncluded in
-                account.isHidden = !isIncluded
-                try? context.save()
-                SyncService.performHousekeeping(context: context)
-            }
-        )
-    }
-}
-
-struct AccountRow: View {
-    var account: Account
-    var engine: FinanceEngine
-
-    private var detail: String {
-        var parts = [account.institution.isEmpty ? account.kind.displayName : account.institution]
-        if !account.mask.isEmpty { parts.append("••\(account.mask)") }
-        return parts.joined(separator: " ")
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 12) {
-                IconBadge(systemImage: account.kind.systemImage, color: BudgyColor.forAccount(account.kind), size: 36)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(account.name).font(.subheadline.weight(.semibold)).lineLimit(1)
-                    Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                }
-                Spacer()
-                VStack(alignment: .trailing, spacing: 2) {
-                    Text(account.balance.currency)
-                        .font(.subheadline.weight(.semibold).monospacedDigit())
-                    if account.kind == .creditCard, let due = account.nextPaymentDueDate() {
-                        Text("Due \(due.formatted(.dateTime.month(.abbreviated).day()))")
-                            .font(.caption).foregroundStyle(.ochre)
-                    } else if !account.isLinked {
-                        Text("Updated \(account.lastUpdated.formatted(.relative(presentation: .named)))")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-            }
-            if account.kind == .savings {
-                SavingsEarmarks(account: account, goals: engine.goals.filter { !$0.isArchived })
-                    .padding(.leading, 50)
-            }
-        }
-        .padding(.vertical, 6)
-        .contentShape(.rect)
-    }
-}
-
-/// Shows how much of savings is earmarked for each goal.
-private struct SavingsEarmarks: View {
-    var account: Account
+    var leftOut: [Account]
     var goals: [Goal]
+    var netWorth: Double
+    var credit: CreditSnapshot
+    var cardsOwed: Double
+    var nextDue: Date?
+    var history: [Point]
+    var hasRoth: Bool
+    var rothContributed: Double
+    var rothProjected: Double
+    var updated: Date?
+
+    init(engine: FinanceEngine) {
+        accounts = engine.includedAccounts.sorted { $0.signedBalance > $1.signedBalance }
+        leftOut = engine.accounts.filter(\.isHidden).sorted { $0.sortOrder < $1.sortOrder }
+        goals = engine.goals.filter { !$0.isArchived }
+        netWorth = engine.netWorth
+        credit = engine.credit
+        cardsOwed = engine.creditCardOwed
+        nextDue = accounts.filter { $0.kind == .creditCard && $0.balance > 0.5 }.compactMap { $0.nextPaymentDueDate() }.min()
+        history = Self.history(of: accounts)
+        hasRoth = accounts.contains { $0.kind == .rothIRA }
+        rothContributed = engine.rothContributionsThisYear
+        rothProjected = engine.rothProjectedThisYear
+        updated = accounts.filter(\.isLinked).map(\.lastUpdated).max()
+    }
+
+    /// Each day's net worth: every account's most recent balance up to that day.
+    private static func history(of accounts: [Account]) -> [Point] {
+        let calendar = Calendar.current
+        var changes: [Date: [(account: Int, balance: Double)]] = [:]
+        for (index, account) in accounts.enumerated() {
+            for snapshot in (account.snapshots ?? []).sorted(by: { $0.date < $1.date }) {
+                changes[calendar.startOfDay(for: snapshot.date), default: []].append((index, snapshot.balance))
+            }
+        }
+        var balances = Array(repeating: 0.0, count: accounts.count)
+        return changes.keys.sorted().map { date in
+            for change in changes[date] ?? [] { balances[change.account] = change.balance }
+            return Point(date: date, value: balances.reduce(0, +))
+        }
+    }
+
+    var change: Double { (history.last?.value ?? 0) - (history.first?.value ?? 0) }
+}
+
+private struct AccountsPage: View {
+    @Environment(\.modelContext) private var context
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(SyncService.self) private var sync
+    @AppStorage("streamColumns") private var columns = false
+    @AppStorage("rothAnnualLimit") private var rothLimit: Double = 7_500
+    var data: AccountsData
+    var addAccount: () -> Void
+
+    @State private var page = 0
+    @State private var opened: Account?
 
     var body: some View {
-        let earmarked = goals.reduce(0) { $0 + $1.savedAmount }
-        let unassigned = account.balance - earmarked
-        let total = max(account.balance, earmarked, 1)
-        VStack(alignment: .leading, spacing: 6) {
-            GeometryReader { proxy in
-                HStack(spacing: 2) {
-                    ForEach(goals) { goal in
-                        Rectangle()
-                            .fill(BudgyColor.named(goal.colorName))
-                            .frame(width: max(proxy.size.width * goal.savedAmount / total - 2, 0))
-                    }
-                    if unassigned > 0 {
-                        Rectangle().fill(.quaternary)
+        let streams = AccountStreams(accounts: data.accounts, page: page)
+        let hasMoney = streams.have > 0 || streams.owed > 0
+
+        StreamPage(facts: facts) {
+            StreamHeader(title: "Net worth", amount: data.netWorth) {
+                if data.history.count > 1, let first = data.history.first {
+                    Text("\(data.change < 0 ? "−" : "+")\(abs(data.change).currencyWhole)")
+                        .foregroundStyle(data.change < 0 ? Color.negative : .positive)
+                    Text("since \(first.date.formatted(.dateTime.month(.abbreviated).day()))")
+                }
+            }
+            if hasMoney {
+                StreamField(height: AccountStreams.height, scene: streams.scene) { tap($0) }
+                    .padding(.top, 10)
+            }
+        } listHeader: {
+            StreamListHeader(
+                title: data.accounts.isEmpty ? "No accounts yet" : "\(data.accounts.count) \(data.accounts.count == 1 ? "account" : "accounts")",
+                detail: sync.isSyncing ? "Refreshing…" : data.updated.map { $0.timeIntervalSinceNow > -90 ? "updated just now" : "updated \($0.formatted(.relative(presentation: .named)))" } ?? "",
+                showsColumns: data.accounts.count > 2
+            )
+        } content: {
+            VStack(alignment: .leading, spacing: 6) {
+                if data.accounts.isEmpty { ListNote("Connect a bank in Settings, or add an account by hand.") }
+                StreamList(rows: data.accounts.map { row($0, have: streams.have) }, columns: columns) { id in
+                    if let account = data.accounts.first(where: { $0.id.uuidString == id }) {
+                        Button("Leave out of Budgy", systemImage: "eye.slash") { include(account, false) }
                     }
                 }
-                .clipShape(.capsule)
+                AddRowButton("Add an account by hand", action: addAccount)
             }
-            .frame(height: 8)
-            ViewThatFits {
-                HStack(spacing: 10) { labels(unassigned: unassigned) }
-                VStack(alignment: .leading, spacing: 2) { labels(unassigned: unassigned) }
+            .padding(.horizontal, 8)
+
+            if !data.leftOut.isEmpty { leftOut }
+            if !creditNotes.isEmpty { creditSection }
+            if data.hasRoth { rothSection }
+            if data.history.count > 1 { NetWorthSection(points: data.history) }
+        }
+        .navigationDestination(item: $opened) { AccountDetailView(account: $0) }
+    }
+
+    private func tap(_ id: Ribbon.ID) {
+        if id == AccountStreams.moreID { page += 1 }
+        else if let account = data.accounts.first(where: { $0.id.uuidString == id }) { opened = account }
+    }
+
+    private func include(_ account: Account, _ isIncluded: Bool) {
+        withAnimation(Motion.animation(Motion.standard, reduceMotion: reduceMotion)) { account.isHidden = !isIncluded }
+        try? context.save()
+        SyncService.performHousekeeping(context: context)
+    }
+
+    // MARK: Rows
+
+    private func row(_ account: Account, have: Double) -> StreamRow {
+        var row = StreamRow(
+            id: account.id.uuidString, name: account.name, detail: place(account), value: account.signedBalance,
+            valueText: account.signedBalance < 0 ? "−\(abs(account.signedBalance).currencyWhole)" : account.signedBalance.currencyWhole,
+            fraction: have > 0 ? account.signedBalance / have : 0, color: AccountStreams.color(account.kind), destination: .account(account)
+        )
+        if account.kind == .creditCard {
+            row.fraction = account.utilization
+            if account.creditLimit > 0 {
+                row.detail = "\(account.utilization.formatted(.percent.precision(.fractionLength(0)))) of limit"
+                if account.utilizationPaymentNeeded > 0 {
+                    let statement = account.nextStatementClosingDate().map { $0.formatted(.dateTime.month(.abbreviated).day()) } ?? "the statement closes"
+                    row.note = "Pay \(account.utilizationPaymentNeeded.currencyWhole) before \(statement) to report under 30%."
+                } else if account.balance > 0.5, let due = account.nextPaymentDueDate() {
+                    row.note = "Pay \(account.balance.currency) in full by \(due.formatted(.dateTime.month(.abbreviated).day()))."
+                }
+            } else {
+                row.note = "Add this card's limit to see how much of it you use."
             }
-            .font(.caption2)
-            .foregroundStyle(.secondary)
+        } else if account.kind == .savings, isOnlySavings {
+            let set = data.goals.reduce(0) { $0 + $1.savedAmount }
+            if set > 0.5 {
+                let free = account.balance - set
+                row.note = free >= 0 ? "\(set.currencyWhole) set aside for goals, \(free.currencyWhole) free." : "Goals add up to \((-free).currencyWhole) more than is here."
+            }
+        } else if !account.isLinked {
+            row.note = "Updated by hand \(account.lastUpdated.formatted(.relative(presentation: .named)))."
+        }
+        return row
+    }
+
+    /// Goals aren't tied to one account, so only say what's set aside when there's one place it can be.
+    private var isOnlySavings: Bool { data.accounts.count { $0.kind == .savings } == 1 }
+
+    private func place(_ account: Account) -> String {
+        // The digits tell two accounts apart; the bank's name doesn't always fit.
+        account.mask.isEmpty ? (account.institution.isEmpty ? account.kind.displayName : account.institution) : "\(account.kind.displayName) ••\(account.mask)"
+    }
+
+    private var leftOut: some View {
+        PageSection(title: "Left out", trailing: "not counted anywhere") {
+            ForEach(data.leftOut) { account in
+                HStack {
+                    NavigationLink { AccountDetailView(account: account) } label: {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(account.name).font(.subheadline.weight(.semibold))
+                            Text("\(place(account)) · \(account.balance.currencyWhole)").font(.footnote).foregroundStyle(.inkSecondary)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(.pressable)
+                    Button("Include") { include(account, true) }
+                        .font(.subheadline.weight(.semibold))
+                        .frame(minWidth: 44, minHeight: 44)
+                        .accessibilityLabel("Include \(account.name)")
+                }
+                .padding(.vertical, 4)
+            }
         }
     }
 
-    @ViewBuilder
-    private func labels(unassigned: Double) -> some View {
-        ForEach(goals) { goal in
-            Label(goal.savedAmount.currencyWhole, systemImage: "circle.fill")
-                .labelStyle(EarmarkLabelStyle(color: BudgyColor.named(goal.colorName)))
-                .accessibilityLabel("\(goal.name) \(goal.savedAmount.currencyWhole)")
+    // MARK: Credit and retirement
+
+    private var creditNotes: [String] {
+        var notes: [String] = []
+        let credit = data.credit
+        if credit.lateFees12Months > 0 {
+            notes.append("\(credit.lateFees12Months.currency) in late fees this year. A payment 30 days late hurts your score more than anything else, so turn on autopay for at least the minimum.")
         }
-        Text(unassigned >= 0 ? "\(unassigned.currencyWhole) free" : "\(abs(unassigned).currencyWhole) over-earmarked")
-            .foregroundStyle(unassigned >= 0 ? AnyShapeStyle(.secondary) : AnyShapeStyle(.clay))
+        if credit.interestPaid90Days > 0.5 {
+            notes.append("\(credit.interestPaid90Days.currency) in card interest over 90 days. Pay the full statement balance by the due date to stop it.")
+        }
+        switch credit.overallBand {
+        case .excellent: notes.append("Under 10% overall is where the best scores are. Keep paying before statements close.")
+        case .good: notes.append("Paying \(credit.paydownToTenPercent.currencyWhole) more before statements close would bring you under 10%, where the best scores are.")
+        case .fair, .high, .veryHigh: notes.append("Start with the card at the highest percentage. Each card counts on its own as well as the total.")
+        case nil: break
+        }
+        return notes
+    }
+
+    private var creditSection: some View {
+        PageSection(title: "Credit", trailing: data.credit.overallUtilization.map { "\($0.formatted(.percent.precision(.fractionLength(0)))) of all limits" } ?? "") {
+            ForEach(creditNotes, id: \.self) { ListNote($0) }
+        }
+    }
+
+    private var rothSection: some View {
+        PageSection(title: "Roth IRA this year", trailing: "\(data.rothContributed.currencyWhole) of \(rothLimit.currencyWhole)") {
+            ProgressBar(value: rothLimit > 0 ? data.rothContributed / rothLimit : 0, color: AccountStreams.color(.rothIRA))
+                .padding(.top, 6)
+            ListNote(data.rothProjected >= rothLimit
+                     ? "On pace to max out by Dec 31."
+                     : "On pace for \(data.rothProjected.currencyWhole). \(max(rothLimit - data.rothProjected, 0).currencyWhole) of room left this year.")
+        }
+    }
+
+    private var facts: [Fact] {
+        let savings = data.accounts.filter { $0.kind == .savings }.reduce(0) { $0 + $1.balance }
+        return [
+            data.credit.overallUtilization.map {
+                Fact(title: "Credit used", value: $0.formatted(.percent.precision(.fractionLength(0))), detail: data.credit.overallBand?.title.lowercased() ?? "")
+            } ?? Fact(title: "Credit used", value: "—", detail: "no limits set"),
+            Fact(title: "On cards", value: data.cardsOwed.currencyWhole, detail: data.cardsOwed <= 0.5 ? "paid off" : data.nextDue.map { "due \($0.formatted(.dateTime.month(.abbreviated).day()))" } ?? "to pay"),
+            data.hasRoth
+                ? Fact(title: "Roth room", value: max(rothLimit - data.rothContributed, 0).currencyWhole, detail: "left this year")
+                : Fact(title: "In savings", value: savings.currencyWhole, detail: "kept apart")
+        ]
     }
 }
 
-private struct EarmarkLabelStyle: LabelStyle {
-    var color: Color
-    func makeBody(configuration: Configuration) -> some View {
-        HStack(spacing: 3) {
-            configuration.icon.foregroundStyle(color).imageScale(.small)
-            configuration.title
-        }
-    }
-}
-
-// MARK: - Roth IRA
-
-struct RothProgressCard: View {
-    @AppStorage("rothAnnualLimit") private var limit: Double = 7_500
-    var engine: FinanceEngine
+/// Net worth over time, one line.
+private struct NetWorthSection: View {
+    var points: [AccountsData.Point]
 
     var body: some View {
-        let contributed = engine.rothContributionsThisYear
-        let projected = engine.rothProjectedThisYear
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                IconBadge(systemImage: "leaf.fill", color: .sage, size: 40)
-                Text("Roth IRA \(Calendar.current.component(.year, from: .now).formatted(.number.grouping(.never)))")
-                    .font(.headline)
-                Spacer()
-                Text("\(contributed.currencyWhole) of \(limit.currencyWhole)")
-                    .font(.subheadline.monospacedDigit())
-                    .foregroundStyle(.secondary)
+        PageSection(title: "Net worth over time") {
+            Chart(points) { point in
+                LineMark(x: .value("Date", point.date), y: .value("Net worth", point.value))
+                    .foregroundStyle(Color.streamSpending)
+                    .interpolationMethod(.monotone)
+                    .lineStyle(StrokeStyle(lineWidth: 2.5, lineCap: .round))
             }
-            ProgressBar(value: limit > 0 ? contributed / limit : 0, color: .sage)
-            Text(projected >= limit
-                 ? "On pace to max out by Dec 31."
-                 : "On pace for \(projected.currencyWhole). \(max(limit - projected, 0).currencyWhole) of room left this year.")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
+            .chartYScale(domain: .automatic(includesZero: false))
+            .chartXAxis { AxisMarks(values: .automatic(desiredCount: 3)) { _ in AxisValueLabel() } }
+            .chartYAxis {
+                AxisMarks(values: .automatic(desiredCount: 3)) { value in
+                    AxisGridLine().foregroundStyle(Color.hairline)
+                    AxisValueLabel { if let amount = value.as(Double.self) { Text(amount.currencyWhole) } }
+                }
+            }
+            .frame(height: 130)
+            .padding(.top, 8)
+            .accessibilityElement()
+            .accessibilityLabel("Net worth over time")
+            .accessibilityValue("From \((points.first?.value ?? 0).currencyWhole) to \((points.last?.value ?? 0).currencyWhole)")
         }
-        .card()
     }
 }
 

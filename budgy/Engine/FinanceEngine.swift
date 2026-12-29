@@ -372,7 +372,10 @@ struct FinanceEngine {
     func projectedCompletion(for goal: Goal, perPaycheck: Double) -> Date? {
         guard perPaycheck > 0 else { return nil }
         if goal.remaining <= 0 { return now }
-        let paychecksNeeded = Int((goal.remaining / perPaycheck).rounded(.up))
+        let needed = (goal.remaining / perPaycheck).rounded(.up)
+        // Past fifty years or so a date means nothing, and stepping to it would be slow.
+        guard needed <= 1_300 else { return nil }
+        let paychecksNeeded = Int(needed)
         var date = nextPayday
         for _ in 1..<max(paychecksNeeded, 1) { date = payCycle.frequency.advance(date, calendar: calendar) }
         return date

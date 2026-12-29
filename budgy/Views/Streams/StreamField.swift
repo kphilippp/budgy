@@ -28,7 +28,7 @@ struct StreamField: View {
                 if let hit = target.ribbons.last(where: { $0.contains(location) }) { onTap(hit.id) }
             }
             .accessibilityChildren {
-                ForEach(target.ribbons) { ribbon in
+                ForEach(target.ribbons.filter { !$0.accessibilityLabel.isEmpty }) { ribbon in
                     Button(ribbon.accessibilityLabel) { onTap(ribbon.id) }
                         .accessibilityAddTraits(ribbon.isSelected ? .isSelected : [])
                 }
@@ -46,9 +46,9 @@ struct StreamField: View {
 final class StreamSimulation {
     private struct Stream {
         var target: Ribbon
-        /// x0, w0, y0, x1, w1, y1, tail
+        /// x0, w0, y0, x1, w1, y1, tail, fill, tank level
         var shape: [Double]
-        var speed = [Double](repeating: 0, count: 7)
+        var speed = [Double](repeating: 0, count: 9)
         var color: SIMD4<Double>
         var poured = 0.0
         var pourSpeed = 0.0
@@ -63,9 +63,11 @@ final class StreamSimulation {
         var w1: Double { shape[4] }
         var y1: Double { shape[5] }
         var tail: Double { shape[6] }
+        var fill: Double { shape[7] }
+        var level: Double { shape[8] }
     }
 
-    private static let stiffness = 11.5
+    private static let stiffness = StreamMath.stiffness
     private static let drainTime = 0.36
 
     private var streams: [String: Stream] = [:]
@@ -75,6 +77,8 @@ final class StreamSimulation {
     private var source = StreamSource()
     private var sourceSpeed = 0.0
     private var coveredSpeed = 0.0
+    private var paceY: Double?
+    private var paceSpeed = 0.0
     private var labels: [String: (lines: [String], size: Double)] = [:]
 
     // MARK: Moving
@@ -97,20 +101,28 @@ final class StreamSimulation {
         for (order, ribbon) in scene.ribbons.enumerated() {
             let resolved = ribbon.color.resolve(in: environment)
             let color = SIMD4(Double(resolved.red), Double(resolved.green), Double(resolved.blue), Double(resolved.opacity))
-            let goal = [ribbon.x0, ribbon.w0, ribbon.y0, ribbon.x1, ribbon.w1, ribbon.y1, ribbon.tail]
+            let level = ribbon.tank?.level ?? 0
+            var goal = [ribbon.x0, ribbon.w0, ribbon.y0, ribbon.x1, ribbon.w1, ribbon.y1, ribbon.tail, ribbon.fill, level]
             guard var stream = streams[ribbon.id], stream.drainsFrom == nil, animated else {
                 // New streams pour in where they belong, after the old ones have begun to drain.
                 let delay = isFirst ? 0.1 : 0.13
                 var stream = Stream(target: ribbon, shape: goal, color: color, startsAt: time + delay + Double(newcomers) * 0.03, order: order)
-                if !animated { stream.poured = 1 }
+                if animated { stream.shape[8] = 0 } else { stream.poured = 1 }
                 newcomers += 1
                 streams[ribbon.id] = stream
                 continue
             }
             stream.target = ribbon
             stream.order = order
+            // A tank starts to fill once its stream has almost reached it.
+            if stream.poured < 0.7 { goal[8] = 0 }
             for index in goal.indices {
-                StreamMath.spring(&stream.shape[index], &stream.speed[index], to: goal[index], stiffness: Self.stiffness, dt: dt)
+                if ribbon.isHeld, index < 2 {
+                    stream.shape[index] = goal[index]
+                    stream.speed[index] = 0
+                } else {
+                    StreamMath.spring(&stream.shape[index], &stream.speed[index], to: goal[index], stiffness: ribbon.stiffness, dt: dt)
+                }
             }
             stream.color += (color - stream.color) * (1 - exp(-10 * dt))
             if time >= stream.startsAt {
@@ -126,6 +138,14 @@ final class StreamSimulation {
             source.covered = wasSource.covered
             StreamMath.spring(&source.width, &sourceSpeed, to: scene.source.width, stiffness: Self.stiffness, dt: dt)
             StreamMath.spring(&source.covered, &coveredSpeed, to: scene.source.covered, stiffness: Self.stiffness, dt: dt)
+        }
+
+        if let pace = scene.pace {
+            var y = paceY ?? pace.y
+            if animated { StreamMath.spring(&y, &paceSpeed, to: pace.y, stiffness: Self.stiffness, dt: dt) } else { y = pace.y }
+            paceY = y
+        } else {
+            paceY = nil
         }
 
         // A split hangs from its parent, so it follows wherever the parent goes.
@@ -145,9 +165,14 @@ final class StreamSimulation {
 
     func draw(in context: inout GraphicsContext, scene: StreamScene) {
         for id in drawOrder {
-            if let stream = streams[id] { draw(stream, in: context) }
+            if let stream = streams[id] {
+                drawTank(stream, water: false, in: context)
+                draw(stream, in: context)
+                drawTank(stream, water: true, in: context)
+            }
         }
         drawSource(in: context)
+        if let pace = scene.pace, let paceY { drawPace(pace, y: paceY, in: context) }
         for id in drawOrder {
             if let stream = streams[id] { drawLabel(stream, in: context) }
         }
@@ -176,7 +201,12 @@ final class StreamSimulation {
         var context = base
         context.clip(to: Path(CGRect(x: -20, y: from, width: 10_000, height: to - from)))
         let shape = outline(stream)
-        context.fill(shape, with: .color(Color(.sRGB, red: stream.color.x, green: stream.color.y, blue: stream.color.z, opacity: stream.color.w)))
+        let color = Self.color(stream.color)
+        if stream.fill < 0.999 {
+            context.fill(shape, with: .color(color.opacity(0.2)))
+            context.clip(to: Path(CGRect(x: -20, y: stream.y0 - 1, width: 10_000, height: length * max(stream.fill, 0) + 1)))
+        }
+        context.fill(shape, with: .color(color))
 
         if stream.target.overFraction > 0 {
             // The part past the plan gets its own capped edge.
@@ -188,6 +218,61 @@ final class StreamSimulation {
         guard stream.target.flows else { return }
         context.clip(to: shape)
         drawLines(stream, in: context)
+    }
+
+    private static func color(_ value: SIMD4<Double>) -> Color {
+        Color(.sRGB, red: value.x, green: value.y, blue: value.z, opacity: value.w)
+    }
+
+    /// The container under a goal's stream: a faint shape behind the stream, then the water in front of it.
+    private func drawTank(_ stream: Stream, water: Bool, in base: GraphicsContext) {
+        guard let tank = stream.target.tank else { return }
+        var context = base
+        context.opacity = StreamMath.smooth(stream.poured / 0.5) * (stream.drainsFrom.map { 1 - StreamMath.smooth((time - $0) / Self.drainTime) } ?? 1)
+        let frame = CGRect(x: stream.x1 + (stream.w1 - tank.width) / 2, y: stream.y1, width: tank.width, height: tank.height)
+        let shape = UnevenRoundedRectangle(topLeadingRadius: 4, bottomLeadingRadius: 18, bottomTrailingRadius: 18, topTrailingRadius: 4).path(in: frame)
+        guard water else { return context.fill(shape, with: .color(tank.color.opacity(0.16))) }
+
+        let level = min(max(stream.level, 0), 1), surface = frame.maxY - frame.height * level
+        if level > 0.004 {
+            var inside = context
+            inside.clip(to: shape)
+            let wave = min(2.2, frame.height * level / 4)
+            let path = Path { path in
+                path.move(to: CGPoint(x: frame.minX, y: frame.maxY))
+                for x in stride(from: 0, through: frame.width + 4, by: 4) {
+                    path.addLine(to: CGPoint(x: frame.minX + x, y: surface + sin(x * 0.09 + time * 2.2 + Double(stream.order)) * wave))
+                }
+                path.addLine(to: CGPoint(x: frame.maxX, y: frame.maxY))
+                path.closeSubpath()
+            }
+            inside.fill(path, with: .color(tank.color))
+        }
+        // How full it is: in the water once it's deep enough, resting on top of it until then.
+        let isDeep = frame.height * level > 34
+        let text = context.resolve(Text(tank.level.formatted(.percent.precision(.fractionLength(0)).rounded(rule: .down)))
+            .font(.fixedFigtree(16, weight: .bold)).monospacedDigit().foregroundStyle(isDeep ? .white : Color.ink))
+        let center = CGPoint(x: frame.midX, y: isDeep ? frame.maxY - 17 : surface - 17)
+        if !isDeep {
+            let size = text.measure(in: CGSize(width: 1_000, height: 100))
+            let pill = CGRect(x: center.x - size.width / 2 - 7, y: center.y - 11, width: size.width + 14, height: 22)
+            context.fill(Path(roundedRect: pill, cornerRadius: 11), with: .color(.canvas))
+        }
+        context.draw(text, at: center)
+    }
+
+    private func drawPace(_ pace: StreamScene.Pace, y: Double, in context: GraphicsContext) {
+        let line = Path { path in
+            path.move(to: CGPoint(x: source.x, y: y))
+            path.addLine(to: CGPoint(x: source.x + source.width, y: y))
+        }
+        context.stroke(line, with: .color(.canvas.opacity(0.7)), style: StrokeStyle(lineWidth: 4))
+        context.stroke(line, with: .color(.ink), style: StrokeStyle(lineWidth: 1.5, dash: [4, 4]))
+        let label = context.resolve(Text(pace.label).font(.fixedFigtree(12, weight: .semibold)).foregroundStyle(.canvas))
+        let width = label.measure(in: CGSize(width: 1_000, height: 100)).width + 18
+        let pill = CGRect(x: source.x + source.width - width, y: y - 11, width: width, height: 22)
+        context.fill(Path(roundedRect: pill, cornerRadius: 11), with: .color(.ink))
+        context.draw(label, at: CGPoint(x: pill.midX, y: pill.midY))
     }
 
     /// White lines run in fixed lanes. A lane never changes place; it fades in as its stream gets wide
@@ -283,22 +368,40 @@ final class StreamSimulation {
         let leaving = stream.drainsFrom.map { 1 - StreamMath.smooth((time - $0) / 0.12) } ?? 1
         context.opacity = StreamMath.smooth((stream.poured - 0.75) / 0.25) * leaving
         guard context.opacity > 0.01 else { return }
-        let ink: Color = ribbon.isPale ? (ribbon.flows ? Color(red: 0.08, green: 0.13, blue: 0.11) : .ink) : .white
-        let center = stream.x1 + stream.w1 / 2
+        let onPale = Color(red: 0.08, green: 0.13, blue: 0.11)
+        let ink: Color = ribbon.labelsBelow ? .ink : ribbon.isPale ? (ribbon.flows ? onPale : .ink) : .white
+        let width = ribbon.labelsAtTop ? stream.w0 : ribbon.tank?.width ?? stream.w1
+        let center = ribbon.labelsAtTop ? stream.x0 + stream.w0 / 2 : stream.x1 + stream.w1 / 2
+        let nameWidth = (ribbon.labelsAtTop ? ribbon.w0 : ribbon.tank?.width ?? ribbon.w1) - 4
+
+        if let value = ribbon.topValue {
+            let text = context.resolve(Text(value).font(.fixedFigtree(13, weight: .bold)).monospacedDigit().foregroundStyle(ribbon.isPale ? (ribbon.flows ? onPale : .ink) : .white))
+            if text.measure(in: CGSize(width: 1_000, height: 100)).width + 6 < stream.w0 {
+                let along = 0.24
+                context.draw(text, at: CGPoint(x: (stream.x0 + stream.w0 / 2) * (1 - along) + center * along, y: stream.y0 + 32))
+            }
+        }
 
         if let value = ribbon.value {
             // The amount grows with its stream. Scaling the drawing keeps the growth smooth.
-            let growth = StreamMath.smooth((stream.w1 - 75) / 70)
+            let growth = StreamMath.smooth((width - 75) / 70)
             var figure = context
             figure.translateBy(x: center, y: ribbon.labelY - 5 - 4 * growth)
-            let number = context.resolve(Text(value).font(.fixedFigtree(19, weight: .bold)).monospacedDigit().foregroundStyle(ink))
-            let fit = min((13 + 6 * growth) / 19, max(stream.w1 - 6, 1) / max(number.measure(in: CGSize(width: 1_000, height: 100)).width, 1))
+            let number = context.resolve(Text(value).font(.fixedFigtree(19, weight: .bold)).monospacedDigit().foregroundStyle(ribbon.isValueNegative ? .negative : ink))
+            let fit = min((13 + 6 * growth) / 19, max(width - 6, 1) / max(number.measure(in: CGSize(width: 1_000, height: 100)).width, 1))
             figure.scaleBy(x: fit, y: fit)
             figure.draw(number, at: .zero)
-            context.draw(Text(ribbon.title).font(.fixedFigtree(13, weight: .bold)).foregroundStyle(ink), at: CGPoint(x: center, y: ribbon.labelY + 11))
+            if ribbon.fitsTitle {
+                let name = fitted(ribbon.title, width: nameWidth, in: context)
+                for (index, line) in name.lines.enumerated() {
+                    context.draw(Text(line).font(.fixedFigtree(name.size, weight: .semibold)).foregroundStyle(ink), at: CGPoint(x: center, y: ribbon.labelY + 11 + Double(index) * 13))
+                }
+            } else {
+                context.draw(Text(ribbon.title).font(.fixedFigtree(13, weight: .bold)).foregroundStyle(ink), at: CGPoint(x: center, y: ribbon.labelY + 11))
+            }
             return
         }
-        let label = fitted(ribbon.title, width: ribbon.w1 - 6, in: context)
+        let label = fitted(ribbon.title, width: nameWidth - 2, in: context)
         for (index, line) in label.lines.enumerated() {
             let offset = label.lines.count > 1 ? (index == 0 ? -6.5 : 6.5) : 0
             context.draw(Text(line).font(.fixedFigtree(label.size, weight: .semibold)).foregroundStyle(ink), at: CGPoint(x: center, y: ribbon.labelY + offset))

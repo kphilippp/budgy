@@ -94,14 +94,22 @@ private struct TodayData {
         found = engine.recurring.count { $0.isActive && $0.needsReview }
         isSample = engine.accounts.contains(where: \.isSample)
     }
+
+    var facts: [Fact] {
+        [
+            nextBill.map { Fact(title: $0.name, value: $0.amount.currencyWhole, detail: "due \($0.date.relativeDayText)") }
+                ?? Fact(title: "Next bill", value: "None due", detail: "this month"),
+            engine.schedule == nil
+                ? Fact(title: "Payday", value: "Not set", detail: "add it in Settings")
+                : Fact(title: "Payday", value: basePaycheck.currencyWhole, detail: engine.nextPayday.relativeDayText),
+            Fact(title: "In checking", value: cash.currencyWhole, detail: owed > 0.5 ? "\(owed.currencyWhole) on cards" : "cards paid off")
+        ]
+    }
 }
 
 private struct TodayPage: View {
     @Environment(\.modelContext) private var context
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.dynamicTypeSize) private var typeSize
-    @Environment(\.verticalSizeClass) private var verticalSize
-    @Environment(SyncService.self) private var sync
     @AppStorage("streamColumns") private var columns = false
 
     var today: TodayData
@@ -123,34 +131,12 @@ private struct TodayPage: View {
         let open = selection == .unplanned && plan.unplanned < 1 ? .spending : selection
         let streams = TodayStreams(plan: plan, selection: open, page: page)
 
-        Group {
-            if typeSize.isAccessibilitySize || verticalSize == .compact {
-                // Not enough room to pin anything: the whole page scrolls.
-                ScrollView {
-                    VStack(spacing: 0) {
-                        top(streams)
-                        listHeader(streams)
-                        list(streams)
-                        FactStrip(today: today)
-                    }
-                }
-                .refreshable { await sync.sync(context: context) }
-            } else {
-                VStack(spacing: 0) {
-                    top(streams)
-                    listHeader(streams)
-                    ScrollView { list(streams) }
-                        .refreshable { await sync.sync(context: context) }
-                        .mask {
-                            VStack(spacing: 0) {
-                                LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 8)
-                                Color.black
-                                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 28)
-                            }
-                        }
-                    FactStrip(today: today)
-                }
-            }
+        StreamPage(facts: today.facts) {
+            top(streams)
+        } listHeader: {
+            StreamListHeader(title: streams.listTitle, detail: streams.listDetail, showsColumns: rows(streams).count > 2)
+        } content: {
+            list(streams)
         }
         .sheet(item: $newBill) { RecurringEditor(item: nil, defaultKind: .bill, suggestedName: $0.name) }
         .sheet(isPresented: $showNewGroup) { CategoryEditor(category: nil) }
@@ -164,8 +150,6 @@ private struct TodayPage: View {
                 .padding(.top, 10)
                 .sensoryFeedback(.selection, trigger: selection)
         }
-        // Only the list gives up room on a short screen.
-        .fixedSize(horizontal: false, vertical: true)
     }
 
     private func tap(_ id: Ribbon.ID, streams: TodayStreams) {
@@ -180,41 +164,17 @@ private struct TodayPage: View {
 
     // MARK: List
 
-    private func listHeader(_ streams: TodayStreams) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text(streams.listTitle).font(.headline.weight(.bold))
-                .accessibilityAddTraits(.isHeader)
-            Spacer()
-            Text(streams.listDetail)
-                .font(.subheadline)
-                .foregroundStyle(.inkSecondary)
-                .monospacedDigit()
-            if rows(streams).count > 2, !typeSize.isAccessibilitySize {
-                ColumnsButton(columns: $columns)
-                    .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 5 }
-                    .padding(.trailing, -12)
-            }
+    @ViewBuilder private func list(_ streams: TodayStreams) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            StreamList(rows: rows(streams), columns: columns)
+            ListFooter(streams: streams, addBill: { newBill = NewBill(name: $0) }, addGroup: { showNewGroup = true })
         }
-        .padding(.horizontal, 24)
-        .frame(minHeight: 40)
-    }
+        .padding(.horizontal, 8)
+        .id(streams.selection)
+        .transition(.opacity)
 
-    private func list(_ streams: TodayStreams) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
-            VStack(alignment: .leading, spacing: 6) {
-                StreamList(rows: rows(streams), columns: columns)
-                ListFooter(streams: streams, addBill: { newBill = NewBill(name: $0) }, addGroup: { showNewGroup = true })
-            }
-            .padding(.horizontal, 8)
-            .id(streams.selection)
-            .transition(.opacity)
-
-            NextMoneyStepCard(step: today.step)
-            RecentTransactionsCard(transactions: today.recent)
-        }
-        .padding(.horizontal, 16)
-        .padding(.top, 4)
-        .padding(.bottom, 32)
+        NextMoneyStepCard(step: today.step)
+        RecentTransactionsCard(transactions: today.recent)
     }
 
     private func rows(_ streams: TodayStreams) -> [StreamRow] {
@@ -505,69 +465,19 @@ private struct ListFooter: View {
                 .padding(.bottom, 4)
             }
             HStack {
-                addButton("Add a bill") { addBill("") }
+                AddRowButton("Add a bill") { addBill("") }
                 Spacer()
                 NavigationLink("Manage all") { SubscriptionsView(embedded: true) }
                     .font(.subheadline.weight(.semibold))
                     .frame(minHeight: 44)
             }
         case .spending:
-            if streams.plan.spending.isEmpty { note("Purchases land here as your bank sends them.") }
-            addButton("Add a group", action: addGroup)
+            if streams.plan.spending.isEmpty { ListNote("Purchases land here as your bank sends them.") }
+            AddRowButton("Add a group", action: addGroup)
         case .saving:
-            if streams.plan.saving.isEmpty { note("Add a goal and part of each paycheck pours into it.") }
+            if streams.plan.saving.isEmpty { ListNote("Add a goal and part of each paycheck pours into it.") }
         case .unplanned:
-            note("\(streams.plan.unplanned.currencyWhole) of this month's income has no job yet. Give it to a goal, or raise a group's budget.")
+            ListNote("\(streams.plan.unplanned.currencyWhole) of this month's income has no job yet. Give it to a goal, or raise a group's budget.")
         }
-    }
-
-    private func note(_ text: String) -> some View {
-        Text(text).font(.subheadline).foregroundStyle(.inkSecondary).padding(.vertical, 6)
-    }
-
-    private func addButton(_ title: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Label(title, systemImage: "plus").font(.subheadline.weight(.semibold)).frame(minHeight: 44)
-        }
-        .buttonStyle(.plain)
-        .foregroundStyle(.tint)
-    }
-}
-
-/// Three facts that stay put at the bottom of the page.
-private struct FactStrip: View {
-    @Environment(\.dynamicTypeSize) private var typeSize
-    var today: TodayData
-
-    private struct Fact { var title: String; var value: String; var detail: String }
-
-    private var facts: [Fact] {
-        [
-            today.nextBill.map { Fact(title: $0.name, value: $0.amount.currencyWhole, detail: "due \($0.date.relativeDayText)") }
-                ?? Fact(title: "Next bill", value: "None due", detail: "this month"),
-            today.engine.schedule == nil
-                ? Fact(title: "Payday", value: "Not set", detail: "add it in Settings")
-                : Fact(title: "Payday", value: today.basePaycheck.currencyWhole, detail: today.engine.nextPayday.relativeDayText),
-            Fact(title: "In checking", value: today.cash.currencyWhole, detail: today.owed > 0.5 ? "\(today.owed.currencyWhole) on cards" : "cards paid off")
-        ]
-    }
-
-    var body: some View {
-        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12)) : AnyLayout(HStackLayout(alignment: .top, spacing: 12))
-        layout {
-            ForEach(facts, id: \.title) { fact in
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(fact.title).font(.footnote).foregroundStyle(.inkSecondary)
-                    Text(fact.value).font(.callout.weight(.bold)).monospacedDigit().minimumScaleFactor(0.75)
-                    Text(fact.detail).font(.footnote).foregroundStyle(.inkSecondary)
-                }
-                .lineLimit(1)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityElement(children: .combine)
-            }
-        }
-        .padding(.horizontal, 24)
-        .padding(.vertical, 9)
-        .overlay(alignment: .top) { Divider().overlay(Color.hairline).padding(.horizontal, 24) }
     }
 }

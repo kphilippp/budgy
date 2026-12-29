@@ -6,6 +6,9 @@ struct StreamRow: Identifiable {
         case recurring(RecurringItem)
         case group(Category)
         case goal(Goal)
+        case account(Account)
+        case transaction(Transaction)
+        case action(() -> Void)
         case tab(AppTab)
         case review
     }
@@ -21,6 +24,10 @@ struct StreamRow: Identifiable {
     var name: String
     var detail: String
     var value: Double
+    /// Shown instead of the amount, for a date or a figure with cents.
+    var valueText: String?
+    /// A second line, when there's something to explain.
+    var note = ""
     var fraction: Double
     var color: Color
     var isOver = false
@@ -29,21 +36,33 @@ struct StreamRow: Identifiable {
 }
 
 /// Rows that can regroup into two columns, gliding between the two.
-struct StreamList: View {
+struct StreamList<Menu: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
     var rows: [StreamRow]
     var columns: Bool
+    /// What pressing and holding a row offers.
+    @ViewBuilder var menu: (StreamRow.ID) -> Menu
 
     private var isGrid: Bool { columns && !typeSize.isAccessibilitySize }
 
     var body: some View {
         RowsOrColumns(progress: isGrid ? 1 : 0) {
             ForEach(rows) { row in
-                StreamRowView(row: row, isTile: isGrid)
+                if Menu.self == EmptyView.self {
+                    StreamRowView(row: row, isTile: isGrid)
+                } else {
+                    StreamRowView(row: row, isTile: isGrid).contextMenu { menu(row.id) }
+                }
             }
         }
         .animation(Motion.animation(Motion.gentle, reduceMotion: reduceMotion), value: isGrid)
+    }
+}
+
+extension StreamList where Menu == EmptyView {
+    init(rows: [StreamRow], columns: Bool) {
+        self.init(rows: rows, columns: columns) { _ in EmptyView() }
     }
 }
 
@@ -108,6 +127,9 @@ private struct StreamRowView: View {
         case .recurring(let item): NavigationLink { RecurringReserveDetailView(item: item) } label: { label }.buttonStyle(.pressable)
         case .group(let category): NavigationLink { GroupDetailView(category: category) } label: { label }.buttonStyle(.pressable)
         case .goal(let goal): NavigationLink { GoalDetailView(goal: goal) } label: { label }.buttonStyle(.pressable)
+        case .account(let account): NavigationLink { AccountDetailView(account: account) } label: { label }.buttonStyle(.pressable)
+        case .transaction(let transaction): NavigationLink { TransactionEditor(transaction: transaction) } label: { label }.buttonStyle(.pressable)
+        case .action(let action): Button(action: action) { label }.buttonStyle(.pressable)
         case .review: NavigationLink { SubscriptionsView(embedded: true) } label: { label }.buttonStyle(.pressable)
         case .tab(let tab): Button { navigation.selectedTab = tab } label: { label }.buttonStyle(.pressable)
         case nil: label
@@ -134,6 +156,13 @@ private struct StreamRowView: View {
                 }
             }
             bar
+            if !row.note.isEmpty {
+                Text(row.note)
+                    .font(.footnote)
+                    .foregroundStyle(.inkSecondary)
+                    .monospacedDigit()
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .padding(.vertical, 9)
         .contentShape(.rect)
@@ -141,7 +170,7 @@ private struct StreamRowView: View {
     }
 
     private var name: some View { Text(row.name).font(.subheadline.weight(.semibold)).lineLimit(typeSize.isAccessibilitySize ? 2 : 1) }
-    private var value: some View { Text(row.value.currencyWhole).monospacedDigit().lineLimit(1) }
+    private var value: some View { Text(row.valueText ?? row.value.currencyWhole).monospacedDigit().lineLimit(1) }
     private var detail: some View {
         Text(row.detail)
             .foregroundStyle(row.isOver ? Color.negative : .inkSecondary)

@@ -66,10 +66,10 @@ private struct GoalsPage: View {
                     Text("\(streams.monthly.currencyWhole) a month")
                 }
             }
+        } stage: {
             if !data.goals.isEmpty {
                 StreamField(height: GoalStreams.height, scene: streams.scene) { tap($0) }
                     .overlay { GoalHandles(streams: streams, shift: $shift, commit: commit) }
-                    .padding(.top, 10)
             }
         } listHeader: {
             if data.goals.isEmpty {
@@ -92,7 +92,7 @@ private struct GoalsPage: View {
 
             EmergencyFundSection(fund: data.fund)
             if !data.cards.isEmpty {
-                LinkRow(title: "Debt payoff planner", detail: "Compare ways to pay down your cards") { DebtPlannerView(cards: data.cards) }
+                LinkRow(title: "Debt payoff", detail: "Compare ways to pay down your cards") { DebtPayoffView(cards: data.cards) }
             }
         }
         .navigationDestination(item: $opened) { GoalDetailView(goal: $0) }
@@ -177,7 +177,7 @@ private struct GoalHandle: View {
 
     /// What each side had when the finger went down.
     @State private var start: (left: Double, right: Double)?
-    @GestureState private var isDown = false
+    private var isDown: Bool { start != nil }
 
     var body: some View {
         StreamGrip()
@@ -186,10 +186,6 @@ private struct GoalHandle: View {
         .frame(width: 44, height: 44)
         .contentShape(.circle)
         .gesture(drag)
-        .onChange(of: isDown) { _, isDown in
-            // The system can take a touch away (a call, a swipe home). Put everything back.
-            if !isDown, start != nil { start = nil; shift = nil }
-        }
         .sensoryFeedback(.selection, trigger: isDown) { _, isDown in isDown }
         .accessibilityElement()
         .accessibilityLabel("Split between \(handle.left.name) and \(handle.right.name)")
@@ -204,21 +200,18 @@ private struct GoalHandle: View {
         GoalStreams.Shift(from: handle.left.id, to: handle.right.id, amount: GoalStreams.stepped(amount, left: left, right: right))
     }
 
-    private var drag: some Gesture {
-        // Measured against the page, because the handle itself moves with the finger.
-        DragGesture(minimumDistance: 2, coordinateSpace: .global)
-            .updating($isDown) { _, state, _ in state = true }
-            .onChanged { value in
-                let start = start ?? (handle.left.perPaycheck, handle.right.perPaycheck)
-                self.start = start
-                let next = moved(by: value.translation.width * streams.dollarsPerPoint(width: width), left: start.left, right: start.right)
-                if next != shift { shift = next }
-            }
-            .onEnded { value in
-                guard let start else { return }
-                self.start = nil
-                commit(moved(by: value.translation.width * streams.dollarsPerPoint(width: width), left: start.left, right: start.right))
-            }
+    private var drag: SidewaysPan {
+        SidewaysPan(anyDirection: true) { moved in
+            let start = start ?? (handle.left.perPaycheck, handle.right.perPaycheck)
+            self.start = start
+            let next = self.moved(by: moved.width * streams.dollarsPerPoint(width: width), left: start.left, right: start.right)
+            if next != shift { shift = next }
+        } onEnd: { moved in
+            guard let start else { return }
+            self.start = nil
+            guard let moved else { shift = nil; return }
+            commit(self.moved(by: moved.width * streams.dollarsPerPoint(width: width), left: start.left, right: start.right))
+        }
     }
 }
 

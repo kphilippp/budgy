@@ -134,7 +134,11 @@ private struct TodayPage: View {
         let streams = TodayStreams(plan: plan, selection: open, page: page)
 
         StreamPage(facts: today.facts) {
-            top(streams)
+            TodayHeader(monthly: today.monthly, plan: plan, schedule: engine.schedule)
+            AttentionBar(today: today, shortfall: streams.shortfall)
+        } stage: {
+            StreamField(height: streams.height, landsOpening: true, scene: streams.scene, onTap: { tap($0, streams: streams) })
+                .sensoryFeedback(.selection, trigger: selection)
         } listHeader: {
             StreamListHeader(title: streams.listTitle, detail: streams.listDetail, showsColumns: rows(streams).count > 2)
         } content: {
@@ -142,16 +146,6 @@ private struct TodayPage: View {
         }
         .sheet(item: $newBill) { RecurringEditor(item: nil, defaultKind: .bill, suggestedName: $0.name) }
         .sheet(isPresented: $showNewGroup) { CategoryEditor(category: nil) }
-    }
-
-    private func top(_ streams: TodayStreams) -> some View {
-        VStack(spacing: 0) {
-            TodayHeader(monthly: today.monthly, plan: streams.plan, schedule: engine.schedule)
-            AttentionBar(today: today, shortfall: streams.shortfall)
-            StreamField(height: streams.height, landsOpening: true, scene: streams.scene, onTap: { tap($0, streams: streams) })
-                .padding(.top, 10)
-                .sensoryFeedback(.selection, trigger: selection)
-        }
     }
 
     private func tap(_ id: Ribbon.ID, streams: TodayStreams) {
@@ -409,7 +403,7 @@ private struct AttentionSheet: View {
                         FundGoalsCard(goals: today.goalsToFund, periodStart: engine.currentPeriod.start)
                     }
                     if found > 0 {
-                        NavigationLink { SubscriptionsView(embedded: true) } label: {
+                        NavigationLink { FoundView() } label: {
                             HStack {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text("\(found) \(found == 1 ? "bill" : "bills") found for you").font(.headline)
@@ -469,7 +463,7 @@ private struct ListFooter: View {
             HStack {
                 AddRowButton("Add a bill") { addBill("") }
                 Spacer()
-                NavigationLink("Manage all") { SubscriptionsView(embedded: true) }
+                NavigationLink("Manage all") { BillsPage() }
                     .font(.subheadline.weight(.semibold))
                     .frame(minHeight: 44)
             }

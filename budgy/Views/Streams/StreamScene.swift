@@ -45,6 +45,12 @@ struct Ribbon: Identifiable, Equatable {
     var tank: Tank?
     /// Follows a finger: its top edge goes exactly where it's put.
     var isHeld = false
+    /// Small words on the page under the stream, like the day a bill lands.
+    var caption: Caption?
+    /// An amount in a dark pill over the stream's end.
+    var tag: String?
+    /// Once it's gone from the scene, how long it waits before draining.
+    var drainDelay = 0.0
     /// How quickly it gets to a new place.
     var stiffness = StreamMath.stiffness
 
@@ -57,8 +63,14 @@ struct Ribbon: Identifiable, Equatable {
         var color: Color
     }
 
+    struct Caption: Equatable {
+        var text: String
+        var y: Double
+        var isStrong = false
+    }
+
     var bottom: Double { y1 + tail }
-    private var reach: Double { labelsBelow ? labelY + 24 : tank.map { y1 + $0.height } ?? bottom }
+    private var reach: Double { caption.map { max($0.y + 10, bottom) } ?? (labelsBelow ? labelY + 24 : tank.map { y1 + $0.height } ?? bottom) }
 
     /// Whether a touch lands on the stream, following its curve.
     func contains(_ point: CGPoint) -> Bool {
@@ -91,6 +103,15 @@ struct StreamScene: Equatable {
     var height = 0.0
     /// A dashed line across the streams: where even spending would be today.
     var pace: Pace?
+    /// A dashed line down between two streams: today, among bills.
+    var marker: Marker?
+
+    struct Marker: Equatable {
+        var x: Double
+        var top: Double
+        var bottom: Double
+        var label: String
+    }
 
     struct Pace: Equatable {
         var y: Double

@@ -10,6 +10,8 @@ struct StreamField: View {
     @Environment(\.colorScheme) private var colorScheme
     @State private var simulation = StreamSimulation()
     @State private var isVisible = false
+    /// Streams scrolled out of sight stop moving, to save battery.
+    @State private var isOnScreen = true
 
     @Environment(Opening.self) private var opening: Opening?
 
@@ -20,18 +22,24 @@ struct StreamField: View {
     var onTap: (Ribbon.ID) -> Void
 
     var body: some View {
+        // Read here, not inside the reader: a change that lands mid-layout is lost in there, and the stream never starts.
+        let isPaused = isPaused
         GeometryReader { proxy in
             let target = scene(proxy.size.width)
             let environment = colors
             Group {
                 // Nothing pours until the logo has landed.
                 if opening?.isDone ?? true {
-                    TimelineView(.animation(paused: reduceMotion || !isVisible || scenePhase != .active)) { timeline in
+                    TimelineView(.animation(paused: isPaused)) { timeline in
                         Canvas { context, _ in
                             simulation.step(to: target, at: timeline.date, environment: environment, animated: !reduceMotion)
                             simulation.draw(in: &context, scene: target)
                         }
                     }
+                    // A paused timeline can miss being started again while the page is still laying out, which left
+                    // streams blank. A new one always runs, and the simulation carries on where it was.
+                    .id(isPaused)
+                    .transition(.identity)
                 } else {
                     Color.clear
                 }
@@ -56,7 +64,15 @@ struct StreamField: View {
         .dynamicTypeSize(.large)
         .onAppear { isVisible = true }
         .onDisappear { isVisible = false }
+        // Measured rather than onScrollVisibilityChange, which can miss a change when the page shifts and leave a stream stopped.
+        .onGeometryChange(for: Bool.self) { proxy in
+            guard let page = proxy.bounds(of: .scrollView(axis: .vertical))?.height, proxy.size.height > 0 else { return true }
+            let frame = proxy.frame(in: .scrollView(axis: .vertical))
+            return frame.maxY > -40 && frame.minY < page + 40
+        } action: { isOnScreen = $0 }
     }
+
+    private var isPaused: Bool { reduceMotion || !isVisible || !isOnScreen || scenePhase != .active }
 
     private var colors: EnvironmentValues {
         var values = environment
@@ -108,6 +124,8 @@ final class StreamSimulation {
     private var coveredSpeed = 0.0
     private var paceY: Double?
     private var paceSpeed = 0.0
+    private var markerX: Double?
+    private var markerSpeed = 0.0
     private var labels: [String: (lines: [String], size: Double)] = [:]
 
     // MARK: Moving
@@ -121,7 +139,7 @@ final class StreamSimulation {
         let wanted = Set(scene.ribbons.map(\.id))
         for id in streams.keys where !wanted.contains(id) {
             if !animated { streams[id] = nil; continue }
-            let started = streams[id]?.drainsFrom ?? time
+            let started = streams[id]?.drainsFrom ?? time + (streams[id]?.target.drainDelay ?? 0)
             streams[id]?.drainsFrom = started
             if time - started > Self.drainTime { streams[id] = nil }
         }
@@ -182,6 +200,13 @@ final class StreamSimulation {
         } else {
             paceY = nil
         }
+        if let marker = scene.marker {
+            var x = markerX ?? marker.x
+            if animated { StreamMath.spring(&x, &markerSpeed, to: marker.x, stiffness: Self.stiffness, dt: dt) } else { x = marker.x }
+            markerX = x
+        } else {
+            markerX = nil
+        }
 
         // A split hangs from its parent, so it follows wherever the parent goes.
         for (id, stream) in streams {
@@ -209,8 +234,55 @@ final class StreamSimulation {
         drawSource(in: context)
         if let pace = scene.pace, let paceY { drawPace(pace, y: paceY, in: context) }
         for id in drawOrder {
-            if let stream = streams[id] { drawLabel(stream, in: context) }
+            if let stream = streams[id] {
+                drawLabel(stream, in: context)
+                drawCaption(stream, in: context)
+            }
         }
+        for id in drawOrder {
+            if let stream = streams[id] { drawTag(stream, in: context) }
+        }
+        if let marker = scene.marker, let markerX { drawMarker(marker, x: markerX, in: context) }
+    }
+
+    /// Words appear once a stream has nearly landed, and go first when it leaves.
+    private func labelOpacity(_ stream: Stream) -> Double {
+        StreamMath.smooth((stream.poured - 0.75) / 0.25) * (stream.drainsFrom.map { 1 - StreamMath.smooth((time - $0) / 0.12) } ?? 1)
+    }
+
+    private func drawCaption(_ stream: Stream, in base: GraphicsContext) {
+        guard let caption = stream.target.caption else { return }
+        var context = base
+        context.opacity = labelOpacity(stream)
+        context.draw(Text(caption.text).font(.fixedFigtree(12, weight: caption.isStrong ? .bold : .medium)).monospacedDigit()
+            .foregroundStyle(caption.isStrong ? .ink : .inkSecondary), at: CGPoint(x: stream.x1 + stream.w1 / 2, y: caption.y))
+    }
+
+    private func drawTag(_ stream: Stream, in base: GraphicsContext) {
+        guard let tag = stream.target.tag else { return }
+        var context = base
+        context.opacity = labelOpacity(stream)
+        let text = context.resolve(Text(tag).font(.fixedFigtree(14, weight: .bold)).monospacedDigit().foregroundStyle(.canvas))
+        let width = text.measure(in: CGSize(width: 1_000, height: 100)).width + 18
+        let x = min(max(stream.x1 + stream.w1 / 2, source.x + width / 2), max(source.x + source.width - width / 2, source.x + width / 2))
+        let pill = CGRect(x: x - width / 2, y: stream.y1 + stream.tail - 9, width: width, height: 24)
+        context.fill(Path(roundedRect: pill, cornerRadius: 12), with: .color(.ink))
+        context.draw(text, at: CGPoint(x: pill.midX, y: pill.midY))
+    }
+
+    private func drawMarker(_ marker: StreamScene.Marker, x: Double, in context: GraphicsContext) {
+        let line = Path { path in
+            path.move(to: CGPoint(x: x, y: marker.top))
+            path.addLine(to: CGPoint(x: x, y: marker.bottom))
+        }
+        context.stroke(line, with: .color(.canvas), style: StrokeStyle(lineWidth: 3))
+        context.stroke(line, with: .color(.ink), style: StrokeStyle(lineWidth: 1.4, dash: [3, 4]))
+        let text = context.resolve(Text(marker.label).font(.fixedFigtree(12, weight: .bold)).foregroundStyle(.canvas))
+        let width = text.measure(in: CGSize(width: 1_000, height: 100)).width + 18
+        let middle = min(max(x, source.x + width / 2), max(source.x + source.width - width / 2, source.x + width / 2))
+        let pill = CGRect(x: middle - width / 2, y: marker.top - 14, width: width, height: 20)
+        context.fill(Path(roundedRect: pill, cornerRadius: 10), with: .color(.ink))
+        context.draw(text, at: CGPoint(x: pill.midX, y: pill.midY))
     }
 
     private func outline(_ s: Stream) -> Path {
@@ -400,8 +472,7 @@ final class StreamSimulation {
         let ribbon = stream.target
         guard !ribbon.title.isEmpty else { return }
         var context = base
-        let leaving = stream.drainsFrom.map { 1 - StreamMath.smooth((time - $0) / 0.12) } ?? 1
-        context.opacity = StreamMath.smooth((stream.poured - 0.75) / 0.25) * leaving
+        context.opacity = labelOpacity(stream)
         guard context.opacity > 0.01 else { return }
         let onPale = Color(red: 0.08, green: 0.13, blue: 0.11)
         let ink: Color = ribbon.labelsBelow ? .ink : ribbon.isPale ? (ribbon.flows ? onPale : .ink) : .white

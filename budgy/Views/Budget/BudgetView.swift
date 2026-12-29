@@ -74,8 +74,8 @@ private struct BudgetPage: View {
             StreamHeader(title: streams.budgeted > 0 ? "Left to spend" : "Spent", amount: streams.budgeted > 0 ? streams.left : plan.spent) {
                 MonthStepper(name: month.name, offset: $offset)
             }
+        } stage: {
             StreamField(height: BudgetStreams.height, scene: streams.scene) { tap($0) }
-                .padding(.top, 10)
                 .sensoryFeedback(.selection, trigger: selection)
         } listHeader: {
             if let open {
@@ -100,8 +100,10 @@ private struct BudgetPage: View {
 
             if open == nil {
                 wholeMonth
-                LinkRow(title: "Plan and reports", detail: "Next 90 days of cash, and where your money went") {
-                    PlanningHubView(engine: month.engine)
+                VStack(spacing: 8) {
+                    LinkRow(title: "Spending by month", detail: "Where your money went, against your usual") { SpendingByMonthView() }
+                    LinkRow(title: "Next 90 days", detail: "Every bill and paycheck coming, and your lowest point") { NextDaysView() }
+                    LinkRow(title: "Bills and subscriptions", detail: "What repeats, what it costs, and what's due") { BillsPage() }
                 }
             }
         }

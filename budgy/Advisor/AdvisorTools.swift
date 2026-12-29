@@ -1,5 +1,6 @@
 import Foundation
 import FoundationModels
+import Synchronization
 
 /// An immutable, precomputed picture of your finances that the Advisor's tools read from.
 /// Built on the main actor from `FinanceEngine`, then handed to tools that may run anywhere.
@@ -48,6 +49,14 @@ nonisolated struct FinanceContext: Sendable {
     var nextStepTitle: String
     var nextStepDetail: String
 
+    struct Part: Sendable, Equatable { var name: String; var amount: Double; var colorName: String }
+    /// The month's streams, for the picture beside an answer.
+    var planBills: [Part]
+    var planTotals: (bills: Double, spending: Double, saving: Double)
+    var groupColors: [String: String]
+    var debts: [DebtPayoff.Card]
+    var debtExtra: Double
+
     func dateString(_ date: Date) -> String { date.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()) }
     func money(_ value: Double) -> String { value.formatted(.currency(code: "USD")) }
 
@@ -86,6 +95,8 @@ extension FinanceEngine {
         let credit = self.credit
         let fund = emergencyFund
         let step = nextMoneyStep(rothLimit: rothLimit)
+        let plan = streamPlan()
+        let terms = DebtTerms.saved()
 
         return FinanceContext(
             today: today,
@@ -130,13 +141,19 @@ extension FinanceEngine {
             monthlySpending: fund.monthlySpending,
             savingsRate: schedule?.savingsRate ?? 0,
             nextStepTitle: step.title,
-            nextStepDetail: step.detail
+            nextStepDetail: step.detail,
+            planBills: plan.bills.map { .init(name: $0.name, amount: $0.amount, colorName: $0.colorName) },
+            planTotals: (plan.billsTotal, plan.spendingTotal, plan.savingTotal),
+            groupColors: Dictionary(categories.map { ($0.name, $0.colorName) }) { first, _ in first },
+            debts: includedAccounts.filter { $0.kind == .creditCard && $0.balance > 0 }.map { DebtPayoff.Card(account: $0, terms: terms[$0.id.uuidString]) },
+            debtExtra: UserDefaults.standard.object(forKey: DebtTerms.extraKey) as? Double ?? 200
         )
     }
 }
 
 nonisolated struct CreditTool: Tool {
     let finance: FinanceContext
+    let trace: ToolTrace
     let name = "getCreditHealth"
     let description = "Gets credit card utilization (per card and overall), what to pay before each statement closes, due dates, interest paid, and late fees."
 
@@ -144,6 +161,7 @@ nonisolated struct CreditTool: Tool {
     struct Arguments {}
 
     func call(arguments: Arguments) async throws -> String {
+        trace.note(.credit)
         guard !finance.cards.isEmpty else {
             return finance.cardsMissingLimit > 0 ? "Credit cards have no limits set, so utilization can't be calculated. Ask the user to add limits in Accounts." : "No credit cards."
         }
@@ -167,6 +185,7 @@ nonisolated struct CreditTool: Tool {
 
 nonisolated struct SavingsPlanTool: Tool {
     let finance: FinanceContext
+    let trace: ToolTrace
     let name = "getSavingsPlan"
     let description = "Gets the emergency fund (months of spending covered), the savings rate, and the recommended next step for spare money (cushion, card interest, emergency fund, Roth IRA, or investing)."
 
@@ -174,7 +193,8 @@ nonisolated struct SavingsPlanTool: Tool {
     struct Arguments {}
 
     func call(arguments: Arguments) async throws -> String {
-        """
+        trace.note(.month)
+        return """
         Emergency fund: \(finance.money(finance.emergencyFundAmount)), \(finance.emergencyFundMonths.formatted(.number.precision(.fractionLength(1)))) months of \
         \(finance.money(finance.monthlySpending))/month spending (target 3 months, 6 if pay varies). \
         Saving \(finance.savingsRate.formatted(.percent.precision(.fractionLength(0)))) of each base paycheck first. \
@@ -184,10 +204,65 @@ nonisolated struct SavingsPlanTool: Tool {
     }
 }
 
+nonisolated struct PayoffTool: Tool {
+    let finance: FinanceContext
+    let trace: ToolTrace
+    let name = "getCardPayoff"
+    let description = "Works out when credit card debt will be paid off and the interest, now and with more paid each month."
+
+    @Generable
+    struct Arguments {
+        @Guide(description: "Extra dollars a month to compare against what is paid now. Use 100 if the user didn't say.", .range(0...5000))
+        var addedPerMonth: Int
+    }
+
+    func call(arguments: Arguments) async throws -> String {
+        trace.note(.payoff(added: Double(arguments.addedPerMonth)))
+        guard !finance.debts.isEmpty else { return "No card debt." }
+        func line(_ extra: Double) -> String {
+            let plan = DebtPayoff(cards: finance.debts, extra: extra, order: .highestRate)
+            guard let date = DebtPayoff.date(after: plan.months) else { return "\(finance.money(plan.monthly)) a month never pays it off" }
+            return "\(finance.money(plan.monthly)) a month: debt-free \(date.formatted(.dateTime.month(.wide).year())), \(finance.money(plan.interest)) interest"
+        }
+        var text = "Owed \(finance.money(finance.debts.reduce(0) { $0 + $1.balance })). Now: \(line(finance.debtExtra)). With \(finance.money(Double(arguments.addedPerMonth))) more: \(line(finance.debtExtra + Double(arguments.addedPerMonth)))."
+        if finance.debts.contains(where: \.isEstimated) { text += " Some rates are typical figures, not the user's own; they can enter the real ones in Debt payoff." }
+        return text
+    }
+}
+
+// MARK: - What an answer was about
+
+/// What a tool looked up, so the picture beside an answer always shows the same numbers the answer used.
+nonisolated enum AdvisorTopic: Sendable, Equatable {
+    case month, spending(String), goals, bills, retirement, credit
+    case afford(amount: Double, day: Int)
+    case payoff(added: Double)
+}
+
+/// Tools can run anywhere, so the last thing they looked at is kept behind a lock.
+nonisolated final class ToolTrace: Sendable {
+    private let latest = Mutex<AdvisorTopic?>(nil)
+
+    func note(_ topic: AdvisorTopic) {
+        latest.withLock { current in
+            // The overview is often read on the way to something more specific.
+            if topic != .month || current == nil { current = topic }
+        }
+    }
+
+    func take() -> AdvisorTopic? {
+        latest.withLock { current in
+            defer { current = nil }
+            return current
+        }
+    }
+}
+
 // MARK: - Tools
 
 nonisolated struct OverviewTool: Tool {
     let finance: FinanceContext
+    let trace: ToolTrace
     let name = "getFinancialOverview"
     let description = "Gets account balances, net worth, Safe to Spend, and the next payday."
 
@@ -195,6 +270,7 @@ nonisolated struct OverviewTool: Tool {
     struct Arguments {}
 
     func call(arguments: Arguments) async throws -> String {
+        trace.note(.month)
         let accounts = finance.accounts.map { "\($0.name) (\($0.kind)): \(finance.money($0.balance))" }.joined(separator: "; ")
         return finance.briefing + " Accounts: " + accounts
     }
@@ -207,6 +283,7 @@ enum SpendingPeriod: String {
 
 nonisolated struct SpendingTool: Tool {
     let finance: FinanceContext
+    let trace: ToolTrace
     let name = "getSpending"
     let description = "Gets spending totals by category for a period, plus this paycheck's category budgets."
 
@@ -217,6 +294,7 @@ nonisolated struct SpendingTool: Tool {
     }
 
     func call(arguments: Arguments) async throws -> String {
+        trace.note(.spending(arguments.period.rawValue))
         let rows = finance.spendingByPeriod[arguments.period.rawValue] ?? []
         let total = rows.reduce(0) { $0 + $1.amount }
         var text = "Spending \(arguments.period.rawValue): total \(finance.money(total)). "
@@ -233,6 +311,7 @@ nonisolated struct SpendingTool: Tool {
 
 nonisolated struct GoalsTool: Tool {
     let finance: FinanceContext
+    let trace: ToolTrace
     let name = "getGoals"
     let description = "Gets savings goals with progress, per-paycheck contributions, and deadlines."
 
@@ -240,6 +319,7 @@ nonisolated struct GoalsTool: Tool {
     struct Arguments {}
 
     func call(arguments: Arguments) async throws -> String {
+        trace.note(.goals)
         guard !finance.goals.isEmpty else { return "No savings goals yet." }
         return finance.goals.map { goal in
             var line = "\(goal.name): \(finance.money(goal.saved)) of \(finance.money(goal.target)), \(finance.money(goal.perPaycheck)) per paycheck"
@@ -252,6 +332,7 @@ nonisolated struct GoalsTool: Tool {
 
 nonisolated struct RecurringTool: Tool {
     let finance: FinanceContext
+    let trace: ToolTrace
     let name = "getBillsAndSubscriptions"
     let description = "Gets recurring bills, subscriptions, and Pay Yourself First transfers with amounts and next dates."
 
@@ -259,6 +340,7 @@ nonisolated struct RecurringTool: Tool {
     struct Arguments {}
 
     func call(arguments: Arguments) async throws -> String {
+        trace.note(.bills)
         let lines = finance.recurring.map { item in
             var line = "\(item.name) (\(item.kind)) \(finance.money(item.amount)) \(item.frequency.lowercased()), next \(finance.dateString(item.nextDate))"
             if let old = item.priceIncreasedFrom { line += ", price went up from \(finance.money(old))" }
@@ -270,6 +352,7 @@ nonisolated struct RecurringTool: Tool {
 
 nonisolated struct AffordabilityTool: Tool {
     let finance: FinanceContext
+    let trace: ToolTrace
     let name = "checkAffordability"
     let description = "Checks whether a purchase is affordable by comparing it with Safe to Spend on a date."
 
@@ -282,6 +365,7 @@ nonisolated struct AffordabilityTool: Tool {
     }
 
     func call(arguments: Arguments) async throws -> String {
+        trace.note(.afford(amount: arguments.amount, day: arguments.daysFromNow))
         let index = min(max(arguments.daysFromNow, 0), finance.safeToSpendByDay.count - 1)
         // Safe to Spend through the payday after the purchase date is the honest comparison.
         let through = min(index + 14, finance.safeToSpendByDay.count - 1)
@@ -298,6 +382,7 @@ nonisolated struct AffordabilityTool: Tool {
 
 nonisolated struct RetirementTool: Tool {
     let finance: FinanceContext
+    let trace: ToolTrace
     let name = "getRetirement"
     let description = "Gets Roth IRA contributions this year versus the IRS limit, and retirement balances."
 
@@ -305,13 +390,22 @@ nonisolated struct RetirementTool: Tool {
     struct Arguments {}
 
     func call(arguments: Arguments) async throws -> String {
+        trace.note(.retirement)
         let balances = finance.accounts.filter { $0.kind == "Roth IRA" || $0.kind == "401(k)" || $0.kind == "Brokerage" }
             .map { "\($0.name) \(finance.money($0.balance))" }.joined(separator: ", ")
         return "Roth IRA contributed this year: \(finance.money(finance.rothYTD)) of \(finance.money(finance.rothLimit)) limit; projected by Dec 31: \(finance.money(finance.rothProjected)). Balances: \(balances)."
     }
 }
 
-// MARK: - Structured paycheck plan
+// MARK: - Structured answers
+
+@Generable
+struct AdvisorAnswer {
+    @Guide(description: "The direct answer in one plain sentence of at most nine words, like: Yes, you'd still have $180.")
+    var headline: String
+    @Guide(description: "One to three short sentences with the numbers that explain it. No lists, no markdown, and don't repeat the headline.")
+    var explanation: String
+}
 
 @Generable
 struct PaycheckPlan {

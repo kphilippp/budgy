@@ -48,6 +48,9 @@ struct RootView: View {
     @State private var navigation = AppNavigation()
     @State private var opening = Opening()
     @State private var isKeyboardUp = false
+    #if DEBUG
+    @State private var screen: ReviewScreen?
+    #endif
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -111,7 +114,15 @@ struct RootView: View {
             if let raw = UserDefaults.standard.string(forKey: "BudgyTab"), let tab = AppTab(rawValue: raw) {
                 navigation.selectedTab = tab
             }
+            // `-BudgyOpen bills` (any ReviewScreen) opens a screen that's normally a few taps in.
+            // `-BudgyGoals YES` adds two goals to an account that has none.
+            if UserDefaults.standard.bool(forKey: "BudgyGoals"), (try? context.fetchCount(FetchDescriptor<Goal>())) == 0 {
+                context.insert(Goal(name: "Italy in May", systemImage: "airplane", colorName: "blue", targetAmount: 2_400, contributionPerPaycheck: 200))
+                context.insert(Goal(name: "New laptop", systemImage: "laptopcomputer", colorName: "orange", targetAmount: 1_500, contributionPerPaycheck: 100))
+            }
+            if let raw = UserDefaults.standard.string(forKey: "BudgyOpen") { screen = ReviewScreen(rawValue: raw) }
         }
+        .fullScreenCover(item: $screen) { $0.page.environment(navigation).environment(opening).font(.body).foregroundStyle(.ink).tint(.streamSpending).preferredColorScheme(appearance.colorScheme) }
         #endif
     }
 
@@ -125,6 +136,35 @@ struct RootView: View {
         }
     }
 }
+
+#if DEBUG
+private enum ReviewScreen: String, Identifiable {
+    case bills, bill, found, transactions, purchase, group, months, days, debt, settings, ask
+    var id: String { rawValue }
+
+    @ViewBuilder var page: some View {
+        switch self {
+        case .settings: SettingsView()
+        case .ask: AdvisorView()
+        default: NavigationStack { EngineReader { engine in inner(engine) } }
+        }
+    }
+
+    @ViewBuilder private func inner(_ engine: FinanceEngine) -> some View {
+        switch self {
+        case .bill: if let item = engine.recurring.filter(\.isActive).max(by: { ($0.transactions?.count ?? 0, $0.name) < ($1.transactions?.count ?? 0, $1.name) }) { BillDetailView(item: item) }
+        case .found: FoundView()
+        case .transactions: TransactionsPage()
+        case .purchase: if let purchase = engine.transactions.filter({ $0.category?.systemRole == "" }).max(by: { $0.date < $1.date }) { TransactionEditor(transaction: purchase) }
+        case .group: if let group = engine.categories.filter({ $0.systemRole.isEmpty }).max(by: { ($0.transactions?.count ?? 0) < ($1.transactions?.count ?? 0) }) { GroupDetailView(category: group) }
+        case .months: SpendingByMonthView()
+        case .days: NextDaysView()
+        case .debt: DebtPayoffView(cards: engine.includedAccounts.filter { $0.kind == .creditCard })
+        default: BillsPage()
+        }
+    }
+}
+#endif
 
 /// Covers the app until Face ID succeeds.
 private struct LockScreen: View {

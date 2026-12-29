@@ -77,139 +77,72 @@ struct SavingsCalculationTable: View {
     }
 }
 
-struct SavingsEducationDemo: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Binding private var savingsRate: Double
-    @State private var revealedRowCount = 0
-
-    var compact = false
-
-    private let basePaycheck = 2_400.0
-
-    init(savingsRate: Binding<Double> = .constant(0.33), compact: Bool = false) {
-        self._savingsRate = savingsRate
-        self.compact = compact
-    }
-
-    private var savingsPercent: Double { savingsRate * 100 }
-
-    private var savingsPercentBinding: Binding<Double> {
-        Binding(
-            get: { savingsRate * 100 },
-            set: { savingsRate = $0 / 100 }
-        )
-    }
-
-    private var formula: SavingsFormula {
-        SavingsFormula(
-            checkingCash: 8_625,
-            creditCards: 4_000,
-            upcomingBills: 900,
-            plannedSavings: basePaycheck * savingsPercent / 100,
-            checkingBuffer: 500
-        )
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: compact ? 14 : 20) {
-            SavingsSplitHeader(savingsPercent: savingsPercent)
-
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Text("Save from every base paycheck")
-                        .font(.subheadline.weight(.semibold))
-                    Spacer()
-                    Text(savingsPercent / 100, format: .percent.precision(.fractionLength(0)))
-                        .font(.headline.monospacedDigit())
-                        .foregroundStyle(.moss)
-                }
-                Slider(value: savingsPercentBinding, in: 10...60, step: 1)
-                    .tint(.moss)
-                    .accessibilityLabel("Paycheck savings percentage")
-                Text("Budgy protects \(basePaycheck * savingsPercent / 100, format: .currency(code: "USD").precision(.fractionLength(0))) from a \(basePaycheck, format: .currency(code: "USD").precision(.fractionLength(0))) base paycheck.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-
-            SavingsCalculationTable(formula: formula, revealedRowCount: revealedRowCount)
-
-            Text("Savings and investments are reserved first. Only the remainder becomes Safe to Spend.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-        }
-        .card()
-        .task { await revealFormula() }
-        .onChange(of: savingsPercent) { _, _ in
-            withAnimation(Motion.quick) {
-                revealedRowCount = 5
-            }
-        }
-    }
-
-    private func revealFormula() async {
-        revealedRowCount = 0
-        let delays = reduceMotion ? [0, 0, 0, 0, 0] : [520, 420, 300, 190, 120]
-        for (index, delay) in delays.enumerated() {
-            try? await Task.sleep(for: .milliseconds(delay))
-            guard !Task.isCancelled else { return }
-            withAnimation(Motion.animation(index < 2 ? Motion.gentle : Motion.standard, reduceMotion: reduceMotion)) {
-                revealedRowCount = index + 1
-            }
-        }
-    }
-}
-
-private struct SavingsSplitHeader: View {
-    var savingsPercent: Double
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Label("Pay yourself first", systemImage: "arrow.down.heart.fill")
-                .font(.headline)
-                .foregroundStyle(.moss)
-            GeometryReader { proxy in
-                HStack(spacing: 3) {
-                    Capsule()
-                        .fill(Color.positive)
-                        .frame(width: max(proxy.size.width * savingsPercent / 100, 8))
-                    Capsule()
-                        .fill(Color.secondary.opacity(0.18))
-                }
-            }
-            .frame(height: 12)
-            .animation(Motion.gentle, value: savingsPercent)
-        }
-    }
-}
-
+/// How Budgy helps you save: slide the rate and watch a paycheck split before anything can be spent.
 struct SavingsEducationScreen: View {
+    var body: some View { SavingsEducationPage() }
+}
+
+/// Apart from `SavingsEducationScreen` so navigation can rebuild that freely. See `FoundView`.
+private struct SavingsEducationPage: View {
     @Environment(\.modelContext) private var context
     @Query private var schedules: [PaySchedule]
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("How Budgy Helps You Save")
-                        .font(.largeTitle.weight(.bold))
-                    Text("Choose how aggressively to save. Budgy protects that money, your bills, card payoff, and a checking buffer before showing what is safe to spend.")
-                        .foregroundStyle(.secondary)
-                }
-                if let schedule = schedules.first {
-                    @Bindable var schedule = schedule
-                    SavingsEducationDemo(savingsRate: $schedule.savingsRate)
-                } else {
-                    SavingsEducationDemo()
-                }
-            }
-            .padding()
+        EngineReader { engine in
+            if let schedule = schedules.first { SavingsRatePage(schedule: schedule, paycheck: engine.basePaycheck) }
+            else { ScrollView { ListNote("Add your paycheck in Settings first, and this shows how it splits.").padding(24) } }
         }
-        .budgyCanvas(mist: false)
-        .navigationTitle("Saving Plan")
+        .budgyCanvas()
+        .navigationTitle("How Budgy helps you save")
         .navigationBarTitleDisplayMode(.inline)
         .onDisappear {
             try? context.save()
             SyncService.performHousekeeping(context: context)
+        }
+    }
+}
+
+private struct SavingsRatePage: View {
+    @Bindable var schedule: PaySchedule
+    var paycheck: Double
+
+    var body: some View {
+        let saved = paycheck * schedule.savingsRate
+        StreamPage {
+            DetailHeader(title: "\(saved.currencyWhole) saved first", detail: "each paycheck")
+        } stage: {
+            StreamField(height: 200) { width in
+                let inner = width - 48, parts = [("Saved first", saved, Color.streamSaving), ("Bills and spending", max(paycheck - saved, 0), .streamSpending)].filter { $0.1 > 0 }
+                let tops = StreamMath.proportional(parts.map(\.1), start: 24, width: inner)
+                let landings = StreamMath.roomy(parts.map(\.1), start: 24, width: inner, gap: 8, minimum: 84)
+                return StreamScene(
+                    source: StreamSource(x: 24, width: inner, y: 0, title: "Paycheck", value: paycheck.currencyWhole),
+                    ribbons: parts.enumerated().map { index, part in
+                        Ribbon(id: part.0, x0: tops[index].start, w0: tops[index].width, y0: 28, x1: landings[index].start, w1: landings[index].width, y1: 136, tail: 64, color: part.2,
+                               title: part.0, value: part.1.currencyWhole, labelY: 168, accessibilityLabel: "\(part.0), \(part.1.currencyWhole)", fitsTitle: true)
+                    }, height: 200
+                )
+            } onTap: { _ in }
+        } listHeader: {
+            VStack(spacing: 4) {
+                HStack {
+                    Text("Save from every paycheck").font(.subheadline.weight(.semibold))
+                    Spacer()
+                    Text(schedule.savingsRate, format: .percent.precision(.fractionLength(0))).font(.headline.weight(.bold)).monospacedDigit()
+                }
+                Slider(value: $schedule.savingsRate, in: 0...0.6, step: 0.01).tint(.streamSaving).accessibilityLabel("Savings rate")
+            }
+            .padding(.horizontal, 24)
+            .padding(.top, 18)
+        } content: {
+            VStack(alignment: .leading, spacing: 0) {
+                LedgerHeading(title: "What happens to each paycheck")
+                LedgerRow(name: "1. Savings leave first", note: "Before you see a number to spend, so saving never depends on what's left over.")
+                LedgerRow(name: "2. Bills are held back", note: "Everything due before the month ends, including bills Budgy found.")
+                LedgerRow(name: "3. Cards count as spent", note: "What you owe comes out right away, so the balance can always be paid in full.")
+                LedgerRow(name: "4. The rest is Safe to Spend", note: "Overtime and bonuses aren't counted until they arrive. Budgy never moves money itself.", showsDivider: false)
+            }
+            .padding(.horizontal, 8)
         }
     }
 }

@@ -8,47 +8,49 @@ struct Fact {
     var detail: String
 }
 
-/// The layout every main page shares: key number and streams on top, a list that scrolls, facts that stay put.
-struct StreamPage<Top: View, ListHeader: View, Content: View>: View {
+/// The layout every page shares: the key number stays put, and the streams, the list and everything else
+/// scroll beneath it. Up to three facts stay at the bottom.
+struct StreamPage<Top: View, Stage: View, ListHeader: View, Content: View>: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.verticalSizeClass) private var verticalSize
     @Environment(\.modelContext) private var context
     @Environment(SyncService.self) private var sync
 
-    var facts: [Fact]
+    var facts: [Fact] = []
+    /// The title and key number.
     @ViewBuilder var top: Top
+    /// The streams.
+    @ViewBuilder var stage: Stage
     @ViewBuilder var listHeader: ListHeader
     @ViewBuilder var content: Content
 
     var body: some View {
-        if typeSize.isAccessibilitySize || verticalSize == .compact {
-            // Not enough room to pin anything: the whole page scrolls.
+        // Not enough room to pin anything: the whole page scrolls.
+        let pins = !typeSize.isAccessibilitySize && verticalSize != .compact
+        VStack(spacing: 0) {
+            if pins { VStack(spacing: 0) { top }.fixedSize(horizontal: false, vertical: true) }
             ScrollView {
                 VStack(spacing: 0) {
-                    top
+                    if !pins { top }
+                    VStack(spacing: 0) { stage }.padding(.top, 10)
                     listHeader
                     list
-                    FactStrip(facts: facts)
+                    if !pins, !facts.isEmpty { FactStrip(facts: facts) }
                 }
             }
             .refreshable { await sync.sync(context: context) }
-        } else {
-            VStack(spacing: 0) {
-                // Only the list gives up room on a short screen.
-                VStack(spacing: 0) { top }.fixedSize(horizontal: false, vertical: true)
-                listHeader
-                ScrollView { list }
-                    .refreshable { await sync.sync(context: context) }
-                    .mask {
-                        VStack(spacing: 0) {
-                            LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 8)
-                            Color.black
-                            LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 28)
-                        }
-                    }
-                FactStrip(facts: facts)
-            }
+            // Painted over rather than masked, so moving streams never have to be drawn twice.
+            .overlay(alignment: .top) { fade(from: .top, to: .bottom, height: 10) }
+            .overlay(alignment: .bottom) { if pins, !facts.isEmpty { fade(from: .bottom, to: .top, height: 28) } }
+            if pins, !facts.isEmpty { FactStrip(facts: facts) }
         }
+    }
+
+    private func fade(from start: UnitPoint, to end: UnitPoint, height: Double) -> some View {
+        LinearGradient(colors: [.canvas, .canvas.opacity(0)], startPoint: start, endPoint: end)
+            .frame(height: height)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 
     private var list: some View {

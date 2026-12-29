@@ -104,9 +104,9 @@ private struct AccountsPage: View {
                     Text("since \(first.date.formatted(.dateTime.month(.abbreviated).day()))")
                 }
             }
+        } stage: {
             if hasMoney {
                 StreamField(height: AccountStreams.height, scene: streams.scene) { tap($0) }
-                    .padding(.top, 10)
             }
         } listHeader: {
             StreamListHeader(

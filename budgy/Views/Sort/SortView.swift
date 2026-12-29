@@ -52,13 +52,12 @@ private struct SortData {
 private struct SortPage: View {
     @Environment(\.modelContext) private var context
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.dynamicTypeSize) private var typeSize
     var data: SortData
 
     @State private var drag: CGSize = .zero
     /// Where the stream was pointing when the finger went down.
     @State private var dragStart = 0
-    @GestureState private var isDragging = false
+    @State private var isDragging = false
     /// The lane chosen by hand for the purchase on top. Nil points at the suggestion.
     @State private var aimed: Int?
     /// A group picked from the full list, which takes over a lane.
@@ -99,11 +98,10 @@ private struct SortPage: View {
 
         StreamPage(facts: facts) {
             header
+        } stage: {
             StreamField(height: SortStreams.height, scene: streams.scene) { tap($0, lanes: lanes) }
                 .overlay(alignment: .top) { card }
-                .padding(.top, 10)
-                // At the largest text sizes the page itself scrolls, so sorting is by buttons only.
-                .gesture(dragGesture(lanes: lanes, aim: aim), isEnabled: current != nil && !typeSize.isAccessibilitySize)
+                .gesture(dragGesture(lanes: lanes, aim: aim))
         } listHeader: {
             if current != nil { action(for: lanes[aim]) }
         } content: {
@@ -122,10 +120,6 @@ private struct SortPage: View {
         }
         .sheet(isPresented: $showNewGroup) { CategoryEditor(category: nil) }
         .onChange(of: current?.id) { reset() }
-        .onChange(of: isDragging) { _, isDragging in
-            // The system can take a touch away (a call, a swipe home). Put the card back.
-            if !isDragging, drag != .zero { settle() }
-        }
         // A tick each time the stream reaches a different group, only while dragging.
         .sensoryFeedback(trigger: aim) { _, _ in isDragging ? .selection : nil }
         .sensoryFeedback(.impact(weight: .medium), trigger: sortCount)
@@ -241,22 +235,19 @@ private struct SortPage: View {
 
     // MARK: Aiming
 
-    private func dragGesture(lanes: [SortStreams.Lane], aim: Int) -> some Gesture {
-        DragGesture(minimumDistance: 10)
-            .updating($isDragging) { _, state, _ in state = true }
-            .onChanged { value in
-                guard pouring == nil else { return }
-                if drag == .zero { dragStart = aim }
-                drag = value.translation
-                aimed = SortStreams.lane(from: dragStart, drag: value.translation.width, count: lanes.count)
-            }
-            .onEnded { value in
-                guard pouring == nil, drag != .zero else { return }
-                let isDeliberate = hypot(value.translation.width, value.translation.height) > 24
-                // What the stream points at when you let go is what happens. Back where it started means never mind.
-                if isDeliberate, let aimed { choose(lanes[aimed]) } else { aimed = nil }
-                settle()
-            }
+    private func dragGesture(lanes: [SortStreams.Lane], aim: Int) -> SidewaysPan {
+        SidewaysPan(isEnabled: current != nil) { moved in
+            guard pouring == nil else { return }
+            if !isDragging { dragStart = aim; isDragging = true }
+            drag = moved
+            aimed = SortStreams.lane(from: dragStart, drag: moved.width, count: lanes.count)
+        } onEnd: { moved in
+            defer { isDragging = false }
+            guard pouring == nil, isDragging else { return }
+            // What the stream points at when you let go is what happens. Back where it started means never mind.
+            if let moved, hypot(moved.width, moved.height) > 24, let aimed { choose(lanes[aimed]) } else { aimed = nil }
+            settle()
+        }
     }
 
     private func settle() {

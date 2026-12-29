@@ -381,7 +381,7 @@ struct RecentTransactionsCard: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline) {
                 SectionHeader(title: "Recent")
-                NavigationLink("See all") { TransactionListView() }
+                NavigationLink("See all") { TransactionsPage() }
                     .font(.subheadline.weight(.medium))
             }
             VStack(spacing: 0) {

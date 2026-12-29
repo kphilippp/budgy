@@ -13,9 +13,8 @@ they care most about motion that never steps, jumps, or shows a gap.
 Approved reference: `build/motion-study/app/index.html` (local only, not in git). When a
 web-flavored skill conflicts with this file, this file wins.
 
-Status: the opening, setup, sign-in, payday, the lock screen and all five tabs are on Streams. Detail screens, planning, subscriptions,
-settings and the advisor still use panels and SF Symbol tiles until they're rebuilt. Don't add new
-screens in the old style.
+Status: every screen is on Streams. Small forms (add a bill, add a purchase, paycheck settings) are still
+system lists on the canvas color; that's fine. Don't add screens in the old panel style.
 
 Platform: iOS 27.2+, SwiftUI. Check every screen in light **and** dark.
 
@@ -30,6 +29,10 @@ Platform: iOS 27.2+, SwiftUI. Check every screen in light **and** dark.
 | `StreamTabBar`, `StreamIcon` | `budgy/Views/Streams/StreamTabBar.swift` |
 | `StreamPage`, `StreamHeader`, `StreamListHeader`, `FactStrip`, `PageSection`, `FigureRow`, `LinkRow`, `ListNote` | `budgy/Views/Streams/StreamPage.swift` |
 | Full-screen moments: `StreamStage`, `StageTitle`, `StageButtonStyle`, `StageLinkStyle`, `StreamGrip` | `budgy/Views/Streams/StreamStage.swift` |
+| Detail screens: `DetailHeader`, `NoticeLabel`, `TextTabs`, `LedgerRow`, `ControlRow`, `LedgerHeading`, `HistoryStreams` | `budgy/Views/Streams/DetailParts.swift` |
+| A stream that changes width as it runs down (months, 90 days, debt): `River`, `RiverField` | `budgy/Views/Streams/River.swift` |
+| Dragging sideways inside a scrolling page | `budgy/Views/Streams/SidewaysPan.swift` |
+| Ask Budgy: the conversation, and the picture drawn from what a tool looked up (`AdvisorTopic`, `AnswerPicture`) | `budgy/Advisor/` |
 | The logo opening: `BudgyMark`, `OpeningView`, `Opening` (its launch-screen twin is `LaunchMark` in the assets) | `budgy/Views/Streams/Opening.swift` |
 | How a page describes its streams (the pattern to copy) | `TodayStreams`, `BudgetStreams`, `SortStreams`, `GoalStreams`, `AccountStreams`, each beside its page |
 | Colors | `budgy/Views/Components/Palette.swift` |
@@ -75,14 +78,19 @@ Platform: iOS 27.2+, SwiftUI. Check every screen in light **and** dark.
   marks the gap. An overspent group gets a clay edge on its stream and a clay bar in the list.
 - **Empty:** a zero stream is a quiet `.hairline` ribbon with no moving lines. With no splits the field
   gets shorter. Say what to do next in the list below.
+- Streams pause off screen. Read `isPaused` in `body`, never inside a `GeometryReader`, and give the
+  `TimelineView` `.id(isPaused)`: otherwise a stream can miss its start and stay blank.
+- A pushed page never owns a `@Query` itself: put it in a private inner page (see `FoundView`), or the app
+  can freeze redrawing.
 - Do the month's math once per data change, never on a tap (`TodayData`): it causes a hitch.
 - Words in a stream are fixed size, so the list below must repeat them at the person's text size, and
   each ribbon needs an `accessibilityLabel`.
 
 ## 2. Page layout
 
-Header (key number, one line of context), one attention line if something needs a decision, streams, a
-scrolling list, then up to three pinned facts. Only the list scrolls. At accessibility text sizes and in
+`StreamPage` on every page: the key number, its line of context and one attention line stay pinned at the
+top, up to three facts stay pinned at the bottom, and **everything between them scrolls together: the
+streams, the list heading and the list**. The user asked for this; never pin the streams. At accessibility text sizes and in
 landscape the whole page scrolls. Lists use `StreamList`; the columns choice is shared by every page
 (`@AppStorage("streamColumns")`).
 
@@ -147,6 +155,7 @@ and `\.colorSchemeContrast == .increased` (`.card()` already strengthens its edg
 | Velocity handoff | `.interpolatingSpring(duration:bounce:initialVelocity: v / remainingDistance)` |
 | Rubber-band | `rubberBand(offset, dimension:)` |
 | Snap-back | `Motion.momentum` |
+| Any drag inside a scrolling page | `SidewaysPan`, never `DragGesture`, which blocks the scroll |
 | Hysteresis | `DragGesture(minimumDistance: 10)` |
 | Crossing the commit line | `.sensoryFeedback(.selection, trigger: zone)` while dragging |
 | Feedback on the surface | a wash of the destination's color that deepens with drag progress (see `SortCard`) |
@@ -182,6 +191,9 @@ xcrun simctl launch booted com.kevinphilip.budgy -BudgyDemo YES -BudgyNoPayday Y
 `-BudgyDemo YES` signs into the test account with the Demo Bank (first run only),
 `-BudgyNoPayday YES` keeps the payday flow closed, `-BudgyTab` is `home|budget|sort|goals|accounts`,
 `-appearance` is `dark|light`, `-hasCompletedOnboarding NO` shows onboarding.
+`-BudgyOpen bills|bill|found|transactions|purchase|group|months|days|debt|settings|ask` opens a screen
+directly, `-BudgyAnswers YES` fills Ask Budgy with sample answers (the simulator has no Apple Intelligence),
+and `-BudgyGoals YES` adds two goals to an account with none.
 
 ## Before you call it done
 

@@ -28,6 +28,7 @@ struct StreamStage<Step: Hashable, Words: View, Controls: View>: View {
     var scene: (StageSpace) -> StreamScene
     /// Sideways drags on the streams: how far, or nil when the finger lifts.
     var onDrag: ((_ distance: Double?, _ space: StageSpace) -> Void)?
+    var onTap: (Ribbon.ID) -> Void = { _ in }
     /// Where to show a grip on the streams.
     var grip: ((StageSpace) -> CGPoint?)?
     @ViewBuilder var words: Words
@@ -47,7 +48,7 @@ struct StreamStage<Step: Hashable, Words: View, Controls: View>: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     words.padding(.horizontal, StageSpace.margin)
-                    StreamField(height: 300, landsOpening: landsOpening) { scene(StageSpace(width: $0, top: 0, floor: 300, bottom: 300)) } onTap: { _ in }
+                    StreamField(height: 300, landsOpening: landsOpening) { scene(StageSpace(width: $0, top: 0, floor: 300, bottom: 300)) } onTap: { onTap($0) }
                     controls.padding(.horizontal, StageSpace.margin)
                 }
                 .padding(.vertical, 12)
@@ -59,7 +60,7 @@ struct StreamStage<Step: Hashable, Words: View, Controls: View>: View {
                 let space = StageSpace(width: proxy.size.width, top: wordsHeight + 16, floor: proxy.size.height - controlsHeight - 14, bottom: bottom)
                 ZStack(alignment: .top) {
                     if wordsHeight > 0, controlsHeight > 0 {
-                        StreamField(height: bottom, landsOpening: landsOpening) { _ in scene(space) } onTap: { _ in }
+                        StreamField(height: bottom, landsOpening: landsOpening) { _ in scene(space) } onTap: { onTap($0) }
                             .gesture(drag(in: space), isEnabled: onDrag != nil)
                         if let point = grip?(space) {
                             StreamGrip().position(point).allowsHitTesting(false).transition(.opacity)
@@ -125,17 +126,20 @@ struct StageButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var isOnStream = false
+    /// Already done: still there, no longer asking.
+    var isQuiet = false
+    var height = 54.0
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.headline.weight(.bold))
-            .foregroundStyle(isOnStream ? Color.ink : .canvas)
+            .foregroundStyle(isOnStream || isQuiet ? Color.ink : .canvas)
             .padding(.horizontal, 20)
-            .frame(maxWidth: .infinity, minHeight: 54)
-            .background(isOnStream ? Color.canvas : .ink, in: .capsule)
+            .frame(maxWidth: .infinity, minHeight: height)
+            .background(isOnStream ? Color.canvas : isQuiet ? .surface : .ink, in: .capsule)
             .contentShape(.capsule)
             .scaleEffect(configuration.isPressed && !reduceMotion ? 0.97 : 1)
-            .opacity(isEnabled ? (configuration.isPressed ? 0.85 : 1) : 0.45)
+            .opacity(isEnabled || isQuiet ? (configuration.isPressed ? 0.85 : 1) : 0.45)
             .animation(Motion.quick, value: configuration.isPressed)
     }
 }

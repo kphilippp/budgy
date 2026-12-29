@@ -407,11 +407,7 @@ final class SyncService {
             }
             context.insert(item)
             // Link the history so price-change tracking and budgets work right away.
-            for transaction in transactions where transaction.recurringItem == nil
-                && (transaction.kind == .expense || transaction.kind == .contribution)
-                && detector.matches(key: transaction.displayName.merchantKey, item: item) && transaction.amount > 0 {
-                transaction.recurringItem = item
-            }
+            candidate.charges.forEach { $0.recurringItem = item }
             CategoryRole.applyGroup(for: item, categories: categories)
         }
     }

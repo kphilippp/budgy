@@ -12,6 +12,8 @@ struct RecurringDetector {
         var kind: RecurringKind
         /// The amount charged before the most recent change, if the price moved.
         var previousAmount: Double?
+        /// The charges that make up this series, to link once it's added.
+        var charges: [Transaction]
     }
 
     private static let knownSubscriptions = [
@@ -26,45 +28,119 @@ struct RecurringDetector {
         "verizon", "t-mobile", "insurance", "geico", "progressive", "state farm", "loan", "mortgage"
     ]
 
+    /// Regular visits that aren't bills, however steady: the same coffee every week.
+    private static let habits = ["FOOD_AND_DRINK", "TRANSPORTATION_GAS", "TRANSPORTATION_PARKING", "TRANSPORTATION_TAXIS", "TRANSPORTATION_PUBLIC"]
+    private static let billCategories = ["RENT_AND_UTILITIES", "LOAN_PAYMENTS", "GENERAL_SERVICES_INSURANCE"]
+
     /// Looks at the last ~13 months of spending for merchants charged at a steady interval.
     func detect(in transactions: [Transaction], existing: [RecurringItem], now: Date = .now) -> [Candidate] {
         let cutoff = Calendar.current.date(byAdding: .day, value: -400, to: now) ?? now
-        // Contributions (e.g. Roth IRA transfers) are included so they can become Pay Yourself First items.
-        let outflows = transactions.filter { $0.date >= cutoff && $0.amount > 0 && ($0.kind == .expense || $0.kind == .contribution) && $0.recurringItem == nil }
+        let outflows = transactions.filter { $0.date >= cutoff && $0.amount > 0 && $0.recurringItem == nil && Self.couldRecur($0) }
         let groups = Dictionary(grouping: outflows) { $0.displayName.merchantKey }
 
         var candidates: [Candidate] = []
-        for (key, group) in groups where !key.isEmpty && group.count >= 2 {
-            if existing.contains(where: { matches(key: key, item: $0) }) { continue }
+        for (key, group) in groups where !key.isEmpty {
+            let known = existing.filter { matches(key: key, item: $0) }
+            for series in Self.series(in: group.sorted { $0.date < $1.date }, key: key) {
+                guard let last = series.charges.last,
+                      // Skip things that seem to have stopped.
+                      now.timeIntervalSince(last.date) / 86_400 <= series.frequency.approximateDays * 1.6,
+                      // Already added, or already dismissed. The same company can still have another bill at another price.
+                      !known.contains(where: { $0.kind == .payYourselfFirst || Self.isClose(last.amount, to: $0.amount) })
+                else { continue }
 
-            let sorted = group.sorted { $0.date < $1.date }
-            let median = Self.median(sorted.map(\.amount))
-            // Amounts should be steady (within 20% of the median), or show one step up:
-            // a price increase is something to flag, not a reason to miss the subscription.
-            let priceStep = Self.priceStep(in: sorted)
-            guard sorted.allSatisfy({ abs($0.amount - median) <= median * 0.2 }) || priceStep != nil else { continue }
+                let median = Self.median(series.charges.map(\.amount))
+                let kind: RecurringKind = if last.kind == .contribution {
+                    .payYourselfFirst
+                } else if last.kind == .transfer || Self.isBill(key: key, category: last.plaidCategory, typicalAmount: median) {
+                    .bill
+                } else {
+                    // Something you could cancel, so it shows up for review.
+                    .subscription
+                }
+                // Rent sent to a person repeats monthly; anything more often is just sending money.
+                if last.kind == .transfer && (series.frequency != .monthly || median < 100) { continue }
 
-            let gaps = zip(sorted.dropFirst(), sorted).map { $0.date.timeIntervalSince($1.date) / 86_400 }
-            let medianGap = gaps.sorted()[gaps.count / 2]
-            guard let frequency = Frequency.allCases.first(where: { abs($0.approximateDays - medianGap) <= max(3, $0.approximateDays * 0.12) }) else { continue }
-            // Require 3+ charges for anything shorter than yearly, to avoid coincidences.
-            if frequency != .yearly && sorted.count < 3 { continue }
-
-            guard let last = sorted.last else { continue }
-            // Skip things that seem to have stopped.
-            if now.timeIntervalSince(last.date) / 86_400 > frequency.approximateDays * 1.6 { continue }
-
-            let lowered = key.lowercased()
-            // Known utilities and large charges are bills; everything else is treated as a
-            // subscription (something you could cancel) so it shows up for review.
-            let isKnownSubscription = Self.knownSubscriptions.contains { lowered.contains($0) }
-            let isBill = !isKnownSubscription && (Self.knownBills.contains { lowered.contains($0) } || median > 250)
-            let kind: RecurringKind = last.kind == .contribution ? .payYourselfFirst : (isBill ? .bill : .subscription)
-            let previous = priceStep ?? sorted.dropLast().last { abs($0.amount - last.amount) > 0.009 }?.amount
-            candidates.append(Candidate(name: last.displayName, merchantKey: key, amount: last.amount, frequency: frequency,
-                                        lastDate: last.date, kind: kind, previousAmount: previous.flatMap { $0 < last.amount ? $0 : nil }))
+                let previous = Self.priceStep(in: series.charges) ?? series.charges.dropLast().last { abs($0.amount - last.amount) > 0.009 }?.amount
+                candidates.append(Candidate(name: last.displayName, merchantKey: key, amount: last.amount, frequency: series.frequency,
+                                            lastDate: last.date, kind: kind, previousAmount: previous.flatMap { $0 < last.amount ? $0 : nil },
+                                            charges: series.charges))
+            }
         }
         return candidates
+    }
+
+    // MARK: Finding a series
+
+    private struct Series {
+        var charges: [Transaction]
+        var frequency: Frequency
+    }
+
+    private static func couldRecur(_ transaction: Transaction) -> Bool {
+        switch transaction.kind {
+        case .expense: !habits.contains { transaction.plaidCategory.hasPrefix($0) }
+        // Contributions (e.g. Roth IRA transfers) can become Pay Yourself First items.
+        case .contribution: true
+        // Rent and shared bills often go through Zelle or Venmo, which banks call transfers.
+        case .transfer: transaction.plaidCategory.contains("FROM_APPS")
+        default: false
+        }
+    }
+
+    /// One company can charge for several things: Apple bills each app separately. Try the company as a
+    /// whole first, then split its charges by price.
+    private static func series(in charges: [Transaction], key: String) -> [Series] {
+        guard charges.count >= 2 else { return [] }
+        let median = median(charges.map(\.amount))
+        // Amounts should be steady (within 20% of the median), or show one step up:
+        // a price increase is something to flag, not a reason to miss the subscription.
+        let isSteady = charges.allSatisfy { abs($0.amount - median) <= median * 0.2 } || priceStep(in: charges) != nil
+        // Power, water, and card-style loan bills are never the same twice; a regular rhythm is enough.
+        let mayVary = charges.last.map { isBill(key: key, category: $0.plaidCategory, typicalAmount: 0) } ?? false
+        if isSteady || mayVary, let frequency = rhythm(of: charges) {
+            return [Series(charges: charges, frequency: frequency)]
+        }
+
+        var byPrice: [[Transaction]] = []
+        for charge in charges.sorted(by: { $0.amount < $1.amount }) {
+            if let price = byPrice.last?.first?.amount, charge.amount - price <= price * 0.03 {
+                byPrice[byPrice.count - 1].append(charge)
+            } else {
+                byPrice.append([charge])
+            }
+        }
+        return byPrice.filter { $0.count >= 3 }.compactMap { group in
+            let sorted = group.sorted { $0.date < $1.date }
+            return rhythm(of: sorted).map { Series(charges: sorted, frequency: $0) }
+        }
+    }
+
+    /// How often these charges repeat, if they really do keep to a schedule.
+    private static func rhythm(of charges: [Transaction]) -> Frequency? {
+        let gaps = zip(charges.dropFirst(), charges).map { $0.date.timeIntervalSince($1.date) / 86_400 }
+        guard !gaps.isEmpty else { return nil }
+        let typical = gaps.sorted()[gaps.count / 2]
+        func fits(_ gap: Double, _ frequency: Frequency) -> Bool {
+            let days = frequency.approximateDays
+            return abs(gap - days) <= max(min(3, days * 0.2), days * 0.12)
+        }
+        guard let frequency = Frequency.allCases.min(by: { abs($0.approximateDays - typical) < abs($1.approximateDays - typical) }),
+              fits(typical, frequency) else { return nil }
+        // Require 3+ charges for anything shorter than yearly, to avoid coincidences.
+        guard frequency == .yearly || charges.count >= 3 else { return nil }
+        // Allow the odd late or skipped charge, not a pattern that's only right on average.
+        guard Double(gaps.count { fits($0, frequency) }) >= Double(gaps.count) * 0.75 else { return nil }
+        return frequency
+    }
+
+    private static func isBill(key: String, category: String, typicalAmount: Double) -> Bool {
+        if knownSubscriptions.contains(where: key.contains) { return false }
+        return knownBills.contains(where: key.contains) || billCategories.contains(where: category.hasPrefix) || typicalAmount > 250
+    }
+
+    private static func isClose(_ amount: Double, to expected: Double) -> Bool {
+        abs(amount - expected) <= max(expected * 0.3, 2)
     }
 
     private static func median(_ values: [Double]) -> Double {
@@ -94,12 +170,17 @@ struct RecurringDetector {
     /// Finds the recurring item a new transaction belongs to, if any.
     func item(for transaction: Transaction, in items: [RecurringItem]) -> RecurringItem? {
         let key = transaction.displayName.merchantKey
-        return items.first { item in
-            guard item.isActive, matches(key: key, item: item) else { return false }
-            // Pay Yourself First amounts can vary; others should be within 30%.
-            if item.kind == .payYourselfFirst { return true }
-            return abs(abs(transaction.amount) - item.amount) <= max(item.amount * 0.3, 2)
-        }
+        let matching = items.filter { $0.isActive && matches(key: key, item: $0) }
+        let charged = abs(transaction.amount)
+        // With several bills from one company, the closest price is the right one.
+        let priced = matching.filter { $0.kind != .payYourselfFirst && Self.isClose(charged, to: $0.amount) }
+        if let closest = priced.min(by: { abs($0.amount - charged) < abs($1.amount - charged) }) { return closest }
+        // Pay Yourself First amounts can vary.
+        if let transfer = matching.first(where: { $0.kind == .payYourselfFirst }) { return transfer }
+        // So can a company's only bill: winter power costs more than spring.
+        if matching.count == 1, let bill = matching.first, bill.kind == .bill,
+           Self.billCategories.contains(where: transaction.plaidCategory.hasPrefix), charged <= bill.amount * 3 { return bill }
+        return nil
     }
 
     /// Links a transaction to its recurring item, tracks price changes, and advances the due date.

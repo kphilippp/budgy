@@ -10,6 +10,9 @@ import UIKit
 
     let container: ModelContainer
 
+    /// Unit tests launch the app to run inside it; it shouldn't sync or touch an account meanwhile.
+    private static let isRunningTests = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+
     init() {
         do {
             container = try ModelContainer(for: Schema(BudgySchema.models))
@@ -40,6 +43,7 @@ import UIKit
                 .environment(lock)
                 .environment(accounts)
                 .task {
+                    guard !Self.isRunningTests else { return }
                     let context = container.mainContext
                     let store = accounts
                     sync.api = store.api
@@ -72,6 +76,7 @@ import UIKit
         }
         .modelContainer(container)
         .onChange(of: scenePhase) { _, phase in
+            guard !Self.isRunningTests else { return }
             switch phase {
             case .background:
                 lock.lockIfNeeded()

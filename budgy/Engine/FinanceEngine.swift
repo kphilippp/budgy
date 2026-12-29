@@ -10,6 +10,8 @@ struct UpcomingCharge: Identifiable {
     var date: Date
     var source: Source
     var systemImage: String
+    /// Budgy spotted this one and you haven't confirmed it yet.
+    var isFound = false
 }
 
 /// The full Safe to Spend calculation, kept itemized so the UI can explain itself.
@@ -25,7 +27,14 @@ struct SafeToSpendResult {
 
     var upcomingTotal: Double { billReserve }
     var billReserve: Double { upcoming.filter { $0.source == .bill || $0.source == .subscription }.reduce(0) { $0 + $1.amount } }
+    /// The part of `billReserve` that Budgy found and you haven't confirmed.
+    var foundReserve: Double { upcoming.filter(\.isFound).reduce(0) { $0 + $1.amount } }
     var savingsReserve: Double { goalReserve }
+
+    /// Says when unconfirmed bills are held back, and what to do if one is wrong.
+    static func foundNote(_ amount: Double) -> String? {
+        amount >= 1 ? "Includes \(amount.currencyWhole) of bills Budgy found. If one isn't yours, remove it on Today." : nil
+    }
 
     var amount: Double { cash - cardOwed - upcomingTotal - goalReserve - checkingBuffer + expectedIncome }
 
@@ -161,33 +170,21 @@ struct FinanceEngine {
         goals.filter { !$0.isArchived && !$0.isComplete && $0.contributionPerPaycheck > 0 && !$0.isFunded(forPeriodStarting: currentPeriod.start) }
     }
 
-    /// Bills Budgy found on its own, due before your next payday, that you haven't confirmed.
-    /// Safe to Spend doesn't hold money back for these, so anything showing it should say so.
-    var unconfirmedCharges: [UpcomingCharge] {
-        let today = calendar.startOfDay(for: now)
-        return recurring
-            .filter { $0.needsReview && $0.kind != .payYourselfFirst }
-            .flatMap { item in
-                item.dueDates(from: today, to: calendar.startOfDay(for: nextPayday), includingUnreviewed: true, calendar: calendar).map {
-                    UpcomingCharge(name: item.name, amount: item.amount, date: $0, source: item.kind == .bill ? .bill : .subscription, systemImage: item.systemImage)
-                }
-            }
-            .sorted { $0.date < $1.date }
-    }
-
+    /// Bills Budgy found count before you confirm them, so the number is never too high.
+    /// Found savings transfers wait for you: the savings reserve already protects that money.
     func safeToSpend(until date: Date? = nil) -> SafeToSpendResult {
         let until = calendar.startOfDay(for: date ?? nextPayday)
         let today = calendar.startOfDay(for: now)
         var upcoming: [UpcomingCharge] = []
 
         for item in recurring {
-            for due in item.upcomingDueDates(through: until) where due >= today {
+            for due in item.upcomingDueDates(through: until, includingUnreviewed: item.kind != .payYourselfFirst) where due >= today {
                 let source: UpcomingCharge.Source = switch item.kind {
                 case .bill: .bill
                 case .subscription: .subscription
                 case .payYourselfFirst: .payYourselfFirst
                 }
-                upcoming.append(UpcomingCharge(name: item.name, amount: item.amount, date: due, source: source, systemImage: item.systemImage))
+                upcoming.append(UpcomingCharge(name: item.name, amount: item.amount, date: due, source: source, systemImage: item.systemImage, isFound: item.needsReview))
             }
         }
 

@@ -104,8 +104,9 @@ extension FinanceEngine {
                 .init(name: $0.name, saved: $0.savedAmount, target: $0.targetAmount, perPaycheck: $0.contributionPerPaycheck,
                       deadline: $0.deadline, neededPerPaycheck: requiredPerPaycheck(for: $0))
             },
-            recurring: recurring.filter { $0.isActive && !$0.needsReview }.map {
-                .init(name: $0.name, kind: $0.kind.displayName, amount: $0.amount, frequency: $0.frequency.displayName,
+            recurring: recurring.filter { $0.isActive && (!$0.needsReview || $0.kind != .payYourselfFirst) }.map {
+                // Found bills are held back from Safe to Spend, so the Advisor has to know about them.
+                .init(name: $0.needsReview ? "\($0.name) (found, not confirmed yet)" : $0.name, kind: $0.kind.displayName, amount: $0.amount, frequency: $0.frequency.displayName,
                       nextDate: $0.nextDueDate, priceIncreasedFrom: $0.hasPriceIncrease ? $0.previousAmount : nil)
             },
             spendingByPeriod: spending,

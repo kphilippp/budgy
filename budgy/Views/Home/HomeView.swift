@@ -31,7 +31,6 @@ struct HomeView: View {
                                 paycheck: paycheck,
                                 savingsAmount: engine.basePaycheck * schedule.savingsRate,
                                 reservedCharges: safe.upcoming.filter { $0.source == .bill || $0.source == .subscription },
-                                unconfirmedCharges: engine.unconfirmedCharges,
                                 safeToSpend: safe.amount,
                                 nextPayday: engine.nextPayday
                             )

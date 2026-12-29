@@ -68,16 +68,27 @@ struct SetupTests {
         #expect(streams.rest == 0)
     }
 
-    @Test("Bills Budgy found but nobody confirmed are listed, never counted in Safe to Spend")
-    func unconfirmedBills() throws {
+    @Test("Bills Budgy found are held back before anyone confirms them, and released if they're not real")
+    func foundBills() throws {
         let data = try Fixture()
         data.paySchedule()
-        data.bill("Rent", 1_250, due: day(12, 16)).needsReview = true
+        let rent = data.bill("Rent", 1_250, due: day(12, 16))
         data.bill("Phone", 60, due: day(12, 17))
         data.bill("Water", 40, due: day(12, 28)).needsReview = true
-        let engine = try data.engine()
-        #expect(engine.unconfirmedCharges.map(\.name) == ["Rent"])
-        #expect(engine.safeToSpend().upcoming.map(\.name) == ["Phone"])
+        data.bill("Transfer", 100, due: day(12, 16), kind: .payYourselfFirst).needsReview = true
+        let confirmed = try data.engine().safeToSpend()
+
+        rent.needsReview = true
+        let found = try data.engine().safeToSpend()
+        #expect(found.upcoming.map(\.name) == ["Rent", "Phone"], "Water is due after payday; transfers wait for you")
+        #expect(found.amount == confirmed.amount, "Confirming a bill doesn't change the number")
+        #expect(found.foundReserve == 1_250)
+        #expect(confirmed.foundReserve == 0)
+
+        rent.needsReview = false
+        rent.isActive = false
+        let removed = try data.engine().safeToSpend()
+        #expect(removed.amount == found.amount + 1_250)
     }
 
     @Test("Payday: savings stay an outline until you've moved them")

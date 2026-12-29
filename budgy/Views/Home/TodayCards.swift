@@ -40,7 +40,7 @@ struct SafeToSpendBreakdownView: View {
                     } header: {
                         Text(periodTitle)
                     } footer: {
-                        Text("Safe to Spend starts with included checking cash, protects savings, pays off included credit cards, reserves commitments, goals, and your checking buffer, then adds only base pay expected before this budget month ends.")
+                        Text([SafeToSpendResult.foundNote(monthly.foundReserve), "Safe to Spend starts with included checking cash, protects savings, pays off included credit cards, reserves commitments, goals, and your checking buffer, then adds only base pay expected before this budget month ends."].compactMap(\.self).joined(separator: "\n\n"))
                     }
 
                     if let schedule {

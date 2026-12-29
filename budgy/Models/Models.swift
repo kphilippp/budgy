@@ -292,8 +292,8 @@ final class RecurringItem {
 
     /// Unpaid occurrences from `nextDueDate` up to (not including) `end`.
     /// Used for Safe to Spend, where already-paid charges must not be counted again.
-    func upcomingDueDates(through end: Date, calendar: Calendar = .current) -> [Date] {
-        guard isActive, !needsReview else { return [] }
+    func upcomingDueDates(through end: Date, includingUnreviewed: Bool = false, calendar: Calendar = .current) -> [Date] {
+        guard isActive, includingUnreviewed || !needsReview else { return [] }
         var dates: [Date] = []
         var cursor = calendar.startOfDay(for: nextDueDate)
         var guardCount = 0

@@ -11,6 +11,8 @@ struct MonthlySpendResult {
     /// Unpaid bills, subscriptions, and Pay Yourself First transfers remaining in the period.
     var upcoming: Double
     var billReserve: Double
+    /// The part of `billReserve` that Budgy found and you haven't confirmed.
+    var foundReserve: Double
     var plannedSavings: Double
     /// Base pay expected before the end of the period.
     var expectedIncome: Double
@@ -149,6 +151,7 @@ extension FinanceEngine {
             cardOwed: safe.cardOwed,
             upcoming: safe.upcomingTotal,
             billReserve: safe.billReserve,
+            foundReserve: safe.foundReserve,
             plannedSavings: safe.savingsReserve,
             expectedIncome: safe.expectedIncome,
             goalReserve: safe.goalReserve,

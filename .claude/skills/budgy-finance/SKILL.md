@@ -102,7 +102,9 @@ directly, so it focuses on them.
 **Detection** (`RecurringDetector.detect`): same normalized merchant (`String.merchantKey`),
 a steady interval matching a `Frequency`, steady amounts, 3+ occurrences (yearly may have 2),
 and recent (last charge within ~1.6 intervals). Everything detected lands in **Found for You**
-for confirmation (`needsReview`). Never silently add.
+for confirmation (`needsReview`). Never silently add. Found bills and subscriptions are held back
+from Safe to Spend right away (the user's choice: never show a number that's too high), and screens
+that lead with the number say so with `SafeToSpendResult.foundNote`. "Not Recurring" releases the money.
 
 **Price increases:** a step up in amount is a price increase to flag, not a reason to drop the
 subscription from detection. Show the yearly difference

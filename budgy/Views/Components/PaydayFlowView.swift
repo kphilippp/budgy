@@ -11,8 +11,6 @@ struct PaydayFlowView: View {
     var paycheck: Transaction
     var savingsAmount: Double
     var reservedCharges: [UpcomingCharge]
-    /// Bills Budgy found that aren't held back until you confirm them.
-    var unconfirmedCharges: [UpcomingCharge]
     var safeToSpend: Double
     var nextPayday: Date
 
@@ -55,11 +53,8 @@ struct PaydayFlowView: View {
                 MoneyText(savingsAmount, size: 60)
                 line("\(schedule.savingsRate.formatted(.percent.precision(.fractionLength(0)))) of your base paycheck. Move it in your bank's app, then tell Budgy it's done.")
             case .bills:
-                StageTitle(!reservedCharges.isEmpty ? "Hold this back for bills" : unconfirmedCharges.isEmpty ? "No bills before \(day)" : "Are these your bills?")
-                if reservedCharges.isEmpty, !unconfirmedCharges.isEmpty {
-                    rows(unconfirmedCharges)
-                    line("Budgy found these but isn't holding money back for them yet. Confirm them on Today.")
-                } else if reservedCharges.isEmpty {
+                StageTitle(reservedCharges.isEmpty ? "No bills before \(day)" : "Hold this back for bills")
+                if reservedCharges.isEmpty {
                     line("Nothing Budgy knows about is due before your next paycheck. Bills you add on Today show up here.")
                 } else {
                     MoneyText(streams.bills, size: 48)
@@ -67,16 +62,12 @@ struct PaydayFlowView: View {
                     if streams.uncovered >= 1 {
                         line("This check covers \(streams.covered.currencyWhole) of that. The other \(streams.uncovered.currencyWhole) comes from money you already have.")
                     }
+                    if let note = SafeToSpendResult.foundNote(reservedCharges.filter(\.isFound).reduce(0) { $0 + $1.amount }) { line(note) }
                 }
             case .room:
                 StageTitle(safeToSpend < 0 ? "You're short until \(day)" : "Safe to spend until \(day)")
                 MoneyText(safeToSpend, size: 60).foregroundStyle(safeToSpend < 0 ? Color.negative : .ink)
                 line("This counts all your checking, minus savings, bills, what you owe on cards, and your \(schedule.checkingBuffer.currencyWhole) buffer.")
-                if !unconfirmedCharges.isEmpty {
-                    Text("Not counted yet: \(unconfirmedCharges.reduce(0) { $0 + $1.amount }.currencyWhole) of bills Budgy found. Confirm them on Today.")
-                        .font(.callout.weight(.semibold))
-                        .fixedSize(horizontal: false, vertical: true)
-                }
             }
         }
     }

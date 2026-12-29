@@ -24,8 +24,8 @@ private struct SetupData {
     var basePaycheck: Double
     var income: Double
     var bills: Double
-    /// Bills Budgy found that Safe to Spend doesn't hold back until they're confirmed.
-    var unconfirmed: Double
+    /// Held back for bills Budgy found that nobody has confirmed yet.
+    var found: Double
     var cycleDay: Int
     var accounts: Int
     var purchases: Int
@@ -39,12 +39,12 @@ private struct SetupData {
         basePaycheck = engine.basePaycheck
         income = engine.monthlyIncome
         bills = engine.streamPlan().billsTotal
-        unconfirmed = engine.unconfirmedCharges.reduce(0) { $0 + $1.amount }
         cycleDay = engine.budgetCycleDay
         accounts = engine.includedAccounts.count
         purchases = engine.includedTransactions.count { $0.kind == .expense }
         let safe = engine.safeToSpend()
         safeToSpend = safe.amount
+        found = safe.foundReserve
         safeUntil = safe.untilDate
     }
 }
@@ -293,16 +293,16 @@ private struct SetupFlow: View {
         let name = accounts.currentUser?.firstName
         VStack(alignment: .leading, spacing: 10) {
             if data.accounts > 0 {
-                StageTitle(name.map { "\($0), you can spend" } ?? "You can spend")
+                let title = data.safeToSpend < 0 ? "you're short" : "you can spend"
+                StageTitle(name.map { "\($0), \(title)" } ?? title.prefix(1).uppercased() + title.dropFirst())
                 MoneyText(shownAmount, size: 64).foregroundStyle(shownAmount < 0 ? Color.negative : .ink)
-                Text("until \(data.safeUntil.formatted(.dateTime.month(.wide).day())). That's after savings, your cards, bills you've confirmed, and a \((data.schedule?.checkingBuffer ?? 500).currencyWhole) cushion.")
+                Text("until \(data.safeUntil.formatted(.dateTime.month(.wide).day())). That's after savings, your cards, your bills, and a \((data.schedule?.checkingBuffer ?? 500).currencyWhole) cushion.")
                     .font(.callout)
                     .foregroundStyle(.inkSecondary)
                     .fixedSize(horizontal: false, vertical: true)
-                if data.unconfirmed >= 1 || data.bills < 0.5 {
-                    Text(data.unconfirmed >= 1
-                         ? "Not counted yet: \(data.unconfirmed.currencyWhole) of bills Budgy found. Confirm them on Today."
-                         : "Add rent and your other bills on Today, so that money is held back too.")
+                if let note = SafeToSpendResult.foundNote(data.found)
+                    ?? (data.bills < 0.5 ? "Add rent and your other bills on Today, so that money is held back too." : nil) {
+                    Text(note)
                         .font(.callout.weight(.semibold))
                         .fixedSize(horizontal: false, vertical: true)
                 }

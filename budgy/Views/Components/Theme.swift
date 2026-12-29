@@ -31,43 +31,9 @@ extension Date {
 
 // MARK: - Colors
 
-/// The app-wide accent, chosen in Settings → Display. Raw values are stored, so cases keep their old names.
-enum AppTheme: String, CaseIterable, Identifiable {
-    case teal, blue, indigo, purple, pink, orange, green, graphite
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .teal: "Sea Glass"
-        case .blue: "Tide Blue"
-        case .indigo: "Dusk"
-        case .purple: "Heather"
-        case .pink: "Rosehip"
-        case .orange: "Ochre"
-        case .green: "Moss"
-        case .graphite: "Slate"
-        }
-    }
-
-    /// Mid-tones in dark mode and deep tones in light mode, so white button labels stay legible on both.
-    var color: Color {
-        switch self {
-        case .teal: Color(light: 0x2E6E5E, dark: 0x4E9F88)
-        case .blue: Color(light: 0x2E4E6E, dark: 0x4E769F)
-        case .indigo: Color(light: 0x4B568C, dark: 0x7680C4)
-        case .purple: Color(light: 0x6B5790, dark: 0x9681BF)
-        case .pink: Color(light: 0x9C4D66, dark: 0xC27A90)
-        case .orange: Color(light: 0x98602A, dark: 0xB88346)
-        case .green: Color(light: 0x45764D, dark: 0x6A9D6C)
-        case .graphite: Color(light: 0x46524E, dark: 0x7D8A86)
-        }
-    }
-}
-
 extension EnvironmentValues {
-    /// The user's accent. Set once in `RootView`; read it instead of `Color.accentColor`.
-    @Entry var themeColor: Color = AppTheme.blue.color
+    /// The accent for buttons and selection. White labels stay legible on it in both modes.
+    @Entry var themeColor: Color = .streamSpending
 }
 
 enum BudgyColor {
@@ -109,7 +75,7 @@ enum BudgyColor {
 
 // MARK: - Panels
 
-/// The standard content panel: neutral material, a precise hairline, and restrained depth.
+/// The standard content panel: a flat, barely tinted surface with a hairline edge.
 struct CardBackground: ViewModifier {
     @Environment(\.displayScale) private var displayScale
     @Environment(\.colorSchemeContrast) private var contrast
@@ -120,18 +86,13 @@ struct CardBackground: ViewModifier {
         content
             .padding(padding)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background {
-                shape
-                    .fill(.regularMaterial)
-                    .overlay { shape.fill(Color.surface.opacity(0.58)) }
-            }
+            .background { shape.fill(Color.surface) }
             .overlay {
                 shape.strokeBorder(
                     contrast == .increased ? Color.inkTertiary : Color.hairline,
                     lineWidth: contrast == .increased ? 1 : 1 / displayScale
                 )
             }
-            .shadow(color: Color.black.opacity(0.045), radius: 12, y: 5)
     }
 }
 

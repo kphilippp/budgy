@@ -213,7 +213,9 @@ extension FinanceEngine {
             return MoneyStep(
                 kind: .emergencyFund,
                 title: "Grow your emergency fund to 3 months",
-                detail: "\(fund.monthsCovered.formatted(.number.precision(.fractionLength(1)))) of 3 months covered. \((fund.solidTarget - fund.amount).currencyWhole) to go.",
+                detail: fund.monthlySpending > 0
+                    ? "\(fund.monthsCovered.formatted(.number.precision(.fractionLength(1)))) of 3 months covered. \((fund.solidTarget - fund.amount).currencyWhole) to go."
+                    : "Your target shows up here once Budgy has seen some spending to size it from.",
                 progress: min(fund.monthsCovered / EmergencyFundStatus.solidMonths, 1),
                 systemImage: "shield.lefthalf.filled"
             )

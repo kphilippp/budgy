@@ -1,0 +1,124 @@
+import SwiftUI
+
+/// One stream: a ribbon that leaves an edge at the top, curves, and lands on an edge below.
+/// Coordinates are points in the field's own space.
+struct Ribbon: Identifiable, Equatable {
+    /// Where a split leaves its parent, as fractions of the parent's width.
+    struct Branch: Equatable {
+        var parent: String
+        var start: Double
+        var width: Double
+    }
+
+    var id: String
+    var x0 = 0.0, w0 = 0.0, y0 = 0.0
+    var x1 = 0.0, w1 = 0.0, y1 = 0.0
+    /// Straight run below the curve.
+    var tail = 0.0
+    var color: Color
+    var branch: Branch?
+    var title = ""
+    /// Shown above the title on the wide top streams.
+    var value: String?
+    var labelY = 0.0
+    /// Moving white lines. Off for streams with nothing in them.
+    var flows = true
+    /// Labels are white unless the stream is pale.
+    var isPale = false
+    /// The part of this stream that ran past its plan, 0 to 1.
+    var overFraction = 0.0
+    var accessibilityLabel = ""
+    var isSelected = false
+
+    var bottom: Double { y1 + tail }
+    func contains(_ point: CGPoint) -> Bool {
+        point.x >= x1 - 4 && point.x <= x1 + w1 + 4 && point.y >= y0 + (y1 - y0) * 0.35 && point.y <= bottom + 4
+    }
+}
+
+/// The bar the streams pour out of.
+struct StreamSource: Equatable {
+    var x = 0.0, width = 0.0, y = 0.0, height = 28.0
+    var title = ""
+    var value = ""
+    /// How much of the bar income really covers. Less than 1 means the plan is short.
+    var covered = 1.0
+    var shortLabel = ""
+}
+
+/// Everything a stream field should show right now. The simulation carries the picture there.
+struct StreamScene: Equatable {
+    var source = StreamSource()
+    var ribbons: [Ribbon] = []
+    var height = 0.0
+}
+
+// MARK: - Sharing out width
+
+enum StreamMath {
+    struct Span: Equatable {
+        var start: Double
+        var width: Double
+    }
+
+    /// Splits `width` in proportion to `values`, with `gap` between.
+    static func proportional(_ values: [Double], start: Double, width: Double, gap: Double = 0) -> [Span] {
+        let total = values.reduce(0) { $0 + max($1, 0) }
+        let free = width - gap * Double(max(values.count - 1, 0))
+        var x = start
+        return values.map { value in
+            let share = total > 0 ? free * max(value, 0) / total : free / Double(values.count)
+            defer { x += share + gap }
+            return Span(start: x, width: share)
+        }
+    }
+
+    /// Like `proportional`, but everything gets at least `minimum`, so its name always has room.
+    static func roomy(_ values: [Double], start: Double, width: Double, gap: Double, minimum: Double) -> [Span] {
+        guard !values.isEmpty else { return [] }
+        let count = Double(values.count)
+        let available = width - gap * (count - 1)
+        let floor = min(minimum, available / count)
+        let extra = proportional(values, start: 0, width: available - floor * count)
+        var x = start
+        return extra.map { span in
+            defer { x += floor + span.width + gap }
+            return Span(start: x, width: floor + span.width)
+        }
+    }
+
+    /// When there are more items than fit, shows some and gathers the rest. `page` picks which.
+    static func page<Item>(_ items: [Item], limit: Int, page: Int) -> (shown: [Item], rest: [Item]) {
+        guard items.count > limit, limit > 1 else { return (items, []) }
+        let size = limit - 1
+        let pages = (items.count + size - 1) / size
+        let start = (page % pages) * size
+        let range = start..<min(start + size, items.count)
+        return (Array(items[range]), Array(items[..<range.lowerBound] + items[range.upperBound...]))
+    }
+
+    /// One step of a critically damped spring: no bounce, and the same path at any frame rate.
+    static func spring(_ value: inout Double, _ velocity: inout Double, to target: Double, stiffness: Double, dt: Double) {
+        let distance = value - target
+        let momentum = (velocity + stiffness * distance) * dt
+        let decay = exp(-stiffness * dt)
+        velocity = (velocity - stiffness * momentum) * decay
+        value = target + (distance + momentum) * decay
+    }
+
+    /// Evenly scattered lanes in a fixed order (van der Corput): lane `index` never moves as more appear.
+    static func lane(_ index: Int) -> Double {
+        var result = 0.0, fraction = 0.5, n = index + 1
+        while n > 0 {
+            result += fraction * Double(n & 1)
+            n >>= 1
+            fraction /= 2
+        }
+        return result
+    }
+
+    static func smooth(_ value: Double) -> Double {
+        let v = min(max(value, 0), 1)
+        return v * v * (3 - 2 * v)
+    }
+}

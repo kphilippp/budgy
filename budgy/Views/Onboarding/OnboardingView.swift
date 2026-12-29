@@ -265,7 +265,7 @@ private struct WelcomeStep: View {
                 .accessibilityHidden(true)
                 .modifier(Reveal(isShown: isShown, delay: 0, rise: 28, scale: 0.9, reduceMotion: reduceMotion))
             VStack(spacing: 10) {
-                Text("Budgy").scaledFont(size: 52, weight: .semibold, design: .serif)
+                Text("Budgy").scaledFont(size: 52, weight: .bold)
                 Text("Know exactly what you can spend,\nevery day of the month.")
                     .font(.title3)
                     .multilineTextAlignment(.center)

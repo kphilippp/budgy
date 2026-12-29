@@ -341,7 +341,7 @@ struct RecurringRow: View {
     }
 }
 
-private struct RecurringReserveDetailView: View {
+struct RecurringReserveDetailView: View {
     var item: RecurringItem
     @State private var showEditor = false
 
@@ -510,9 +510,9 @@ struct RecurringEditor: View {
     @State private var isActive: Bool
     @State private var loggedContribution = false
 
-    init(item: RecurringItem?, defaultKind: RecurringKind) {
+    init(item: RecurringItem?, defaultKind: RecurringKind, suggestedName: String = "") {
         self.item = item
-        self.name = item?.name ?? (defaultKind == .payYourselfFirst ? "Roth IRA Deposit" : "")
+        self.name = item?.name ?? (defaultKind == .payYourselfFirst ? "Roth IRA Deposit" : suggestedName)
         self.amount = item?.amount ?? 0
         self.frequency = item?.frequency ?? (defaultKind == .payYourselfFirst ? .biweekly : .monthly)
         self.kind = item?.kind ?? defaultKind

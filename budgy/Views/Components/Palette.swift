@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-// Budgy's "Tidewater" palette: cool mineral neutrals, one tide-blue accent, and muted organic hues.
+// Budgy's palette: plain paper, deep green ink, and one deep color per stream.
 // Every color resolves separately for light and dark mode. Rules: .claude/skills/budgy-design/SKILL.md
 
 extension UIColor {
@@ -27,20 +27,20 @@ extension Color {
 
     // MARK: Surfaces
 
-    /// The page: misty paper in light mode, deep harbor ink in dark mode.
-    static let canvas = Color(light: 0xEFF1F3, dark: 0x0B0E11)
+    /// The page: white in light mode, deep green-black in dark mode.
+    static let canvas = Color(light: 0xFFFFFF, dark: 0x0F1714)
     /// Panels that sit on the canvas.
-    static let surface = Color(light: 0xFAFBFC, dark: 0x13161A)
+    static let surface = Color(light: 0xF6F9F7, dark: 0x18231E)
     /// Things that float above panels (the swipe card, sheets' fields).
-    static let surfaceRaised = Color(light: 0xFFFFFF, dark: 0x191D22)
+    static let surfaceRaised = Color(light: 0xFFFFFF, dark: 0x1E2B25)
     /// Panel edges and dividers.
-    static let hairline = Color(light: 0x131920, dark: 0xE6EAEE, lightAlpha: 0.09, darkAlpha: 0.08)
+    static let hairline = Color(light: 0xE1E8E4, dark: 0x26332D)
 
     // MARK: Ink
 
-    static let ink = Color(light: 0x131920, dark: 0xE6EAEE)
-    static let inkSecondary = Color(light: 0x565D64, dark: 0x939AA2)
-    static let inkTertiary = Color(light: 0x8A9096, dark: 0x5F666D)
+    static let ink = Color(light: 0x15211C, dark: 0xEDF3EF)
+    static let inkSecondary = Color(light: 0x5A6862, dark: 0x9CAAA3)
+    static let inkTertiary = Color(light: 0x7C8983, dark: 0x74827B)
 
     // MARK: Organic hues (categories, goals, accounts, semantics)
 
@@ -58,6 +58,34 @@ extension Color {
     static let bark = Color(light: 0x7A5A44, dark: 0xC4A189)
     static let eucalyptus = Color(light: 0x2F7A73, dark: 0x7CC2BA)
     static let stone = Color(light: 0x66706C, dark: 0x9CA6A2)
+
+    // MARK: Streams (deep enough in both modes to carry white labels)
+
+    static let streamBills = Color(light: 0x7A3E2E, dark: 0xA4573F)
+    static let streamSpending = Color(light: 0x0F5A48, dark: 0x1B7A62)
+    static let streamSaving = Color(light: 0x2C4A86, dark: 0x4167B5)
+    /// Money with no job yet. Pale: its labels are dark.
+    static let streamFree = Color(light: 0xA8D5C4, dark: 0xA8D5C4)
+    static let streamMore = Color(light: 0x66756E, dark: 0x4D5C55)
+
+    /// The stream for a group or goal, by its stored color name.
+    static func stream(named name: String) -> Color {
+        switch name {
+        case "green": Color(light: 0x2F7A52, dark: 0x3B9163)
+        case "teal": Color(light: 0x1F6F7A, dark: 0x2B8794)
+        case "blue": Color(light: 0x2C5F8A, dark: 0x3F79AD)
+        case "indigo": Color(light: 0x4A5F9A, dark: 0x5F78BB)
+        case "purple": Color(light: 0x6B5A9A, dark: 0x8370B8)
+        case "pink": Color(light: 0x8A3F5C, dark: 0xA8557A)
+        case "red": Color(light: 0x9A4A3A, dark: 0xB26150)
+        case "orange": Color(light: 0x8A5A1C, dark: 0xA06F2C)
+        case "yellow": Color(light: 0x6F6A1C, dark: 0x857F35)
+        case "mint": Color(light: 0x3F6B5F, dark: 0x528576)
+        case "cyan": Color(light: 0x2A6B86, dark: 0x38849F)
+        case "brown": Color(light: 0x7A5A48, dark: 0x93705C)
+        default: streamMore
+        }
+    }
 
     // MARK: Semantics
 

@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 import SwiftData
 
@@ -31,6 +32,10 @@ enum AppTab: String, Hashable {
 @Observable
 final class AppNavigation {
     var selectedTab: AppTab = .home
+    /// Goes up each time a tab should start over from its first screen.
+    private(set) var restarts: [AppTab: Int] = [:]
+
+    func restart(_ tab: AppTab) { restarts[tab, default: 0] += 1 }
 }
 
 struct RootView: View {
@@ -39,9 +44,9 @@ struct RootView: View {
     @Environment(SyncService.self) private var sync
     @Environment(\.modelContext) private var context
     @AppStorage(SettingsKeys.appearance) private var appearance: AppAppearance = .system
-    @AppStorage(SettingsKeys.themeColor) private var theme: AppTheme = .blue
     @Query(filter: #Predicate<Transaction> { $0.needsCategoryReview }) private var unsorted: [Transaction]
     @State private var navigation = AppNavigation()
+    @State private var isKeyboardUp = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -53,25 +58,24 @@ struct RootView: View {
                 SignInView()
                     .transition(.opacity)
             } else {
-            TabView(selection: $navigation.selectedTab) {
-                Tab("Today", systemImage: "sun.horizon", value: .home) {
-                    HomeView()
+            VStack(spacing: 0) {
+                TabView(selection: $navigation.selectedTab) {
+                    ForEach(AppTab.allCases, id: \.self) { tab in
+                        Tab(value: tab) {
+                            page(for: tab)
+                                .id(navigation.restarts[tab, default: 0])
+                                .toolbarVisibility(.hidden, for: .tabBar)
+                        }
+                    }
                 }
-                Tab("Budget", systemImage: "chart.pie", value: .budget) {
-                    BudgetView()
-                }
-                Tab("Sort", systemImage: "square.stack", value: .sort) {
-                    SortView()
-                }
-                .badge(unsorted.count)
-                Tab("Goals", systemImage: "mountain.2", value: .goals) {
-                    GoalsView()
-                }
-                Tab("Accounts", systemImage: "building.columns", value: AppTab.accounts) {
-                    AccountsView()
+                // The keyboard needs the room more than the tabs do.
+                if !isKeyboardUp {
+                    StreamTabBar(selection: $navigation.selectedTab, unsortedCount: unsorted.count) { navigation.restart($0) }
                 }
             }
-            .tabBarMinimizeBehavior(.onScrollDown)
+            .background(Color.canvas)
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in isKeyboardUp = true }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in isKeyboardUp = false }
             .environment(navigation)
             // Finishing onboarding: the app settles in underneath as the flow fades away.
             .transition(reduceMotion ? .opacity : .scale(scale: 0.96).combined(with: .opacity))
@@ -90,18 +94,11 @@ struct RootView: View {
         .onChange(of: accounts.isSignedIn && !accounts.isFinishingSetup) { _, isReady in
             if isReady { Task { await sync.sync(context: context) } }
         }
-        // Mineral ink instead of pure black/white; `.secondary` and `.tertiary` derive from it.
+        .font(.body)
+        // Green ink instead of pure black/white; `.secondary` and `.tertiary` derive from it.
         .foregroundStyle(.ink)
-        .tint(theme.color)
-        .environment(\.themeColor, theme.color)
+        .tint(.streamSpending)
         .preferredColorScheme(appearance.colorScheme)
-        .onAppear {
-            // Tide Blue replaced Sea Glass as the default accent; move the old default over once.
-            let key = "didMigrateThemeToTideBlue"
-            guard !UserDefaults.standard.bool(forKey: key) else { return }
-            if theme == .teal { theme = .blue }
-            UserDefaults.standard.set(true, forKey: key)
-        }
         #if DEBUG
         // `-BudgyTab budget` (any AppTab) opens that tab, for screenshots and design review.
         .onAppear {
@@ -110,6 +107,16 @@ struct RootView: View {
             }
         }
         #endif
+    }
+
+    @ViewBuilder private func page(for tab: AppTab) -> some View {
+        switch tab {
+        case .home: HomeView()
+        case .budget: BudgetView()
+        case .sort: SortView()
+        case .goals: GoalsView()
+        case .accounts: AccountsView()
+        }
     }
 }
 

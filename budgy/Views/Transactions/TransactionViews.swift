@@ -157,7 +157,7 @@ struct TransactionEditor: View {
                         Text("$").foregroundStyle(.secondary)
                         TextField("0.00", text: $amountText)
                             .keyboardType(.decimalPad)
-                            .font(.system(.largeTitle, design: .serif))
+                            .font(.display(.largeTitle))
                     }
                 }
 

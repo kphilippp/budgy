@@ -4,12 +4,12 @@ import Foundation
 /// Every total on the Streams screens comes from here, so the pages can't disagree.
 struct StreamPlan {
     enum Status: Equatable {
-        /// Matched to a real charge this month.
+        /// Matched to a real charge this month, or ticked off by hand.
         case paid
         /// Still to come, on this day.
         case due(Date)
         /// Its day has passed but no matching charge has shown up.
-        case expected
+        case expected(Date)
         /// Not something with a due date (spending groups, goals).
         case open
     }
@@ -26,6 +26,12 @@ struct StreamPlan {
         var status: Status = .open
         /// Budgy found this on its own and you haven't confirmed it.
         var needsReview = false
+        /// The bill, group, or goal this stream stands for.
+        var sourceID: UUID?
+        /// For bills: the day still to be paid, or the last one that was.
+        var due: Date?
+        /// You ticked this off yourself; no bank charge has matched it.
+        var isMarkedPaid = false
 
         /// How wide the stream is: the plan, or what really went out if that's more.
         var amount: Double { max(planned, actual, 0) }
@@ -73,7 +79,7 @@ extension FinanceEngine {
             let actual = spent(in: category)
             var stream = StreamPlan.Stream(
                 id: "group-\(category.id)", name: category.name, systemImage: category.systemImage,
-                colorName: category.colorName, planned: category.monthlyBudget, actual: actual
+                colorName: category.colorName, planned: category.monthlyBudget, actual: actual, sourceID: category.id
             )
             if let kind = Self.recurringKind(forRole: category.systemRole) {
                 // Bills Budgy only knows by their group (no repeating charge found) still belong with
@@ -123,14 +129,22 @@ extension FinanceEngine {
         }
         guard !dates.isEmpty || !paid.isEmpty else { return nil }
 
-        let remaining = max(dates.count - paid.count, 0)
+        // A bill paid somewhere Budgy can't see is ticked off by hand, which only moves its last paid day.
+        let marked = item.lastChargedDate.map { last in last >= period.start ? dates.count { $0 <= last } : 0 } ?? 0
+        let covered = max(paid.count, marked)
+        let actual = paidTotal + Double(covered - paid.count) * item.amount
+        let remaining = max(dates.count - covered, 0)
+        let unpaid = dates.suffix(remaining)
         let today = calendar.startOfDay(for: now)
-        let status: StreamPlan.Status = if remaining == 0 { .paid } else if let next = dates.suffix(remaining).first(where: { $0 >= today }) { .due(next) } else { .expected }
+        let status: StreamPlan.Status = if let next = unpaid.first {
+            next >= today ? .due(next) : .expected(next)
+        } else { .paid }
         return (item.kind, StreamPlan.Stream(
             id: "recurring-\(item.id)", name: item.name, systemImage: item.systemImage,
             colorName: item.kind == .payYourselfFirst ? "green" : "orange",
-            planned: paidTotal + Double(remaining) * item.amount, actual: paidTotal,
-            status: status, needsReview: item.needsReview
+            planned: actual + Double(remaining) * item.amount, actual: actual,
+            status: status, needsReview: item.needsReview, sourceID: item.id,
+            due: unpaid.first ?? dates.last, isMarkedPaid: covered > paid.count
         ))
     }
 
@@ -144,7 +158,8 @@ extension FinanceEngine {
                 StreamPlan.Stream(
                     id: "goal-\(goal.id)", name: goal.name, systemImage: goal.systemImage, colorName: goal.colorName,
                     planned: goal.contributionPerPaycheck * Double(paychecksPerMonth),
-                    actual: goal.isFunded(forPeriodStarting: currentPeriod.start) ? goal.contributionPerPaycheck : 0
+                    actual: goal.isFunded(forPeriodStarting: currentPeriod.start) ? goal.contributionPerPaycheck : 0,
+                    sourceID: goal.id
                 )
             }
         let streams = transfers + goalStreams
@@ -152,5 +167,19 @@ extension FinanceEngine {
         let target = monthlyIncome * min(max(schedule?.savingsRate ?? 0, 0), 1)
         guard target - claimed >= 1 else { return streams }
         return streams + [.init(id: "saving-open", name: "Not assigned yet", systemImage: "tray.fill", colorName: "blue", planned: target - claimed, actual: 0)]
+    }
+}
+
+extension RecurringItem {
+    /// Ticks off one due date for a bill paid where Budgy can't see it: cash, or a bank that isn't connected.
+    /// If the real charge turns up later it simply links to this bill, so nothing is counted twice.
+    func markPaid(due: Date) {
+        lastChargedDate = due
+        rollForward(past: due)
+    }
+
+    func undoMarkPaid(due: Date, now: Date = .now, calendar: Calendar = .current) {
+        lastChargedDate = (transactions ?? []).map(\.date).max()
+        if due >= calendar.startOfDay(for: now) { nextDueDate = due }
     }
 }

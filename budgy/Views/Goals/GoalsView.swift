@@ -385,7 +385,7 @@ private struct GoalAdjustSheet: View {
                     Section {
                         TextField("Amount", value: $amount, format: .currency(code: "USD"))
                             .keyboardType(.decimalPad)
-                            .font(.system(.largeTitle, design: .serif))
+                            .font(.display(.largeTitle))
                     } footer: {
                         Text(isWithdrawal
                              ? "Un-earmarks money from this goal. Nothing moves in your bank."

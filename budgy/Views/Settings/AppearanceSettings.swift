@@ -1,33 +1,6 @@
 import SwiftUI
 import UIKit
 
-/// A row of color circles for choosing the theme color.
-struct ThemeSwatches: View {
-    @Binding var selection: AppTheme
-
-    var body: some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 8), spacing: 10) {
-            ForEach(AppTheme.allCases) { theme in
-                Button {
-                    withAnimation(Motion.quick) { selection = theme }
-                } label: {
-                    Pebble(seed: theme.rawValue.stableHash)
-                        .fill(theme.color)
-                        .frame(width: 30, height: 30)
-                        .overlay {
-                            Pebble(seed: theme.rawValue.stableHash)
-                                .stroke(Color.ink.opacity(selection == theme ? 0.7 : 0), lineWidth: 2)
-                                .padding(-5)
-                        }
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(theme.title)
-                .accessibilityAddTraits(selection == theme ? .isSelected : [])
-            }
-        }
-    }
-}
-
 /// The Home Screen icons Budgy can switch between.
 enum AppIconOption: String, CaseIterable, Identifiable {
     case teal, midnight, sunset, ocean, mono

@@ -22,18 +22,16 @@ import UIKit
         Self.configureNavigationTitles()
     }
 
-    /// Navigation titles in New York, matching Budgy's serif display type and mineral ink.
+    /// Navigation titles are UIKit's, so they need Figtree set separately.
     private static func configureNavigationTitles() {
-        let ink = UIColor { $0.userInterfaceStyle == .dark ? UIColor(hex: 0xE6EEEA) : UIColor(hex: 0x13201C) }
-        func serif(_ style: UIFont.TextStyle, weight: UIFont.Weight) -> UIFont {
-            let base = UIFont.preferredFont(forTextStyle: style).fontDescriptor
-            let descriptor = (base.withDesign(.serif) ?? base)
-                .addingAttributes([.traits: [UIFontDescriptor.TraitKey.weight: weight]])
-            return UIFont(descriptor: descriptor, size: 0)
+        let ink = UIColor { $0.userInterfaceStyle == .dark ? UIColor(hex: 0xEDF3EF) : UIColor(hex: 0x15211C) }
+        func figtree(_ size: CGFloat, _ style: UIFont.TextStyle) -> UIFont {
+            let font = UIFont(name: "Figtree-Bold", size: size) ?? .systemFont(ofSize: size, weight: .bold)
+            return UIFontMetrics(forTextStyle: style).scaledFont(for: font)
         }
         let bar = UINavigationBar.appearance()
-        bar.largeTitleTextAttributes = [.font: serif(.largeTitle, weight: .semibold), .foregroundColor: ink]
-        bar.titleTextAttributes = [.font: serif(.headline, weight: .semibold), .foregroundColor: ink]
+        bar.largeTitleTextAttributes = [.font: figtree(32, .largeTitle), .foregroundColor: ink]
+        bar.titleTextAttributes = [.font: figtree(17, .headline), .foregroundColor: ink]
     }
 
     var body: some Scene {

@@ -349,7 +349,6 @@ private struct PreferencesSection: View {
     @AppStorage(SettingsKeys.usePrivateCloudCompute) private var usePCC = false
     @AppStorage("rothAnnualLimit") private var rothLimit: Double = 7_500
     @AppStorage(SettingsKeys.appearance) private var appearance: AppAppearance = .system
-    @AppStorage(SettingsKeys.themeColor) private var theme: AppTheme = .blue
 
     var body: some View {
         Section {
@@ -358,17 +357,6 @@ private struct PreferencesSection: View {
             } label: {
                 Label("Appearance", systemImage: "circle.lefthalf.filled")
             }
-            // Menu pickers cache their tint; rebuild when the theme changes.
-            .id(theme)
-            VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    Label("Theme Color", systemImage: "paintpalette.fill")
-                    Spacer()
-                    Text(theme.title).foregroundStyle(.secondary)
-                }
-                ThemeSwatches(selection: $theme)
-            }
-            .padding(.vertical, 4)
             NavigationLink {
                 AppIconPicker()
             } label: {

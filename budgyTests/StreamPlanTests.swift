@@ -56,7 +56,50 @@ struct StreamPlanTests {
         #expect(try bill("Phone").status == .paid)
         #expect(try bill("Phone").planned == 70, "What was really charged replaces the estimate")
         #expect(try bill("Electric").status == .due(day(12, 16)))
-        #expect(try bill("Water").status == .expected)
+        #expect(try bill("Water").status == .expected(day(12, 8)))
+    }
+
+    @Test("Ticking off a bill pays it once, even if the bank charge shows up later")
+    func markPaid() throws {
+        let data = try Fixture()
+        data.paySchedule()
+        let rent = data.bill("Rent", 1_350, due: day(12, 20))
+        rent.markPaid(due: day(12, 20))
+        #expect(rent.nextDueDate == day(1, 20, year: 2027))
+        let ticked = try #require(data.engine().streamPlan().bills.first)
+        #expect(ticked.status == .paid)
+        #expect(ticked.isMarkedPaid)
+        #expect(ticked.actual == 1_350)
+
+        data.charge("Rent", 1_350, day(12, 21), item: rent)
+        let matched = try #require(data.engine().streamPlan().bills.first)
+        #expect(!matched.isMarkedPaid)
+        #expect(matched.planned == 1_350)
+    }
+
+    @Test("Unticking a bill puts it back as it was")
+    func undoMarkPaid() throws {
+        let data = try Fixture()
+        data.paySchedule()
+        let rent = data.bill("Rent", 1_350, due: day(12, 20))
+        rent.markPaid(due: day(12, 20))
+        rent.undoMarkPaid(due: day(12, 20), now: data.now)
+        let bill = try #require(data.engine().streamPlan().bills.first)
+        #expect(rent.nextDueDate == day(12, 20))
+        #expect(bill.status == .due(day(12, 20)))
+        #expect(bill.actual == 0)
+    }
+
+    @Test("A bill whose day passed can still be ticked off")
+    func markOverdue() throws {
+        let data = try Fixture()
+        data.paySchedule()
+        // Housekeeping has already moved it on to January.
+        let water = data.bill("Water", 45, due: day(1, 8, year: 2027))
+        #expect(try data.engine().streamPlan().bills.first?.status == .expected(day(12, 8)))
+        water.markPaid(due: day(12, 8))
+        #expect(try data.engine().streamPlan().bills.first?.status == .paid)
+        #expect(water.nextDueDate == day(1, 8, year: 2027))
     }
 
     @Test("Bills known only by their group still land in Bills, once")

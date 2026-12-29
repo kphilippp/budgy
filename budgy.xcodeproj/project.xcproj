@@ -76,13 +76,14 @@
         "SWIFT_VERSION": "5.0",
         "TARGETED_DEVICE_FAMILY": "1",
       },
-    },
-    {
+    }, {
       "name": "budgyTests",
       "id": "000000000000000200000000",
       "product": "Products/budgyTests.xctest",
       "product-type": "bundle.unit-test",
-      "dependencies": [ "budgy" ],
+      "dependencies": [
+        "budgy",
+      ],
       "build-phases": [
         "compile-sources",
         "frameworks",

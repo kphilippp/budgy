@@ -31,7 +31,10 @@ struct StreamPagesTests {
         let plan = try data.engine().streamPlan()
         for group in plan.spending {
             let streams = BudgetStreams(plan: plan, selection: group.id, page: BudgetStreams.page(of: group.id, in: plan), isCurrentMonth: true)
-            #expect(streams.scene(width: 390).ribbons.contains { $0.id == group.id && $0.isSelected })
+            let ribbons = streams.scene(width: 390).ribbons
+            let open = try #require(ribbons.first { $0.id == group.id && $0.isSelected })
+            #expect(open.w1 > 250, "It takes nearly all the room")
+            #expect(ribbons.filter(\.showsLabel).map(\.id) == [group.id], "Only its words show")
         }
     }
 

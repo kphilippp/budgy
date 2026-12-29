@@ -76,7 +76,7 @@ final class MoveMenu {
         var groups: [Category]
         var hasMore: Bool
         var row: CGRect
-        var arc: MoveArc
+        var ring: MoveRing
         var showsDate: Bool
     }
 
@@ -101,13 +101,13 @@ final class MoveMenu {
         guard !groups.isEmpty else { return }
         let hasMore = groups.count < all.count { $0.id != transaction.category?.id }
         session = Session(transaction: transaction, groups: groups, hasMore: hasMore, row: row,
-                          arc: MoveArc(count: groups.count + (hasMore ? 1 : 0), row: row, touch: touch, bounds: bounds), showsDate: showsDate)
+                          ring: MoveRing(count: groups.count + (hasMore ? 1 : 0), row: row, touch: touch, bounds: bounds), showsDate: showsDate)
         target = nil
         move = nil
     }
 
     func drag(to finger: CGPoint) {
-        guard let next = session.map({ $0.arc.target(for: finger) }), next != target else { return }
+        guard let next = session.map({ $0.ring.target(for: finger) }), next != target else { return }
         target = next
     }
 
@@ -146,38 +146,38 @@ final class MoveMenu {
     }
 }
 
-/// Where each choice sits around the finger, and which one a drag points at.
-struct MoveArc {
+/// Where each choice sits: evenly around a circle centered on the finger. And which one a drag points at.
+struct MoveRing {
     static let size = 36.0, pickedSize = 46.0
-    private static let radius = 78.0, step = 31.0
+    private static let radius = 78.0
 
     private(set) var points: [CGPoint] = []
     private(set) var title: CGPoint
-    /// Where the choices fan out from.
-    private(set) var base: CGPoint
+    /// The middle of the circle, on the row unless that would run off the screen.
+    private(set) var center: CGPoint
     private var start: CGPoint
 
     init(count: Int, row: CGRect, touch: CGPoint, bounds: CGRect) {
         start = touch
-        let half = Self.radius + Self.pickedSize / 2 + 6
-        let x = min(max(touch.x, bounds.minX + half), max(bounds.maxX - half, bounds.minX + half))
-        let reach = Self.radius + Self.pickedSize / 2 + 40
-        // Below the row when there isn't room above it.
-        let isBelow = row.minY - reach < bounds.minY
-        base = CGPoint(x: x, y: isBelow ? row.maxY + 2 : row.minY - 2)
-        title = CGPoint(x: min(max(x, bounds.minX + 130), max(bounds.maxX - 130, bounds.minX + 130)),
-                        y: isBelow ? row.minY - 22 : base.y - Self.radius - Self.pickedSize / 2 - 20)
+        let half = Self.radius + Self.pickedSize / 2 + 6, titleRoom = 34.0
+        func fit(_ value: Double, _ low: Double, _ high: Double) -> Double { min(max(value, low), max(high, low)) }
+        // It may dip into the strip under the tab bar, which keeps it centered on the lowest rows.
+        center = CGPoint(x: fit(touch.x, bounds.minX + half, bounds.maxX - half),
+                         y: fit(row.midY, bounds.minY + half + titleRoom, bounds.maxY + 30 - half))
+        title = CGPoint(x: fit(center.x, bounds.minX + 130, bounds.maxX - 130), y: center.y - Self.radius - Self.pickedSize / 2 - 18)
+        // Four would put two of them right on the row, so they turn to sit in its corners.
+        let first = count == 4 ? -135.0 : -90
         for index in 0..<count {
-            let angle = (90 + (Double(count - 1) / 2 - Double(index)) * Self.step) * .pi / 180
-            points.append(CGPoint(x: x + Self.radius * cos(angle), y: base.y + Self.radius * sin(angle) * (isBelow ? 1 : -1)))
+            let angle = (first + 360 * Double(index) / Double(count)) * .pi / 180
+            points.append(CGPoint(x: center.x + Self.radius * cos(angle), y: center.y + Self.radius * sin(angle)))
         }
     }
 
-    /// The choice the finger is on, or else the one it's heading toward. Nil back where it started, or heading away.
+    /// The choice the finger is on, or else the one it's heading toward. Nil back where it started, or far outside.
     func target(for finger: CGPoint) -> Int? {
         func distance(_ a: CGPoint, _ b: CGPoint) -> Double { hypot(a.x - b.x, a.y - b.y) }
+        guard distance(start, finger) > 18, distance(center, finger) < 190 else { return nil }
         if let touching = points.indices.min(by: { distance(points[$0], finger) < distance(points[$1], finger) }), distance(points[touching], finger) < 26 { return touching }
-        guard distance(start, finger) > 18 else { return nil }
         let heading = atan2(finger.y - start.y, finger.x - start.x)
         func turn(_ index: Int) -> Double {
             let angle = atan2(points[index].y - start.y, points[index].x - start.x) - heading
@@ -305,7 +305,7 @@ private struct MoveFan: View {
     @State private var isOut = false
 
     var body: some View {
-        let arc = session.arc
+        let ring = session.ring
         GeometryReader { proxy in
             let origin = proxy.frame(in: .global).origin
             ZStack(alignment: .topLeading) {
@@ -316,9 +316,9 @@ private struct MoveFan: View {
                     .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(Color.hairline) }
                     .frame(width: session.row.width + 20)
                     .position(x: session.row.midX, y: session.row.minY + TransactionRow.height / 2)
-                ForEach(arc.points.indices, id: \.self) { index in
+                ForEach(ring.points.indices, id: \.self) { index in
                     choice(index)
-                        .position(isOut || reduceMotion ? arc.points[index] : arc.base)
+                        .position(isOut || reduceMotion ? ring.points[index] : ring.center)
                         .opacity(isOut ? 1 : 0)
                         .zIndex(index == target ? 1 : 0)
                         .animation(Motion.animation(Motion.quick, reduceMotion: reduceMotion).delay(reduceMotion ? 0 : Double(index) * 0.012), value: isOut)
@@ -327,8 +327,11 @@ private struct MoveFan: View {
                     .font(.headline)
                     .foregroundStyle(target == nil ? Color.inkSecondary : .ink)
                     .lineLimit(1)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 4)
+                    .background(Color.canvas, in: .capsule)
                     .frame(width: 250)
-                    .position(arc.title)
+                    .position(ring.title)
             }
             .offset(x: -origin.x, y: -origin.y)
         }
@@ -343,10 +346,10 @@ private struct MoveFan: View {
         return Image(systemName: group?.systemImage ?? "ellipsis")
             .font(.fixedFigtree(15, weight: .semibold))
             .foregroundStyle(.white)
-            .frame(width: MoveArc.size, height: MoveArc.size)
+            .frame(width: MoveRing.size, height: MoveRing.size)
             .background(group.map { .stream(named: $0.colorName) } ?? Color.streamMore, in: .circle)
             .overlay { Circle().strokeBorder(Color.ink, lineWidth: 1.5).padding(-3).opacity(isPicked ? 1 : 0) }
-            .scaleEffect(isPicked ? MoveArc.pickedSize / MoveArc.size : 1)
+            .scaleEffect(isPicked ? MoveRing.pickedSize / MoveRing.size : 1)
             .animation(Motion.quick, value: isPicked)
     }
 

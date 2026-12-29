@@ -53,8 +53,11 @@ struct BudgetStreams {
 
         let sizes = columns.map { max($0.planned, $0.actual) }
         let tops = StreamMath.proportional(sizes, start: left, width: width)
-        let landings = StreamMath.roomy(zip(columns, sizes).map { $0.id == selection ? $1 * 8 : $1 }, start: left, width: width, gap: 8,
-                                        minimum: selection == nil ? 58 : 48)
+        // The open group takes nearly all the room. The others stay as slivers, without words, until it closes.
+        let isOpen = columns.contains { $0.id == selection }
+        let landings = isOpen
+            ? StreamMath.roomy(columns.map { $0.id == selection ? 1 : 0 }, start: left, width: width, gap: 5, minimum: 10)
+            : StreamMath.roomy(sizes, start: left, width: width, gap: 8, minimum: 58)
         let ribbons = columns.enumerated().map { index, column in
             let remaining = column.planned - column.actual, isOver = remaining < -0.005
             let hasBudget = column.planned > 0
@@ -70,7 +73,8 @@ struct BudgetStreams {
                     : "\(column.name), \(column.actual.currencyWhole) spent, no budget",
                 isSelected: column.id == selection,
                 fill: hasBudget ? min(max(column.actual, 0) / column.planned, 1) : 1,
-                fitsTitle: true, labelsBelow: true, isValueNegative: isOver && hasBudget
+                fitsTitle: true, labelsBelow: true, isValueNegative: isOver && hasBudget,
+                showsLabel: !isOpen || column.id == selection, hasFixedValue: true
             )
         }
         return StreamScene(

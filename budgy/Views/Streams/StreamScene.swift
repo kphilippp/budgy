@@ -39,6 +39,10 @@ struct Ribbon: Identifiable, Equatable {
     /// Labels sit below the stream, on the page.
     var labelsBelow = false
     var isValueNegative = false
+    /// Off while another stream has the room.
+    var showsLabel = true
+    /// The amount stays one size however wide the stream gets.
+    var hasFixedValue = false
     /// A short amount on the stream itself, near its top.
     var topValue: String?
     /// What the stream pours into.

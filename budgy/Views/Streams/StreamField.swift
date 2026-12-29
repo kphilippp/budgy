@@ -20,6 +20,8 @@ struct StreamField: View {
     var landsOpening = false
     var scene: (_ width: Double) -> StreamScene
     var onTap: (Ribbon.ID) -> Void
+    /// A tap that misses every stream.
+    var onTapOutside: () -> Void = {}
 
     var body: some View {
         // Read here, not inside the reader: a change that lands mid-layout is lost in there, and the stream never starts.
@@ -50,7 +52,7 @@ struct StreamField: View {
             .contentShape(.rect)
             .onTapGesture { location in
                 // Splits sit in front of the streams they hang from.
-                if let hit = target.ribbons.last(where: { $0.contains(location) }) { onTap(hit.id) }
+                if let hit = target.ribbons.last(where: { $0.contains(location) }) { onTap(hit.id) } else { onTapOutside() }
             }
             .accessibilityChildren {
                 ForEach(target.ribbons.filter { !$0.accessibilityLabel.isEmpty }) { ribbon in
@@ -97,6 +99,8 @@ final class StreamSimulation {
         var color: SIMD4<Double>
         var poured = 0.0
         var pourSpeed = 0.0
+        /// How visible its words are, 0 to 1.
+        var label = 1.0
         var startsAt: Double
         var drainsFrom: Double?
         var order: Int
@@ -154,6 +158,7 @@ final class StreamSimulation {
                 // New streams pour in where they belong, after the old ones have begun to drain.
                 let delay = isFirst ? 0.1 : 0.13
                 var stream = Stream(target: ribbon, shape: goal, color: color, startsAt: time + delay + Double(newcomers) * 0.03, order: order)
+                stream.label = ribbon.showsLabel ? 1 : 0
                 if animated { stream.shape[8] = 0 } else { stream.poured = 1 }
                 newcomers += 1
                 streams[ribbon.id] = stream
@@ -171,6 +176,7 @@ final class StreamSimulation {
                     StreamMath.spring(&stream.shape[index], &stream.speed[index], to: goal[index], stiffness: ribbon.stiffness, dt: dt)
                 }
             }
+            stream.label += ((ribbon.showsLabel ? 1 : 0) - stream.label) * (1 - exp(-12 * dt))
             stream.color += (color - stream.color) * (1 - exp(-10 * dt))
             if time >= stream.startsAt {
                 StreamMath.spring(&stream.poured, &stream.pourSpeed, to: 1, stiffness: Self.stiffness, dt: dt)
@@ -247,7 +253,7 @@ final class StreamSimulation {
 
     /// Words appear once a stream has nearly landed, and go first when it leaves.
     private func labelOpacity(_ stream: Stream) -> Double {
-        StreamMath.smooth((stream.poured - 0.75) / 0.25) * (stream.drainsFrom.map { 1 - StreamMath.smooth((time - $0) / 0.12) } ?? 1)
+        stream.label * StreamMath.smooth((stream.poured - 0.75) / 0.25) * (stream.drainsFrom.map { 1 - StreamMath.smooth((time - $0) / 0.12) } ?? 1)
     }
 
     private func drawCaption(_ stream: Stream, in base: GraphicsContext) {
@@ -490,7 +496,7 @@ final class StreamSimulation {
 
         if let value = ribbon.value {
             // The amount grows with its stream. Scaling the drawing keeps the growth smooth.
-            let growth = StreamMath.smooth((width - 75) / 70)
+            let growth = ribbon.hasFixedValue ? 0.4 : StreamMath.smooth((width - 75) / 70)
             var figure = context
             figure.translateBy(x: center, y: ribbon.labelY - 5 - 4 * growth)
             let number = context.resolve(Text(value).font(.fixedFigtree(19, weight: .bold)).monospacedDigit().foregroundStyle(ribbon.isValueNegative ? .negative : ink))

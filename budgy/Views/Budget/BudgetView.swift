@@ -74,8 +74,10 @@ private struct BudgetPage: View {
             StreamHeader(title: streams.budgeted > 0 ? "Left to spend" : "Spent", amount: streams.budgeted > 0 ? streams.left : plan.spent) {
                 MonthStepper(name: month.name, offset: $offset)
             }
+            .contentShape(.rect)
+            .onTapGesture { close() }
         } stage: {
-            StreamField(height: BudgetStreams.height, scene: streams.scene) { tap($0) }
+            StreamField(height: BudgetStreams.height, scene: streams.scene, onTap: { tap($0, isOpen: open != nil) }, onTapOutside: close)
                 .sensoryFeedback(.selection, trigger: selection)
         } listHeader: {
             if let open {
@@ -113,9 +115,11 @@ private struct BudgetPage: View {
 
     // MARK: Opening a group
 
-    private func tap(_ id: Ribbon.ID) {
-        if id == BudgetStreams.moreID {
-            select(nil)
+    /// While a group is open, a tap anywhere on the streams closes it: the others have no names to choose by.
+    private func tap(_ id: Ribbon.ID, isOpen: Bool) {
+        if isOpen {
+            close()
+        } else if id == BudgetStreams.moreID {
             page += 1
         } else {
             open(id)
@@ -128,6 +132,10 @@ private struct BudgetPage: View {
         } else {
             select(id == selection ? nil : id)
         }
+    }
+
+    private func close() {
+        if selection != nil { select(nil) }
     }
 
     private func select(_ id: StreamPlan.Stream.ID?) {

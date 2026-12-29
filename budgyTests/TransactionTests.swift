@@ -112,21 +112,23 @@ struct TransactionTests {
     }
 
     @Test("Wherever you hold, every choice is on screen, clear of its neighbors, and can be pointed at",
-          arguments: [CGPoint(x: 12, y: 500), CGPoint(x: 200, y: 500), CGPoint(x: 396, y: 500), CGPoint(x: 200, y: 130)], [1, 3, 6])
+          arguments: [CGPoint(x: 12, y: 500), CGPoint(x: 200, y: 500), CGPoint(x: 396, y: 500), CGPoint(x: 200, y: 190), CGPoint(x: 200, y: 780), CGPoint(x: 396, y: 780)], [1, 3, 4, 6])
     func fan(touch: CGPoint, count: Int) {
         let screen = CGRect(x: 0, y: 60, width: 402, height: 780), row = CGRect(x: 24, y: touch.y - 20, width: 354, height: 40)
-        let arc = MoveArc(count: count, row: row, touch: touch, bounds: screen)
-        #expect(arc.target(for: touch) == nil)
-        for (index, point) in arc.points.enumerated() {
-            #expect(screen.insetBy(dx: 18, dy: 18).contains(point))
-            #expect(arc.target(for: point) == index)
+        let ring = MoveRing(count: count, row: row, touch: touch, bounds: screen)
+        #expect(ring.target(for: touch) == nil)
+        for (index, point) in ring.points.enumerated() {
+            #expect(CGRect(x: 0, y: 60, width: 402, height: 814).insetBy(dx: 18, dy: 18).contains(point))
+            #expect(ring.target(for: point) == index)
             // Part of the way there is enough, unless the finger is on another one by then.
             let partway = CGPoint(x: touch.x + (point.x - touch.x) * 0.5, y: touch.y + (point.y - touch.y) * 0.5)
-            let isOnAnother = arc.points.enumerated().contains { $0 != index && hypot($1.x - partway.x, $1.y - partway.y) < 26 }
-            #expect(isOnAnother || arc.target(for: partway) == index)
-            #expect(arc.title.y < point.y, "The name is always on top")
+            let isOnAnother = ring.points.enumerated().contains { $0 != index && hypot($1.x - partway.x, $1.y - partway.y) < 26 }
+            #expect(isOnAnother || ring.target(for: partway) == index)
+            #expect(ring.title.y < point.y, "The name is always on top")
         }
-        for (a, b) in zip(arc.points, arc.points.dropFirst()) { #expect(hypot(a.x - b.x, a.y - b.y) >= MoveArc.size) }
-        #expect(arc.target(for: CGPoint(x: touch.x, y: touch.y + (touch.y < 300 ? -80 : 80))) == nil, "Dragging away cancels")
+        for (a, b) in zip(ring.points, ring.points.dropFirst() + ring.points.prefix(count > 2 ? 1 : 0)) { #expect(hypot(a.x - b.x, a.y - b.y) >= MoveRing.size) }
+        let gaps = zip(ring.points, ring.points.dropFirst()).map { hypot($0.x - $1.x, $0.y - $1.y) }
+        #expect(gaps.allSatisfy { abs($0 - gaps[0]) < 0.001 }, "Evenly spread")
+        #expect(ring.target(for: CGPoint(x: ring.center.x, y: ring.center.y - 200)) == nil, "Far outside cancels")
     }
 }

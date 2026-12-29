@@ -33,8 +33,9 @@ struct StreamPagesTests {
             let streams = BudgetStreams(plan: plan, selection: group.id, page: BudgetStreams.page(of: group.id, in: plan), isCurrentMonth: true)
             let ribbons = streams.scene(width: 390).ribbons
             let open = try #require(ribbons.first { $0.id == group.id && $0.isSelected })
-            #expect(open.w1 > 250, "It takes nearly all the room")
-            #expect(ribbons.filter(\.showsLabel).map(\.id) == [group.id], "Only its words show")
+            #expect(abs(open.w1 - 171) < 0.001, "It takes half the room")
+            #expect(ribbons.allSatisfy { !$0.showsLabel && $0.w1 >= 24 }, "The list below names it")
+            #expect(abs((ribbons.last.map { $0.x1 + $0.w1 } ?? 0) - 366) < 0.001, "The rest fill what's left")
         }
     }
 

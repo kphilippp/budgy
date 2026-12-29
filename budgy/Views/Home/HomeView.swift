@@ -230,13 +230,13 @@ private struct TodayPage: View {
     private func spendingRow(_ stream: StreamPlan.Stream) -> StreamRow {
         let color = Color.stream(named: stream.colorName)
         guard let category = engine.categories.first(where: { $0.id == stream.sourceID }) else {
-            return StreamRow(id: stream.id, name: stream.name, detail: "Not in a group yet", value: stream.actual, fraction: 1, color: color, destination: .tab(.sort))
+            return StreamRow(id: stream.id, name: stream.name, detail: "Not in a group yet", value: stream.actual, icon: .init(stream.systemImage, colorName: stream.colorName), fraction: 1, color: color, destination: .tab(.sort))
         }
         let hasBudget = stream.planned > 0
         return StreamRow(
             id: stream.id, name: stream.name,
             detail: stream.actual < -0.5 ? "Money back" : !hasBudget ? "No budget" : stream.isOver ? "\((-stream.left).currencyWhole) over" : "\(stream.left.currencyWhole) left",
-            value: stream.actual,
+            value: stream.actual, icon: .init(stream.systemImage, colorName: stream.colorName),
             fraction: hasBudget ? stream.actual / stream.planned : 0, color: color,
             isOver: hasBudget && stream.isOver, destination: .group(category)
         )

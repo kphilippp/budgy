@@ -77,11 +77,11 @@ private struct BudgetPage: View {
             .contentShape(.rect)
             .onTapGesture { close() }
         } stage: {
-            StreamField(height: BudgetStreams.height, scene: streams.scene, onTap: { tap($0, isOpen: open != nil) }, onTapOutside: close)
+            StreamField(height: streams.height, scene: streams.scene, onTap: { tap($0, isOpen: open != nil) }, onTapOutside: close)
                 .sensoryFeedback(.selection, trigger: selection)
         } listHeader: {
             if let open {
-                StreamListHeader(title: open.name, detail: open.planned > 0 ? "\(open.actual.currencyWhole) of \(open.planned.currencyWhole)" : "\(open.actual.currencyWhole) spent",
+                StreamListHeader(title: open.name, detail: open.planned > 0 ? "\(abs(open.left).currencyWhole) \(open.isOver ? "over" : "left of") \(open.planned.currencyWhole)" : "\(open.actual.currencyWhole) spent",
                                  showsColumns: false, onBack: { select(nil) }) {
                     if let category = category(of: open) {
                         Button("Edit") { editing = category }
@@ -163,7 +163,7 @@ private struct BudgetPage: View {
             id: group.id, name: group.name,
             detail: group.id == BudgetStreams.unsortedID ? "Tap to sort" : month.offset > 0 ? "" : month.isCurrent ? BudgetStreams.paceText(group, pace: plan.pace)
                 : !hasBudget ? "No budget" : group.isOver ? "\((-group.left).currencyWhole) over" : "\(group.actual.currencyWhole) spent",
-            value: !hasBudget ? group.actual : max(group.left, 0),
+            value: !hasBudget ? group.actual : max(group.left, 0), icon: .init(group.systemImage, colorName: group.colorName),
             fraction: hasBudget ? group.actual / group.planned : 1,
             color: .stream(named: group.colorName),
             isOver: hasBudget && group.isOver, destination: .action { open(group.id) }

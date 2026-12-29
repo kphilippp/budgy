@@ -20,10 +20,22 @@ struct StreamRow: Identifiable {
         var toggle: (() -> Void)?
     }
 
+    struct Icon {
+        var systemImage: String
+        var color: Color
+
+        init(_ systemImage: String, colorName: String) {
+            self.systemImage = systemImage
+            color = BudgyColor.named(colorName)
+        }
+    }
+
     var id: String
     var name: String
     var detail: String
     var value: Double
+    /// A group's own icon, before its name.
+    var icon: Icon?
     /// Shown instead of the amount, for a date or a figure with cents.
     var valueText: String?
     /// A second line, when there's something to explain.
@@ -142,7 +154,7 @@ private struct StreamRowView: View {
                 VStack(alignment: .leading, spacing: 1) {
                     name
                     HStack(alignment: .firstTextBaseline) {
-                        value.font(.headline.weight(.bold))
+                        value
                         Spacer(minLength: 4)
                         detail.font(.footnote)
                     }
@@ -152,7 +164,7 @@ private struct StreamRowView: View {
                     name.layoutPriority(1)
                     Spacer(minLength: 0)
                     detail.font(.subheadline)
-                    value.font(.subheadline.weight(.bold)).frame(minWidth: 62, alignment: .trailing)
+                    value.frame(minWidth: 62, alignment: .trailing)
                 }
             }
             bar
@@ -169,8 +181,23 @@ private struct StreamRowView: View {
         .accessibilityElement(children: .combine)
     }
 
-    private var name: some View { Text(row.name).font(.subheadline.weight(.semibold)).lineLimit(typeSize.isAccessibilitySize ? 2 : 1) }
-    private var value: some View { Text(row.valueText ?? row.value.currencyWhole).monospacedDigit().lineLimit(1) }
+    private var name: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 7) {
+            if let icon = row.icon {
+                Image(systemName: icon.systemImage)
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(icon.color)
+                    .frame(width: typeSize.isAccessibilitySize ? 36 : 20)
+                    .accessibilityHidden(true)
+            }
+            Text(row.name)
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
+                .minimumScaleFactor(isTile ? 0.85 : 1)
+        }
+    }
+    /// The same size in one column or two.
+    private var value: some View { Text(row.valueText ?? row.value.currencyWhole).font(.subheadline.weight(.bold)).monospacedDigit().lineLimit(1) }
     private var detail: some View {
         Text(row.detail)
             .foregroundStyle(row.isOver ? Color.negative : .inkSecondary)

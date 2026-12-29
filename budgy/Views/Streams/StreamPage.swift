@@ -131,6 +131,7 @@ struct StreamListHeader<Accessory: View>: View {
         }
         .padding(.horizontal, 24)
         .frame(minHeight: 44)
+        .padding(.top, 12)
     }
 
     private var titleText: some View { Text(title).font(.headline.weight(.bold)).lineLimit(1) }

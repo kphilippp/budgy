@@ -65,9 +65,11 @@ private struct MonthsContent: View {
                 else if abs(change) < usual * 0.05 { detail = "as usual" }
                 else { detail = "\(abs(change).currencyWhole) \(change > 0 ? "more" : "less")"; isHigh = change > usual * 0.15 }
             }
+            let category = categories.first { $0.id == group.categoryID }
             return StreamRow(
-                id: group.id, name: group.name, detail: detail, value: amount, fraction: usual > 1 ? amount / usual / 1.6 : amount / max(month.total, 1),
-                color: .stream(named: group.colorName), isOver: isHigh, destination: categories.first { $0.id == group.categoryID }.map { .group($0) }
+                id: group.id, name: group.name, detail: detail, value: amount,
+                icon: .init(category?.systemImage ?? "ellipsis", colorName: group.colorName), fraction: usual > 1 ? amount / usual / 1.6 : amount / max(month.total, 1),
+                color: .stream(named: group.colorName), isOver: isHigh, destination: category.map { .group($0) }
             )
         }
     }

@@ -38,7 +38,25 @@ struct BudgetStreams {
     }
 
     private static let top = 28.0, bottom = 206.0
-    static let height = 254.0
+
+    /// The list below names the open group, so there's nothing under the streams until it closes.
+    var height: Double { selection == nil ? 254 : Self.bottom + 4 }
+
+    /// The open group gets about half the room, or more if it already had that. The others share the rest.
+    private static func landings(_ sizes: [Double], open: Int, start: Double, width: Double) -> [StreamMath.Span] {
+        guard sizes.count > 1 else { return StreamMath.proportional(sizes, start: start, width: width) }
+        let gap = 7.0, share = sizes[open] / max(sizes.reduce(0, +), 1)
+        let openWidth = width * max(0.5, min(share + 0.15, 0.8))
+        var others = sizes
+        others.remove(at: open)
+        var widths = StreamMath.roomy(others, start: 0, width: width - openWidth - gap, gap: gap, minimum: 24).map(\.width)
+        widths.insert(openWidth, at: open)
+        var x = start
+        return widths.map { width in
+            defer { x += width + gap }
+            return StreamMath.Span(start: x, width: width)
+        }
+    }
 
     func scene(width fullWidth: Double) -> StreamScene {
         let left = 24.0, width = fullWidth - 48
@@ -53,11 +71,9 @@ struct BudgetStreams {
 
         let sizes = columns.map { max($0.planned, $0.actual) }
         let tops = StreamMath.proportional(sizes, start: left, width: width)
-        // The open group takes nearly all the room. The others stay as slivers, without words, until it closes.
-        let isOpen = columns.contains { $0.id == selection }
-        let landings = isOpen
-            ? StreamMath.roomy(columns.map { $0.id == selection ? 1 : 0 }, start: left, width: width, gap: 5, minimum: 10)
-            : StreamMath.roomy(sizes, start: left, width: width, gap: 8, minimum: 58)
+        let open = columns.firstIndex { $0.id == selection }
+        let landings = open.map { Self.landings(sizes, open: $0, start: left, width: width) }
+            ?? StreamMath.roomy(sizes, start: left, width: width, gap: 8, minimum: 58)
         let ribbons = columns.enumerated().map { index, column in
             let remaining = column.planned - column.actual, isOver = remaining < -0.005
             let hasBudget = column.planned > 0
@@ -74,14 +90,14 @@ struct BudgetStreams {
                 isSelected: column.id == selection,
                 fill: hasBudget ? min(max(column.actual, 0) / column.planned, 1) : 1,
                 fitsTitle: true, labelsBelow: true, isValueNegative: isOver && hasBudget,
-                showsLabel: !isOpen || column.id == selection, hasFixedValue: true
+                showsLabel: open == nil, hasFixedValue: true
             )
         }
         return StreamScene(
             source: StreamSource(x: left, width: width, y: 0, height: Self.top,
                                  title: budgeted > 0 ? (isCurrentMonth ? "To spend this month" : "To spend") : "No budgets yet",
                                  value: budgeted > 0 ? budgeted.currencyWhole : ""),
-            ribbons: ribbons, height: Self.height,
+            ribbons: ribbons, height: height,
             pace: isCurrentMonth && budgeted > 0 ? .init(y: Self.top + (Self.bottom - Self.top) * plan.pace, label: "Even pace") : nil
         )
     }

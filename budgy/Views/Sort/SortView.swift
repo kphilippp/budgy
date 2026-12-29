@@ -208,7 +208,7 @@ private struct SortPage: View {
                 return StreamRow(
                     id: group.id.uuidString, name: group.name,
                     detail: budget <= 0 ? "" : spent > budget ? "\((spent - budget).currencyWhole) over" : "\((budget - spent).currencyWhole) left",
-                    value: max(spent, 0), fraction: budget > 0 ? spent / budget : 0, color: .stream(named: group.colorName),
+                    value: max(spent, 0), icon: .init(group.systemImage, colorName: group.colorName), fraction: budget > 0 ? spent / budget : 0, color: .stream(named: group.colorName),
                     isOver: budget > 0 && spent > budget, destination: .action { pick(group) }
                 )
             }, columns: true)

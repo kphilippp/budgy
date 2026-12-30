@@ -5,13 +5,15 @@ import SwiftData
 struct HomeView: View {
     @Environment(\.modelContext) private var context
     @State private var showAddTransaction = false
+    @Environment(Tour.self) private var tour
     @State private var paydayPaycheck: Transaction?
 
     var body: some View {
         NavigationStack {
             EngineReader { engine in
                 TodayPage(today: TodayData(engine: engine))
-                    .onChange(of: engine.savingsTransferDue?.paycheck.id, initial: true) { _, paycheckID in
+                    // Waits for the walkthrough, and looks again when it ends.
+                    .onChange(of: tour.isActive ? nil : engine.savingsTransferDue?.paycheck.id, initial: true) { _, paycheckID in
                         #if DEBUG
                         // `-BudgyNoPayday YES` keeps the payday flow closed for screenshots and design review.
                         if UserDefaults.standard.bool(forKey: "BudgyNoPayday") { return }
@@ -77,6 +79,7 @@ private struct TodayData {
     /// Bills Budgy found that nobody has confirmed yet.
     var found: Int
     var isSample: Bool
+    var cardPaid: CardPayment?
 
     init(engine: FinanceEngine) {
         self.engine = engine
@@ -96,6 +99,8 @@ private struct TodayData {
         goalsToFund = engine.unfundedGoalsThisPeriod
         found = engine.recurring.count { $0.isActive && $0.needsReview }
         isSample = engine.accounts.contains(where: \.isSample)
+        let recently = engine.calendar.date(byAdding: .day, value: -3, to: engine.calendar.startOfDay(for: engine.now)) ?? engine.now
+        cardPaid = engine.cardPayments.first { $0.date >= recently }
     }
 
     var facts: [Fact] {
@@ -135,8 +140,9 @@ private struct TodayPage: View {
         let streams = TodayStreams(plan: plan, selection: open, page: page)
 
         StreamPage(facts: today.facts) {
-            TodayHeader(monthly: today.monthly, plan: plan, schedule: engine.schedule)
+            TodayHeader(monthly: today.monthly, plan: plan, schedule: engine.schedule).tourSpot(.top)
             AttentionBar(today: today, shortfall: streams.shortfall)
+            if let payment = today.cardPaid { CardPaidNote(payment: payment) }
         } stage: {
             StreamField(height: streams.height, landsOpening: true, scene: streams.scene, onTap: { tap($0, streams: streams) })
                 .sensoryFeedback(.selection, trigger: selection)
@@ -303,6 +309,46 @@ private struct TodayHeader: View {
         .animation(Motion.gentle, value: monthly.left)
         .sheet(isPresented: $showBreakdown) {
             SafeToSpendBreakdownView(monthly: monthly, schedule: schedule)
+        }
+    }
+}
+
+/// Says why Safe to Spend didn't move when a card was paid. Stays a few days, or until it's closed.
+private struct CardPaidNote: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage(SettingsKeys.cardPaidSeen) private var seen = ""
+    var payment: CardPayment
+
+    /// The payment's own ID changes when it goes from pending to posted.
+    private var key: String { "\(payment.card.id)|\(payment.amount)|\(payment.date.formatted(.iso8601.year().month()))" }
+
+    var body: some View {
+        if seen != key {
+            HStack(alignment: .top, spacing: 10) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Card paid, \(payment.amount.currencyWhole)").font(.subheadline.weight(.semibold))
+                    Text("That money was already set aside, so Safe to Spend didn't change.").font(.footnote).foregroundStyle(.inkSecondary)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityElement(children: .combine)
+                Spacer(minLength: 0)
+                Button("Close", systemImage: "xmark") {
+                    withAnimation(Motion.animation(Motion.standard, reduceMotion: reduceMotion)) { seen = key }
+                }
+                .labelStyle(.iconOnly)
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.inkSecondary)
+                .frame(width: 44, height: 44)
+                .contentShape(.rect)
+                .padding(.trailing, -12)
+                .padding(.vertical, -4)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .background(Color.surface, in: .rect(cornerRadius: 12))
+            .padding(.horizontal, 20)
+            .padding(.top, 6)
+            .transition(.opacity)
         }
     }
 }

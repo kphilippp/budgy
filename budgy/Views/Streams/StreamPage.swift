@@ -32,17 +32,22 @@ struct StreamPage<Top: View, Stage: View, ListHeader: View, Content: View>: View
             ScrollView {
                 VStack(spacing: 0) {
                     if !pins { top }
-                    VStack(spacing: 0) { stage }.padding(.top, 10)
-                    listHeader
-                    list
-                    if !pins, !facts.isEmpty { FactStrip(facts: facts) }
+                    VStack(spacing: 0) { stage }.tourSpot(.stage).padding(.top, 10)
+                    VStack(spacing: 0) {
+                        listHeader
+                        list
+                    }
+                    .tourSpot(.list)
+                    if !pins, !facts.isEmpty { FactStrip(facts: facts).tourSpot(.facts) }
                 }
+                .id(Tour.Part.page)
             }
+            .followsTour()
             .refreshable { await sync.sync(context: context) }
             // Painted over rather than masked, so moving streams never have to be drawn twice.
             .overlay(alignment: .top) { fade(from: .top, to: .bottom, height: 10) }
             .overlay(alignment: .bottom) { if pins, !facts.isEmpty { fade(from: .bottom, to: .top, height: 28) } }
-            if pins, !facts.isEmpty { FactStrip(facts: facts) }
+            if pins, !facts.isEmpty { FactStrip(facts: facts).tourSpot(.facts) }
         }
     }
 

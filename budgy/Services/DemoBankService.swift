@@ -89,6 +89,14 @@ struct DemoBankService: BankDataSource {
     private static let savingsID = "demo-acct-savings"
     private static let cardID = "demo-acct-card"
 
+    /// `-BudgyCard YES` makes the card fuller, for design review.
+    private static var cardLimit: Double {
+        #if DEBUG
+        if UserDefaults.standard.bool(forKey: "BudgyCard") { return 1_500 }
+        #endif
+        return 5_000
+    }
+
     private static let formatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyy-MM-dd"
@@ -110,7 +118,7 @@ struct DemoBankService: BankDataSource {
                   current: 6_420.00, available: 6_420.00, limit: nil),
             .init(item_id: Self.cardItemID, institution_name: "Capital One (Demo)", account_id: Self.cardID,
                   name: "Quicksilver", official_name: nil, mask: "3319", type: "credit", subtype: "credit card",
-                  current: 612.45, available: 4_387.55, limit: 5_000),
+                  current: 612.45, available: Self.cardLimit - 612.45, limit: Self.cardLimit),
             .init(item_id: Self.investmentsItemID, institution_name: "Charles Schwab (Demo)", account_id: "demo-acct-roth",
                   name: "Roth IRA", official_name: nil, mask: "5560", type: "investment", subtype: "roth",
                   current: 9_842.55, available: nil, limit: nil),

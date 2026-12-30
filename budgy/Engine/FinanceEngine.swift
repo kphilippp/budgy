@@ -219,7 +219,8 @@ struct FinanceEngine {
             expectedIncome: basePaycheck * Double(futurePaydays.count),
             paydaysBeforeDate: futurePaydays.count,
             goalReserve: goalReserve,
-            checkingBuffer: max(schedule?.checkingBuffer ?? 500, 0)
+            // With nothing in Budgy yet, there's no checking to keep a cushion in.
+            checkingBuffer: accounts.isEmpty ? 0 : max(schedule?.checkingBuffer ?? 500, 0)
         )
     }
 

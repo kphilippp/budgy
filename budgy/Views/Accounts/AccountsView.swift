@@ -129,7 +129,7 @@ private struct AccountsPage: View {
             .padding(.horizontal, 8)
 
             if !data.leftOut.isEmpty { leftOut }
-            if !data.cardPlans.isEmpty { creditSection }
+            if !data.cardPlans.isEmpty { creditSection.tourSpot(.links) }
             if data.hasRoth { rothSection }
             if data.history.count > 1 { NetWorthSection(points: data.history) }
         }

@@ -177,3 +177,45 @@ struct CreditPlanTests {
         #expect(streams.scene(width: 390).ribbons.first?.fill == 0.45)
     }
 }
+
+@Suite("The walkthrough")
+struct TourTests {
+    @Test("Next, Back and Skip move through every stop, and cards are only mentioned with a card")
+    func moving() throws {
+        let tour = Tour()
+        #expect(tour.stop == nil)
+        tour.start(hasCard: false)
+        let count = tour.stops.count
+        #expect(!tour.stops.contains { $0.title.contains("credit") })
+        tour.back()
+        #expect(tour.index == 0)
+        for _ in 1..<count { tour.next() }
+        #expect(tour.isLast && tour.isActive)
+        tour.next()
+        #expect(tour.stop == nil)
+        tour.start(hasCard: true)
+        #expect(tour.index == 0 && tour.stops.count == count + 1)
+        tour.end()
+        #expect(!tour.isActive)
+    }
+
+    @Test("Lights the first part that's on the page, and a closed page can't clear the one under it")
+    func targets() throws {
+        let tour = Tour(), root = NSObject(), pushed = NSObject()
+        let list = Tour.Spot(tab: .goals, part: .list), frame = CGRect(x: 0, y: 100, width: 300, height: 200)
+        tour.report(CGRect(x: 0, y: 50, width: 300, height: 80), at: list, from: ObjectIdentifier(pushed))
+        tour.report(frame, at: list, from: ObjectIdentifier(root))
+        tour.report(nil, at: list, from: ObjectIdentifier(pushed))
+        tour.start(hasCard: false)
+        let goals = try #require(tour.stops.first { $0.tab == .goals })
+        #expect(goals.parts.first == .stage)
+        #expect(tour.target(of: goals)?.part == .list)
+        #expect(tour.target(of: goals)?.frame == frame)
+    }
+
+    @Test("With nothing connected, Safe to Spend is $0, not below it")
+    func empty() throws {
+        let data = try Fixture()
+        #expect(try data.engine().safeToSpend().amount == 0)
+    }
+}

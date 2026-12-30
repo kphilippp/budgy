@@ -35,7 +35,7 @@ enum StartOver {
         SyncService.detectRecurring(context: context)
 
         let defaults = UserDefaults.standard
-        for key in [SettingsKeys.faceIDEnabled, SettingsKeys.notificationsEnabled, SettingsKeys.rothLimit] + DebtTerms.keys {
+        for key in [SettingsKeys.faceIDEnabled, SettingsKeys.notificationsEnabled, SettingsKeys.rothLimit, SettingsKeys.cardPaidSeen] + DebtTerms.keys {
             defaults.removeObject(forKey: key)
         }
         // Also works out the paycheck again, as it does for someone new.

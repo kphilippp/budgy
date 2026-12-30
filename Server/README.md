@@ -97,3 +97,10 @@ Plaid. Look them up in the Plaid dashboard before linking them again.
 
 For a copy that lasts longer than 7 days, `npx wrangler d1 export budgy-prod --remote --output <file>`
 writes everything to a `.sql` file. It contains real financial data: keep it out of this repository.
+
+## Card dates (Plaid Liabilities)
+
+Statement and due dates come from `/liabilities/get`, at most once every 20 hours per bank with a credit card.
+Plaid bills this **monthly per bank from the first call**, until the bank is removed, so it's behind the
+`CARD_DETAILS` setting in `wrangler.toml`: `on` for dev, `off` for production. Check the price in the Plaid
+dashboard before turning it on. Banks connected earlier need one more sign-in (Credit page, "Get dates").

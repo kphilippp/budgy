@@ -107,6 +107,7 @@ private struct BudgetPage: View {
                     LinkRow(title: "Next 90 days", detail: "Every bill and paycheck coming, and your lowest point") { NextDaysView() }
                     LinkRow(title: "Bills and subscriptions", detail: "What repeats, what it costs, and what's due") { BillsPage() }
                 }
+                .tourSpot(.links)
             }
         }
         .sheet(item: $editing) { CategoryEditor(category: $0) }

@@ -435,6 +435,7 @@ final class SyncService {
     static func usePaycheck(_ source: PaySource, context: ModelContext) {
         let schedule = (try? context.fetch(FetchDescriptor<PaySchedule>()))?.first ?? {
             let new = PaySchedule(employerName: source.name, frequency: .biweekly, anchorPayDate: source.last, estimatedAmount: source.usual)
+            if UserDefaults.standard.bool(forKey: SettingsKeys.skippedSavings) { new.savingsRate = 0 }
             context.insert(new)
             return new
         }()

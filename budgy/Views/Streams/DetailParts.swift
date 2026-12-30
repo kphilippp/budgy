@@ -204,13 +204,17 @@ struct LedgerHeading: View {
     var title: String
     var trailing = ""
     var size: Font = .headline
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline) {
+        // Side by side, the largest text sizes break words in the middle.
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2)) : AnyLayout(HStackLayout(alignment: .firstTextBaseline))
+        layout {
             Text(title).font(size.weight(.bold)).accessibilityAddTraits(.isHeader)
-            Spacer()
-            Text(trailing).font(.subheadline).foregroundStyle(.inkSecondary).monospacedDigit()
+            if !typeSize.isAccessibilitySize { Spacer() }
+            if !trailing.isEmpty { Text(trailing).font(.subheadline).foregroundStyle(.inkSecondary).monospacedDigit() }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.top, 16)
         .padding(.bottom, 4)
     }

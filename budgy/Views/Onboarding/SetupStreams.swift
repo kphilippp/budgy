@@ -150,6 +150,43 @@ enum SetupStreams {
         )
     }
 
+    /// Before anything is kept: bills, and the rest still in one piece.
+    static func month(_ split: Split, _ space: StageSpace) -> StreamScene {
+        var scene = self.split(Split(income: split.income, bills: split.bills, rate: 0), title: "Each month", space)
+        let y = space.top + bar, parts = split.held >= 0.5 ? [split.held, split.left] : [split.left]
+        let tops = StreamMath.proportional(parts, start: space.left, width: space.inner)
+        let ends = StreamMath.roomy(parts, start: space.left, width: space.inner, gap: 8, minimum: 66)
+        scene.ribbons = scene.ribbons.filter { $0.id != saving && (parts.count == 2 || $0.id != bills) }.enumerated().map { index, ribbon in
+            var ribbon = ribbon
+            (ribbon.x0, ribbon.w0, ribbon.x1, ribbon.w1, ribbon.y0) = (tops[index].start, tops[index].width, ends[index].start, ends[index].width, y)
+            if ribbon.id == spending { ribbon.title = "To keep or spend" }
+            return ribbon
+        }
+        return scene
+    }
+
+    /// Checking, with what's owed on cards already out of it.
+    static func card(cash: Double, owed: Double, _ space: StageSpace) -> StreamScene {
+        let held = min(max(owed, 0), max(cash, 0)), y = space.top + bar
+        let bend = max(min(space.floor - 40, y + 230), y + 50)
+        let parts = [(bills, "For your cards", held, Color.streamBills), (spending, "Everything else", max(cash - held, 0), .streamSpending)].filter { $0.2 >= 0.5 }
+        let tops = StreamMath.proportional(parts.map(\.2), start: space.left, width: space.inner)
+        let ends = StreamMath.roomy(parts.map(\.2), start: space.left, width: space.inner, gap: 8, minimum: 104)
+        return StreamScene(
+            source: StreamSource(x: space.left, width: space.inner, y: space.top, height: bar, title: "In checking", value: cash.currencyWhole),
+            ribbons: parts.enumerated().map { index, part in
+                Ribbon(id: part.0, x0: tops[index].start, w0: tops[index].width, y0: y, x1: ends[index].start, w1: ends[index].width, y1: bend, tail: max(space.floor - bend, 40),
+                       color: part.3, title: part.1, value: part.2.currencyWhole, labelY: bend + 8, accessibilityLabel: "\(part.1), \(part.2.currencyWhole)")
+            },
+            height: space.bottom
+        )
+    }
+
+    /// How full each card is, with the line to stay under.
+    static func credit(_ plans: [CardPlan], _ space: StageSpace) -> StreamScene {
+        CreditStreams(plans: plans).scene(left: space.left, width: space.inner, top: space.top, bottom: max(min(space.floor - 44, space.top + 260), space.top + 90), height: space.bottom)
+    }
+
     /// The edge between spending and saving, where the grip sits.
     static func edge(_ split: Split, _ space: StageSpace) -> CGPoint {
         let share = split.kept / max(split.held + split.left + split.kept, 1)

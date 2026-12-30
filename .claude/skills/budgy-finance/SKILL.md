@@ -20,6 +20,8 @@ the well-established rules, and never guarantees outcomes.
 | Safe to Spend, budget month, pay-yourself-first reserve | `budgy/Engine/FinanceEngine.swift`, `BudgetMonth.swift` |
 | Credit, emergency fund, subscription insights | `budgy/Engine/MoneyHealth.swift` |
 | Recurring detection and price changes | `budgy/Engine/RecurringDetector.swift` |
+| What to pay on each card, and by when | `budgy/Engine/CreditPlan.swift` (page: `Views/Accounts/CreditView.swift`) |
+| Card payments on their way between accounts | `budgy/Engine/CardPayments.swift` |
 | Per-card utilization, statement/due dates | `Account` in `budgy/Models/Models.swift` |
 | Reminders (statement close, due date, renewals, payday) | `budgy/Services/NotificationService.swift` |
 | Which deposits are pay, and the usual check | `budgy/Engine/Paychecks.swift` |
@@ -80,6 +82,12 @@ Never move money. Every step is a suggestion with an "I moved it" confirmation.
 FICO 8 weights, for prioritizing: payment history 35%, amounts owed / utilization 30%,
 length of history 15%, credit mix 10%, new credit 10%. Budgy can influence the first two
 directly, so it focuses on them.
+
+**How Budgy does it:** `FinanceEngine.cardPlans` is the only place that decides what to pay. It counts likely
+spending before the statement closes, asks for payment 3 days early, puts the fullest card first, and never asks
+for more than bills, savings and the cushion leave. Paying a card never changes Safe to Spend: `cardReserve`
+takes off a payment that left checking but hasn't reached the card. The month's start day is pinned once setup
+ends, so paying on a different day can't move it.
 
 **Utilization rules (most commonly gotten wrong):**
 - **Per-card and overall both count.** One card at 90% hurts even if overall is 8%. Show both;

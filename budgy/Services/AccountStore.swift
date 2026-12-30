@@ -121,6 +121,7 @@ final class AccountStore {
     func restartOnboarding() {
         hasCompletedOnboarding = false
         UserDefaults.standard.set(false, forKey: Keys.onboarding)
+        UserDefaults.standard.removeObject(forKey: SettingsKeys.skippedSavings)
     }
 
     /// Signs out of this iPhone. Budgy's data stays on the phone for when you sign back in; if

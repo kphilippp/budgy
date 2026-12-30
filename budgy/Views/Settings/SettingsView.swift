@@ -19,6 +19,7 @@ struct SettingsView: View {
 
 private struct SettingsContent: View {
     @Environment(AccountStore.self) private var accounts
+    @Environment(\.dismiss) private var dismiss
     var engine: FinanceEngine
     var plan: StreamPlan
     @State private var isTestBuild = false
@@ -38,7 +39,7 @@ private struct SettingsContent: View {
             VStack(alignment: .leading, spacing: 0) {
                 MoneySettings(engine: engine)
                 PhoneSettings()
-                HelpLinks()
+                HelpLinks { dismiss() }
                 AccountSettings()
                 DataSection()
                 if isTestBuild { TestingSection() }
@@ -130,8 +131,21 @@ private struct PhoneSettings: View {
 }
 
 private struct HelpLinks: View {
+    @Environment(Tour.self) private var tour
+    @Query(filter: #Predicate<Account> { $0.kindRaw == "creditCard" }) private var cards: [Account]
+    var dismiss: () -> Void
+
     var body: some View {
         LedgerHeading(title: "Help")
+        ActionRow(title: "Show me around") {
+            // Settings has to be out of the way first.
+            let hasCard = cards.contains { !$0.isHidden }
+            dismiss()
+            Task {
+                try? await Task.sleep(for: .seconds(0.45))
+                tour.start(hasCard: hasCard)
+            }
+        }
         SettingLink(name: "How Budgy helps you save") { SavingsEducationScreen() }
         Link(destination: ServerConfig.baseURL.appending(path: "support")) { LedgerRow(name: "Help and support", showsChevron: true) }.buttonStyle(.pressable)
         Link(destination: ServerConfig.baseURL.appending(path: "privacy")) { LedgerRow(name: "Privacy policy", showsChevron: true, showsDivider: false) }.buttonStyle(.pressable)
@@ -320,8 +334,7 @@ private struct PayScheduleForm: View {
 
     @ViewBuilder private var month: some View {
         Section {
-            Picker("Starts on", selection: $schedule.budgetCycleDay) {
-                Text(engine.detectedBudgetCycleDay.map { "Auto (the \($0.ordinal))" } ?? "Auto").tag(0)
+            Picker("Starts on", selection: Binding(get: { engine.budgetCycleDay }, set: { schedule.budgetCycleDay = $0 })) {
                 ForEach(1...31, id: \.self) { Text("The \($0.ordinal)").tag($0) }
             }
             LabeledContent("This budget month") {
@@ -332,7 +345,7 @@ private struct PayScheduleForm: View {
         } header: {
             Text("Budget month")
         } footer: {
-            Text("Your budget month starts the day you pay your credit card off to $0. Auto uses the day your card payments usually go out.")
+            Text("Your month starts on this day until you change it, whatever day you pay your card. Many people pick the day they usually pay it off.")
         }
     }
 

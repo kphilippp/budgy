@@ -7,7 +7,6 @@ struct CreditStreams {
     static let moreID = "more"
     static let limit = 4
     static let height = 254.0
-    private static let top = 28.0, bottom = 206.0
 
     struct Card: Equatable {
         var id: String
@@ -30,8 +29,10 @@ struct CreditStreams {
         return limits > 0 ? cards.reduce(0) { $0 + $1.used * $1.limit } / limits : nil
     }
 
-    func scene(width fullWidth: Double) -> StreamScene {
-        let left = 24.0, width = fullWidth - 48
+    func scene(width: Double) -> StreamScene { scene(left: 24, width: width - 48, top: 0, bottom: 206, height: Self.height) }
+
+    func scene(left: Double, width: Double, top: Double, bottom: Double, height: Double) -> StreamScene {
+        let bar = 28.0, start = top + bar, bend = start + (bottom - start) * 0.44
         let (shown, rest) = StreamMath.page(cards, limit: Self.limit, page: page)
         var columns = shown
         if !rest.isEmpty {
@@ -41,20 +42,20 @@ struct CreditStreams {
         let tops = StreamMath.proportional(columns.map(\.limit), start: left, width: width)
         let landings = StreamMath.roomy(columns.map(\.limit), start: left, width: width, gap: 8, minimum: 70)
         return StreamScene(
-            source: StreamSource(x: left, width: width, y: 0, height: Self.top, title: "All limits", value: cards.reduce(0) { $0 + $1.limit }.currencyWhole),
+            source: StreamSource(x: left, width: width, y: top, height: bar, title: "All limits", value: cards.reduce(0) { $0 + $1.limit }.currencyWhole),
             ribbons: columns.enumerated().map { index, card in
                 let isOver = card.used >= 0.295
                 return Ribbon(
-                    id: card.id, x0: tops[index].start, w0: tops[index].width, y0: Self.top,
-                    x1: landings[index].start, w1: landings[index].width, y1: 106, tail: Self.bottom - 106,
+                    id: card.id, x0: tops[index].start, w0: tops[index].width, y0: start,
+                    x1: landings[index].start, w1: landings[index].width, y1: bend, tail: bottom - bend,
                     color: card.id == Self.moreID ? .streamMore : isOver ? .streamBills : .streamSpending,
-                    title: card.name, value: CardPlan.percent(card.used), labelY: 224,
+                    title: card.name, value: CardPlan.percent(card.used), labelY: bottom + 18,
                     accessibilityLabel: "\(card.name), \(CardPlan.percent(card.used)) of its limit used",
                     fill: min(max(card.used, 0), 1), fitsTitle: true, labelsBelow: true, isValueNegative: isOver, hasFixedValue: true
                 )
             },
-            height: Self.height,
-            pace: .init(y: Self.top + (Self.bottom - Self.top) * 0.3, label: "30%")
+            height: height,
+            pace: cards.isEmpty ? nil : .init(y: start + (bottom - start) * 0.3, label: "30%")
         )
     }
 }
@@ -87,7 +88,7 @@ private struct CreditContent: View {
         let streams = CreditStreams(plans: plans, page: page)
         StreamPage(facts: facts) {
             DetailHeader(
-                title: streams.overall.map { "\(CardPlan.percent($0)) used" } ?? "Credit",
+                title: streams.overall.map { "\(CardPlan.percent($0)) used" } ?? (plans.isEmpty ? "No cards yet" : "Your cards"),
                 detail: plans.count > 1 ? "across \(plans.count) cards" : "",
                 note: plans.isEmpty ? "" : "Banks report this once a month, when your statement closes. Lower is better, and under 30% is the goal."
             )

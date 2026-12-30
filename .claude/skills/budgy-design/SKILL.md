@@ -67,6 +67,8 @@ Platform: iOS 27.2+, SwiftUI. Check every screen in light **and** dark.
   purchase bending toward a group. Goals, monthly saving into tanks that fill (`tank`), with handles on
   the edges to move money between neighbors. Accounts, everything you have pouring into one bar, then
   into yours and owed.
+- **Walkthrough:** stops live in `Tour.stops` (`Views/Tour.swift`). Mark anything new it should light with `.tourSpot(_:)`,
+  and give a stop `emptyText` when its page can be empty.
 - **Flows (setup, payday):** one `StreamStage` for the whole flow, never a new field per step. Keep a
   stream's id when it means the same thing on the next step, so it bends instead of draining. White
   button on a stream, ink button on the page. Changing the logo means changing `BudgyMark` and both
@@ -194,8 +196,9 @@ xcrun simctl launch booted com.kevinphilip.budgy -BudgyDemo YES -BudgyNoPayday Y
 
 `-BudgyDemo YES` signs into the test account with the Demo Bank (first run only),
 `-BudgyNoPayday YES` keeps the payday flow closed, `-BudgyTab` is `home|budget|sort|goals|accounts`,
-`-appearance` is `dark|light`, `-hasCompletedOnboarding NO` shows onboarding.
-`-BudgyOpen bills|bill|found|transactions|purchase|group|months|days|debt|settings|ask|paycheck|colors` opens a screen
+`-appearance` is `dark|light`, `-hasCompletedOnboarding NO` shows onboarding (`-BudgyOnboardingStep card` opens one step),
+`-BudgyTour 0` starts the walkthrough at that stop, `-BudgyCard YES` fills in the demo card's dates and a payment.
+`-BudgyOpen bills|bill|found|transactions|purchase|group|months|days|debt|settings|ask|paycheck|colors|costs|credit` opens a screen
 directly, `-BudgyAsk "Can I spend $400?|What bills are due?"` asks each question in Ask Budgy,
 and `-BudgyGoals YES` adds two goals to an account with none.
 

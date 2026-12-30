@@ -2,8 +2,8 @@ import SwiftUI
 import SwiftData
 import AuthenticationServices
 
-/// First-run setup: welcome → Sign in with Apple → bank → which deposit is pay → how much → what you keep → reminders → your
-/// first Safe to Spend. One set of streams runs underneath and changes shape with every answer.
+/// First-run setup: welcome → Sign in with Apple → bank → which deposit is pay → how much → how a month works → what you keep →
+/// saving first → how cards count → their two dates → reminders → your first Safe to Spend. Skip opens the app from any step. One set of streams runs underneath and changes shape with every answer.
 /// Debug builds add a Testing menu in the top-right corner.
 struct OnboardingView: View {
     var body: some View {
@@ -35,6 +35,11 @@ private struct SetupData {
     var purchases: Int
     var safeToSpend: Double
     var safeUntil: Date
+    var cash: Double
+    /// Set aside for cards.
+    var owed: Double
+    /// The fullest first.
+    var cards: [CardPlan]
 
     init(engine: FinanceEngine) {
         schedule = engine.schedule
@@ -52,12 +57,16 @@ private struct SetupData {
         safeToSpend = safe.amount
         found = safe.foundReserve
         safeUntil = safe.untilDate
+        cash = safe.cash
+        owed = safe.cardOwed
+        cards = engine.cardPlans
     }
 }
 
 private struct SetupFlow: View {
     @Environment(AccountStore.self) private var accounts
     @Environment(SyncService.self) private var sync
+    @Environment(Tour.self) private var tour
     @Environment(\.modelContext) private var context
     @Environment(\.webAuthenticationSession) private var webAuthenticationSession
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -68,7 +77,7 @@ private struct SetupFlow: View {
     @AppStorage(SettingsKeys.notificationsEnabled) private var notifications = false
 
     enum Step: String, CaseIterable {
-        case welcome, account, bank, source, pay, keep, reminders, done
+        case welcome, account, bank, source, pay, month, keep, first, card, dates, reminders, done
         var number: Int { Self.allCases.firstIndex(of: self) ?? 0 }
     }
 
@@ -91,6 +100,10 @@ private struct SetupFlow: View {
     @State private var drag: Drag?
     @State private var isTypingPay = false
     @State private var typedPay: Double?
+    /// The card whose limit is being typed.
+    @State private var limitCard: Account?
+    @State private var typedLimit: Double?
+    @State private var hasChosenKeep = false
 
     @State private var shownAmount = 0.0
 
@@ -120,10 +133,15 @@ private struct SetupFlow: View {
             Button("Cancel", role: .cancel) {}
             Button("Set") { if let typedPay, typedPay > 0 { pay = typedPay } }
         }
+        .alert(limitCard.map { "\($0.name) limit" } ?? "", isPresented: Binding(get: { limitCard != nil }, set: { if !$0 { limitCard = nil } }), presenting: limitCard) { card in
+            TextField("Credit limit", value: $typedLimit, format: .number).keyboardType(.decimalPad)
+            Button("Cancel", role: .cancel) {}
+            Button("Set") { if let typedLimit, typedLimit > 0 { card.creditLimit = typedLimit; try? context.save() } }
+        }
         #if DEBUG
         // `-BudgyOnboardingStep keep` (any step name) opens that step, for design review.
         .onAppear {
-            if let name = UserDefaults.standard.string(forKey: "BudgyOnboardingStep"), let start = Step(rawValue: name) { step = start }
+            if let name = UserDefaults.standard.string(forKey: "BudgyOnboardingStep"), let start = Step(rawValue: name), start != .welcome { step = start; history = [.welcome] }
         }
         #endif
     }
@@ -139,8 +157,8 @@ private struct SetupFlow: View {
             .font(.headline)
             .frame(width: 44, height: 44)
             .contentShape(.rect)
-            .opacity(history.isEmpty || step == .done ? 0 : 1)
-            .disabled(history.isEmpty || step == .done)
+            .opacity(history.isEmpty ? 0 : 1)
+            .disabled(history.isEmpty)
             Capsule()
                 .fill(Color.hairline)
                 .frame(height: 4)
@@ -153,14 +171,31 @@ private struct SetupFlow: View {
                 .accessibilityElement()
                 .accessibilityLabel("Step \(step.number) of \(Step.done.number)")
                 .accessibilityHidden(step == .welcome)
-            #if DEBUG
-            TestingMenu(isWorking: connecting == .demo, skip: finish) { Task { await useLocalDemo() } }
-            #else
-            Color.clear.frame(width: 44, height: 44)
-            #endif
+            trailing
         }
         .padding(.horizontal, 10)
         .padding(.bottom, 8)
+    }
+
+    /// Skip, once there's an account to skip into. The last step's own button already opens the app.
+    @ViewBuilder private var trailing: some View {
+        switch step {
+        case .welcome, .account:
+            #if DEBUG
+            TestingMenu(isWorking: connecting == .demo, skip: { finish() }) { Task { await useLocalDemo() } }
+            #else
+            Color.clear.frame(width: 44, height: 44)
+            #endif
+        case .done: Color.clear.frame(width: 44, height: 44)
+        default:
+            Button("Skip", action: skip)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.inkSecondary)
+                .frame(minWidth: 52, minHeight: 44)
+                .contentShape(.rect)
+                .disabled(connecting != nil)
+                .accessibilityHint("Opens Budgy now. You can set the rest up later in Settings.")
+        }
     }
 
     // MARK: Words
@@ -192,7 +227,23 @@ private struct SetupFlow: View {
                 }
             }
         case .pay: payWords
+        case .month:
+            VStack(alignment: .leading, spacing: 14) {
+                StageTitle("How your month works")
+                promise("Your pay adds up", "\(checks == 1 ? "One paycheck" : "\(checks.formatted(.number)) paychecks") of \(data.basePaycheck.currencyWhole) \(checks == 1 ? "makes" : "make") a \(data.income.currencyWhole) month.")
+                promise("Bills come out", data.bills >= 0.5 ? "Budgy sees \(data.bills.currencyWhole) of them so far. Add any it missed on Today." : "Rent, phone, insurance. Add yours on Today, and that money is held back.")
+                promise("You pick what to keep", "That's next. Whatever is left is yours to spend.")
+            }
         case .keep: keepWords
+        case .first: firstWords
+        case .card:
+            VStack(alignment: .leading, spacing: 14) {
+                StageTitle("Your card is already counted")
+                promise("It counts when you buy", "Spend $60 on your card and Safe to Spend drops $60 that day, not when the bill comes.")
+                promise("Paying the card changes nothing", "That money was already set aside, so the due date doesn't have to match your payday.")
+                monthMenu
+            }
+        case .dates: datesWords
         case .reminders:
             VStack(alignment: .leading, spacing: 14) {
                 StageTitle("Two last things", detail: "Change either one later in Settings.")
@@ -289,16 +340,74 @@ private struct SetupFlow: View {
             if usesSteppers {
                 Stepper("Keep") { nudgeKeep(by: 0.01) } onDecrement: { nudgeKeep(by: -0.01) }
             }
-            Menu {
-                Picker("Budget month starts", selection: Binding(get: { data.schedule?.budgetCycleDay ?? 0 }, set: { data.schedule?.budgetCycleDay = $0 })) {
-                    Text("Let Budgy choose").tag(0)
-                    ForEach(1...31, id: \.self) { Text("The \(Self.ordinal($0))").tag($0) }
-                }
-            } label: {
-                MenuPill("Month starts on the \(Self.ordinal(data.cycleDay))")
-            }
-            .accessibilityHint("Most people pick the day they pay off their card")
         }
+    }
+
+    private var firstWords: some View {
+        let amount = data.basePaycheck * split.limited(split.rate)
+        return VStack(alignment: .leading, spacing: 14) {
+            StageTitle("Saving happens first")
+            if amount >= 1 {
+                promise("Each payday, move \(amount.currencyWhole)", "Budgy reminds you as soon as your paycheck lands.")
+                promise("You move it, at your bank", "Budgy only does the math. It never moves your money.")
+                promise("Then spend without guilt", "Savings are already out of Safe to Spend, so you can use all of it.")
+            } else {
+                promise("Nothing to move yet", "You chose to keep $0. Raise it whenever you're ready, in Settings under Help.")
+                promise("How it will work", "Each payday Budgy tells you how much to move to savings, before you spend. You move it at your bank.")
+            }
+        }
+    }
+
+    /// Settled here, then it stays put however the card gets paid.
+    private var monthMenu: some View {
+        Menu {
+            Picker("Budget month starts", selection: Binding(get: { data.cycleDay }, set: { data.schedule?.budgetCycleDay = $0; try? context.save() })) {
+                ForEach(1...31, id: \.self) { Text("The \($0.ordinal)").tag($0) }
+            }
+        } label: {
+            MenuPill("Month starts on the \(data.cycleDay.ordinal)")
+        }
+        .disabled(data.schedule == nil)
+        .opacity(data.schedule == nil ? 0 : 1)
+        .accessibilityHint("Most people pick the day they pay off their card")
+    }
+
+    private var datesWords: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            StageTitle("Two dates help your credit", detail: "Both are on your card's statement.")
+            promise("The day it closes", "What you owe that day is usually what credit bureaus see. Stay under 30% of your limit.")
+            promise("The day it's due", "Pay by then and there's no interest and no late mark.")
+            ForEach(data.cards.prefix(3)) { plan in
+                VStack(alignment: .leading, spacing: 6) {
+                    if data.cards.count > 1 { Text(plan.card.name).font(.subheadline.weight(.bold)).lineLimit(1) }
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 8) { cardMenus(plan.card) }
+                        VStack(alignment: .leading, spacing: 8) { cardMenus(plan.card) }
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func cardMenus(_ card: Account) -> some View {
+        dayMenu("Closes", day: Binding(get: { card.statementClosingDay }, set: { card.statementClosingDay = $0; try? context.save() }), card: card)
+        dayMenu("Due", day: Binding(get: { card.paymentDueDay }, set: { card.paymentDueDay = $0; try? context.save() }), card: card)
+        if card.creditLimit <= 0 {
+            Button { typedLimit = nil; limitCard = card } label: { MenuPill("Limit") }.accessibilityLabel("Set the limit on \(card.name)")
+        }
+    }
+
+    private func dayMenu(_ title: String, day: Binding<Int>, card: Account) -> some View {
+        Menu {
+            Picker(title, selection: day) {
+                Text("I'm not sure").tag(0)
+                ForEach(1...31, id: \.self) { Text("The \($0.ordinal)").tag($0) }
+            }
+        } label: {
+            MenuPill(day.wrappedValue == 0 ? "\(title) on…" : "\(title) the \(day.wrappedValue.ordinal)")
+        }
+        .fixedSize()
+        .accessibilityLabel("\(card.name) \(title.lowercased()) \(day.wrappedValue == 0 ? "day, not set" : "on the \(day.wrappedValue.ordinal)")")
     }
 
     private var rateText: String { split.limited(split.rate).formatted(.percent.precision(.fractionLength(0))) }
@@ -332,12 +441,6 @@ private struct SetupFlow: View {
         .onChange(of: data.safeToSpend) { _, amount in withAnimation(Motion.gentle) { shownAmount = amount } }
     }
 
-    private static func ordinal(_ day: Int) -> String {
-        let formatter = NumberFormatter()
-        formatter.numberStyle = .ordinal
-        return formatter.string(from: NSNumber(value: day)) ?? "\(day)"
-    }
-
     // MARK: Buttons
 
     @ViewBuilder private var controls: some View {
@@ -364,7 +467,7 @@ private struct SetupFlow: View {
                 .disabled(connecting != nil)
                 HStack(spacing: 0) {
                     Button(connecting == .demo ? "Loading…" : "Try sample data") { Task { await connectDemo() } }
-                    Button("Skip for now") { advance(to: .pay) }
+                    Button("Not now") { advance(to: .pay) }
                 }
                 .buttonStyle(StageLinkStyle())
                 .disabled(connecting != nil)
@@ -389,23 +492,32 @@ private struct SetupFlow: View {
             Button("None of these") { advance(to: .pay) }
                 .buttonStyle(StageLinkStyle(isOnStream: onStream))
         case .pay:
-            Button(payAmount > 0 ? "Continue" : "Skip for now") {
+            Button(payAmount > 0 ? "Continue" : "Not now") {
                 savePay()
                 // With no paycheck there's nothing to split yet.
-                advance(to: payAmount > 0 ? .keep : .reminders)
+                advance(to: payAmount > 0 ? .month : cardStep)
             }
             .buttonStyle(StageButtonStyle(isOnStream: onStream))
+        case .month:
+            Button("Continue") { advance(to: .keep) }.buttonStyle(StageButtonStyle())
         case .keep:
             Button("Continue") {
                 data.schedule?.savingsRate = split.limited(split.rate)
+                hasChosenKeep = true
                 try? context.save()
-                advance(to: .reminders)
+                advance(to: .first)
             }
             .buttonStyle(StageButtonStyle())
+        case .first:
+            Button("Continue") { advance(to: cardStep) }.buttonStyle(StageButtonStyle())
+        case .card:
+            Button("Continue") { advance(to: .dates) }.buttonStyle(StageButtonStyle())
+        case .dates:
+            Button("Continue") { advance(to: .reminders) }.buttonStyle(StageButtonStyle())
         case .reminders:
             Button("Continue") { advance(to: .done) }.buttonStyle(StageButtonStyle())
         case .done:
-            Button("Show me my month", action: finish).buttonStyle(StageButtonStyle())
+            Button("Show me my month") { finish(showsTour: true) }.buttonStyle(StageButtonStyle())
         }
     }
 
@@ -420,7 +532,11 @@ private struct SetupFlow: View {
         case .pay:
             SetupStreams.pay(position: drag?.value ?? payPosition, monthly: payAmount * Double(checks), checks: checks,
                              isSet: payAmount > 0, isHeld: drag != nil, space)
+        case .month: SetupStreams.month(split, space)
         case .keep: SetupStreams.split(split, isHeld: drag != nil, space)
+        case .first: SetupStreams.split(paydaySplit, title: "Each payday", space)
+        case .card: SetupStreams.card(cash: data.cash, owed: data.owed, space)
+        case .dates: SetupStreams.credit(data.cards, space)
         case .reminders, .done: SetupStreams.split(split, space)
         }
     }
@@ -475,6 +591,14 @@ private struct SetupFlow: View {
         SetupStreams.Split(income: data.income, bills: data.bills, rate: (step == .keep ? drag?.value : nil) ?? keepRate ?? data.schedule?.savingsRate ?? 0)
     }
 
+    /// The same split, for one paycheck.
+    private var paydaySplit: SetupStreams.Split {
+        SetupStreams.Split(income: data.basePaycheck, bills: data.bills / Double(max(checks, 1)), rate: split.limited(split.rate))
+    }
+
+    /// Cards are only explained to someone who has one connected.
+    private var cardStep: Step { data.cards.isEmpty ? .reminders : .card }
+
     private func nudgePay(by amount: Double) {
         withAnimation(Motion.quick) { pay = SetupStreams.pay(at: payPosition + amount) }
     }
@@ -509,7 +633,7 @@ private struct SetupFlow: View {
 
     private func advance(to next: Step) {
         // Signing in can't be undone with Back.
-        history = step == .account || step == .welcome && next == .bank ? [] : history + [step]
+        history = step == .account ? [.welcome] : history + [step]
         show(next, isForward: true)
     }
 
@@ -520,9 +644,22 @@ private struct SetupFlow: View {
         withAnimation(Motion.animation(Motion.standard, reduceMotion: reduceMotion)) { step = next }
     }
 
-    private func finish() {
+    /// Opens the app with Budgy's best guesses. Nothing is set aside for savings until it's asked for.
+    private func skip() {
+        if pay != nil { savePay() }
+        if !hasChosenKeep {
+            UserDefaults.standard.set(true, forKey: SettingsKeys.skippedSavings)
+            data.schedule?.savingsRate = 0
+        }
+        finish()
+    }
+
+    private func finish(showsTour: Bool = false) {
         SampleData.ensureDefaultCategories(context: context)
         SyncService.performHousekeeping(context: context)
+        SyncService.pinMonthStart(engine: .fetch(from: context), context: context)
+        // Before the app appears, so a new paycheck waits for the walkthrough.
+        if showsTour { tour.start(hasCard: !data.cards.isEmpty) }
         withAnimation(Motion.gentle) { accounts.completeOnboarding() }
     }
 
@@ -563,16 +700,17 @@ private struct MenuPill: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            Text(text).lineLimit(1)
+            Text(text).multilineTextAlignment(.leading)
             Image(systemName: "chevron.up.chevron.down").imageScale(.small).foregroundStyle(.inkSecondary)
         }
         .font(.subheadline.weight(.semibold))
         .foregroundStyle(.ink)
         .padding(.horizontal, 12)
+        .padding(.vertical, 4)
         .frame(minHeight: 36)
-        .background(Color.surface, in: .capsule)
-        .overlay { Capsule().strokeBorder(Color.hairline) }
-        .contentShape(.capsule)
+        .background(Color.surface, in: .rect(cornerRadius: 18))
+        .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(Color.hairline) }
+        .contentShape(.rect(cornerRadius: 18))
     }
 }
 

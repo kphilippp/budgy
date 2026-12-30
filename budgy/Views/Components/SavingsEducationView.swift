@@ -139,7 +139,7 @@ private struct SavingsRatePage: View {
                 LedgerHeading(title: "What happens to each paycheck")
                 LedgerRow(name: "1. Savings leave first", note: "Before you see a number to spend, so saving never depends on what's left over.")
                 LedgerRow(name: "2. Bills are held back", note: "Everything due before the month ends, including bills Budgy found.")
-                LedgerRow(name: "3. Cards count as spent", note: "What you owe comes out right away, so the balance can always be paid in full.")
+                LedgerRow(name: "3. Cards count as spent", note: "What you owe comes out right away. Paying the card later changes nothing, so its due date doesn't have to match your payday.")
                 LedgerRow(name: "4. The rest is Safe to Spend", note: "Overtime and bonuses aren't counted until they arrive. Budgy never moves money itself.", showsDivider: false)
             }
             .padding(.horizontal, 8)

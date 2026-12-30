@@ -47,6 +47,7 @@ struct RootView: View {
     @Query(filter: #Predicate<Transaction> { $0.needsCategoryReview }) private var unsorted: [Transaction]
     @State private var navigation = AppNavigation()
     @State private var opening = Opening()
+    @State private var tour = Tour()
     @State private var isKeyboardUp = false
     #if DEBUG
     @State private var screen: ReviewScreen?
@@ -68,6 +69,7 @@ struct RootView: View {
                         Tab(value: tab) {
                             page(for: tab)
                                 .id(navigation.restarts[tab, default: 0])
+                                .environment(\.tourTab, tab)
                                 .toolbarVisibility(.hidden, for: .tabBar)
                         }
                     }
@@ -81,6 +83,7 @@ struct RootView: View {
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in isKeyboardUp = true }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in isKeyboardUp = false }
             .environment(navigation)
+            .overlay { if tour.isActive, opening.isDone { TourOverlay(tour: tour, navigation: navigation).transition(.opacity) } }
             // Finishing onboarding: the app settles in underneath as the flow fades away.
             .transition(reduceMotion ? .opacity : .scale(scale: 0.96).combined(with: .opacity))
             }
@@ -95,6 +98,7 @@ struct RootView: View {
             }
         }
         .environment(opening)
+        .environment(tour)
         .movesTransactions()
         .animation(Motion.gentle, value: lock.isUnlocked)
         .animation(Motion.gentle, value: accounts.hasCompletedOnboarding)
@@ -121,9 +125,23 @@ struct RootView: View {
                 context.insert(Goal(name: "Italy in May", systemImage: "airplane", colorName: "blue", targetAmount: 2_400, contributionPerPaycheck: 200))
                 context.insert(Goal(name: "New laptop", systemImage: "laptopcomputer", colorName: "orange", targetAmount: 1_500, contributionPerPaycheck: 100))
             }
+            // `-BudgyCard YES` makes the demo card 41% full, with dates and a payment made yesterday.
+            if UserDefaults.standard.bool(forKey: "BudgyCard"), let all = try? context.fetch(FetchDescriptor<Account>()),
+               let card = all.first(where: { $0.kind == .creditCard }), let checking = all.first(where: { $0.kind == .checking }), card.statementClosingDay == 0 {
+                func day(_ offset: Int) -> Date { Calendar.current.date(byAdding: .day, value: offset, to: Calendar.current.startOfDay(for: .now)) ?? .now }
+                card.statementClosingDay = Calendar.current.component(.day, from: day(8))
+                card.paymentDueDay = Calendar.current.component(.day, from: day(3))
+                for (account, amount) in [(checking, 120.0), (card, -120.0)] {
+                    let payment = Transaction(name: "CAPITAL ONE MOBILE PMT", merchant: "Capital One", amount: amount, date: day(-1), kind: .creditCardPayment)
+                    context.insert(payment)
+                    payment.account = account
+                }
+            }
+            // `-BudgyTour 0` starts the walkthrough at that stop.
+            if UserDefaults.standard.object(forKey: "BudgyTour") != nil { tour.start(hasCard: true, at: UserDefaults.standard.integer(forKey: "BudgyTour")) }
             if let raw = UserDefaults.standard.string(forKey: "BudgyOpen") { screen = ReviewScreen(rawValue: raw) }
         }
-        .fullScreenCover(item: $screen) { $0.page.movesTransactions().environment(navigation).environment(opening).font(.body).foregroundStyle(.ink).tint(.streamSpending).preferredColorScheme(appearance.colorScheme) }
+        .fullScreenCover(item: $screen) { $0.page.movesTransactions().environment(navigation).environment(opening).environment(tour).font(.body).foregroundStyle(.ink).tint(.streamSpending).preferredColorScheme(appearance.colorScheme) }
         #endif
     }
 

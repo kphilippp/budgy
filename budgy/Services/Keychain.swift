@@ -45,4 +45,6 @@ enum SettingsKeys {
     static let onboarded = "hasCompletedOnboarding"
     /// The last card payment whose note was closed on Today.
     static let cardPaidSeen = "cardPaidSeen"
+    /// Setup was skipped before choosing what to keep, so a paycheck found later starts at nothing.
+    static let skippedSavings = "skippedSavings"
 }

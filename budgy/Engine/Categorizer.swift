@@ -60,6 +60,12 @@ struct Categorizer {
     private static let storeCategories = ["FOOD_AND_DRINK", "TRANSPORTATION", "RENT_AND_UTILITIES", "ENTERTAINMENT", "GENERAL_MERCHANDISE",
                                           "HOME_IMPROVEMENT", "PERSONAL_CARE", "MEDICAL", "TRAVEL", "GENERAL_SERVICES"]
 
+    /// Plaid's broad category, read from the start of its detailed one ("FOOD_AND_DRINK_COFFEE").
+    static func primary(of detailed: String) -> String {
+        let others = ["INCOME", "TRANSFER_IN", "TRANSFER_OUT", "LOAN_PAYMENTS", "BANK_FEES", "GOVERNMENT_AND_NON_PROFIT"]
+        return (storeCategories + others).first(where: detailed.hasPrefix) ?? ""
+    }
+
     /// Money put on a card is either you paying it off or a store giving some back.
     private static func isStoreRefund(plaidCategory: String, text: String) -> Bool {
         if text.contains("payment") || text.contains("autopay") || text.contains("thank you") { return false }

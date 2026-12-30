@@ -117,6 +117,12 @@ final class AccountStore {
         UserDefaults.standard.set(true, forKey: Keys.onboarding)
     }
 
+    /// Shows setup again, still signed in.
+    func restartOnboarding() {
+        hasCompletedOnboarding = false
+        UserDefaults.standard.set(false, forKey: Keys.onboarding)
+    }
+
     /// Signs out of this iPhone. Budgy's data stays on the phone for when you sign back in; if
     /// someone else signs in instead, it's erased first.
     func signOut() async {

@@ -41,4 +41,5 @@ enum SettingsKeys {
     static let demoBankEnabled = "demoBankEnabled"
     static let appearance = "appearance"
     static let colorStyle = "colorStyle"
+    static let rothLimit = "rothAnnualLimit"
 }

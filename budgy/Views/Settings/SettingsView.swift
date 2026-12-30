@@ -21,6 +21,7 @@ private struct SettingsContent: View {
     @Environment(AccountStore.self) private var accounts
     var engine: FinanceEngine
     var plan: StreamPlan
+    @State private var isTestBuild = false
 
     var body: some View {
         StreamPage {
@@ -40,6 +41,7 @@ private struct SettingsContent: View {
                 HelpLinks()
                 AccountSettings()
                 DataSection()
+                if isTestBuild { TestingSection() }
                 #if DEBUG
                 DeveloperSection()
                 #endif
@@ -50,6 +52,7 @@ private struct SettingsContent: View {
             }
             .padding(.horizontal, 8)
         }
+        .task { isTestBuild = await TestBuild.check() }
     }
 
     private func scene(width fullWidth: Double) -> StreamScene {
@@ -81,7 +84,7 @@ private struct SettingLink<Destination: View>: View {
 
 private struct MoneySettings: View {
     @Query private var connections: [PlaidItem]
-    @AppStorage("rothAnnualLimit") private var rothLimit: Double = 7_500
+    @AppStorage(SettingsKeys.rothLimit) private var rothLimit: Double = 7_500
     var engine: FinanceEngine
 
     var body: some View {
@@ -509,6 +512,34 @@ private struct DataSection: View {
                 SyncService.performHousekeeping(context: context)
             }
         }
+    }
+}
+
+// MARK: - Testing
+
+/// Only in TestFlight and Xcode builds.
+private struct TestingSection: View {
+    @Environment(AccountStore.self) private var accounts
+    @Environment(SyncService.self) private var sync
+    @Environment(\.modelContext) private var context
+    @State private var confirmStartOver = false
+
+    var body: some View {
+        LedgerHeading(title: "Testing")
+        SettingLink(name: "Costs and pricing", value: "\(RunningCosts.apple.currency) a month") { RunningCostsView() }
+        ActionRow(title: sync.isSyncing ? "Start over (updating first…)" : "Start over", color: .negative, showsDivider: false) { confirmStartOver = true }
+            .disabled(sync.isSyncing)
+            .confirmationDialog("Erase your budget and start over?", isPresented: $confirmStartOver, titleVisibility: .visible) {
+                Button("Erase and start over", role: .destructive, action: startOver)
+            } message: {
+                Text("This erases your groups, budgets, bills, goals, paycheck, how you sorted purchases, and anything you added by hand. Your banks stay connected, so setup won't use up a Plaid connection. It can't be undone.")
+            }
+    }
+
+    private func startOver() {
+        let context = context
+        // Setup covers the app first, so no open page is left showing something that's gone.
+        withAnimation(Motion.gentle, completionCriteria: .removed) { accounts.restartOnboarding() } completion: { StartOver.run(context: context) }
     }
 }
 

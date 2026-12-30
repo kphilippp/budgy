@@ -98,6 +98,8 @@ nonisolated struct DebtTerms: Codable, Equatable {
 
     private static let key = "debtPlanner.terms"
     static let extraKey = "debtPlanner.extraMonthly"
+    /// Everything the debt planner remembers.
+    static let keys = [key, extraKey, "debtPlanner.order"]
 
     static func saved() -> [String: DebtTerms] {
         guard let data = UserDefaults.standard.data(forKey: key) else { return [:] }

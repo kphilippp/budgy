@@ -6,7 +6,7 @@ struct AdvisorView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var context
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @AppStorage("rothAnnualLimit") private var rothLimit: Double = 7_500
+    @AppStorage(SettingsKeys.rothLimit) private var rothLimit: Double = 7_500
     @State private var advisor = AdvisorService()
     @State private var draft = ""
     @FocusState private var isTyping: Bool

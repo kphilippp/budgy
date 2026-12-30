@@ -85,7 +85,7 @@ private struct AccountsPage: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(SyncService.self) private var sync
     @AppStorage("streamColumns") private var columns = false
-    @AppStorage("rothAnnualLimit") private var rothLimit: Double = 7_500
+    @AppStorage(SettingsKeys.rothLimit) private var rothLimit: Double = 7_500
     var data: AccountsData
     var addAccount: () -> Void
 

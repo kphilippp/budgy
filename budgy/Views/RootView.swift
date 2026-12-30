@@ -140,7 +140,7 @@ struct RootView: View {
 
 #if DEBUG
 private enum ReviewScreen: String, Identifiable {
-    case bills, bill, found, transactions, purchase, group, months, days, debt, settings, ask, paycheck, colors
+    case bills, bill, found, transactions, purchase, group, months, days, debt, settings, ask, paycheck, colors, costs
     var id: String { rawValue }
 
     @ViewBuilder var page: some View {
@@ -162,6 +162,7 @@ private enum ReviewScreen: String, Identifiable {
         case .days: NextDaysView()
         case .paycheck: PaycheckPicker()
         case .colors: ColorStylePicker()
+        case .costs: RunningCostsView()
         case .debt: DebtPayoffView(cards: engine.includedAccounts.filter { $0.kind == .creditCard })
         default: BillsPage()
         }

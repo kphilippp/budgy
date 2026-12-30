@@ -217,6 +217,94 @@ describe("linking banks", () => {
   });
 });
 
+describe("card statement and due dates", () => {
+  const card = plaidAccount("pa-card", { type: "credit", subtype: "credit card", current: 900, limit: 2000 });
+  const noTransactions = () => ({ added: [], modified: [], removed: [], next_cursor: "c1", has_more: false });
+  const dates = (overrides = {}) => ({
+    liabilities: { credit: [{ account_id: "pa-card", last_statement_issue_date: "2026-11-12", last_statement_balance: 640.5, next_payment_due_date: "2026-12-07", ...overrides }] },
+  });
+  const turnOn = () => testEnv.DB.prepare("UPDATE plaid_items SET card_details = 'on', needs_sync = 1, card_details_at = NULL").run();
+  const asked = (calls: { url: string }[]) => calls.filter((c) => c.url.endsWith("/liabilities/get")).length;
+  const refreshWith = (user: TestUser, overrides: Partial<typeof testEnv>) => callJson("/sync/plaid", { token: user.token, body: {} }, overrides);
+
+  it("never asks Plaid while switched off, even for a bank that was turned on", async () => {
+    const user = await createUser();
+    await seedItem(user.id, "item-1");
+    await turnOn();
+    const calls = mockFetch({ "/accounts/get": () => ({ accounts: [card] }), "/transactions/sync": noTransactions });
+    await refreshWith(user, { CARD_DETAILS: "off" });
+    expect(asked(calls)).toBe(0);
+    const link = await callJson("/link/create", { token: user.token, body: { kind: "card_details", item_id: "item-1" } }, { CARD_DETAILS: "off" });
+    expect(link.status).toBe(400);
+  });
+
+  it("only offers them for a bank with a credit card, without asking Plaid", async () => {
+    const user = await createUser();
+    await seedItem(user.id, "item-1");
+    await seedItem(user.id, "item-2");
+    const calls = mockFetch({
+      "/accounts/get": (body) => ({ accounts: [body.access_token.endsWith("item-1") ? card : plaidAccount("pa-check")] }),
+      "/transactions/sync": noTransactions,
+    });
+    await refreshWith(user, { CARD_DETAILS: "on" });
+    expect((await item("item-1"))!.card_details).toBe("available");
+    expect((await item("item-2"))!.card_details).toBe("");
+    expect(asked(calls)).toBe(0);
+  });
+
+  it("saves the dates once a day and keeps what it knows when the bank leaves one out", async () => {
+    const user = await createUser();
+    await seedItem(user.id, "item-1");
+    await turnOn();
+    let next = dates();
+    const calls = mockFetch({ "/accounts/get": () => ({ accounts: [card] }), "/transactions/sync": noTransactions, "/liabilities/get": () => next });
+    await refreshWith(user, { CARD_DETAILS: "on" });
+    const expected = { statement_closing_day: 12, payment_due_day: 7, statement_balance: 640.5, credit_limit: 2000 };
+    expect((await pullAll(user)).accounts[0]).toMatchObject(expected);
+
+    await testEnv.DB.prepare("UPDATE plaid_items SET needs_sync = 1").run();
+    await refreshWith(user, { CARD_DETAILS: "on" });
+    expect(asked(calls)).toBe(1);
+
+    next = dates({ next_payment_due_date: null, last_statement_balance: null, last_statement_issue_date: "2026-12-13" });
+    await turnOn();
+    await refreshWith(user, { CARD_DETAILS: "on" });
+    expect((await pullAll(user)).accounts[0]).toMatchObject({ ...expected, statement_closing_day: 13 });
+  });
+
+  it("keeps syncing when the bank can't send dates", async () => {
+    for (const [code, status] of [["NO_LIABILITY_ACCOUNTS", "unsupported"], ["ADDITIONAL_CONSENT_REQUIRED", "available"], ["PRODUCT_NOT_READY", "on"]]) {
+      const user = await createUser();
+      await seedItem(user.id, `item-${code}`);
+      await turnOn();
+      mockFetch({ "/accounts/get": () => ({ accounts: [card] }), "/transactions/sync": noTransactions, "/liabilities/get": () => plaidError(code) });
+      await refreshWith(user, { CARD_DETAILS: "on" });
+      expect(await item(`item-${code}`), code).toMatchObject({ card_details: status, last_error: "", needs_sync: 0 });
+      expect((await pullAll(user)).accounts[0].balance).toBe(900);
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("asks an existing bank for consent without adding a product", async () => {
+    const user = await createUser();
+    await seedItem(user.id, "item-1");
+    const calls = mockFetch({
+      "/link/token/create": () => ({ link_token: "link-2", hosted_link_url: "https://hosted.plaid.test/2", expiration: "2026-11-14T00:00:00Z" }),
+      "/link/token/get": () => ({ link_sessions: [{ finished_at: "2026-11-13T00:00:00Z" }] }),
+      "/accounts/get": () => ({ accounts: [card] }),
+      "/transactions/sync": noTransactions,
+      "/liabilities/get": () => dates(),
+    });
+    const on = { CARD_DETAILS: "on" } as const;
+    await callJson("/link/create", { token: user.token, body: { kind: "card_details", item_id: "item-1" } }, on);
+    const request = calls.find((c) => c.url.endsWith("/link/token/create"))!.body;
+    expect(request).toMatchObject({ access_token: "access-test-item-1", additional_consented_products: ["liabilities"] });
+    expect(request).not.toHaveProperty("products");
+    expect((await callJson("/link/complete", { token: user.token, body: { link_token: "link-2" } }, on)).body.reconnected).toBe(true);
+    expect((await pullAll(user)).accounts[0]).toMatchObject({ statement_closing_day: 12, payment_due_day: 7 });
+  });
+});
+
 describe("account deletion", () => {
   it("disconnects every bank, revokes Sign in with Apple, and deletes all of the user's data", async () => {
     const user = await createUser("leaving");

@@ -8,6 +8,8 @@ export interface Env {
   PLAID_ENV: "production" | "sandbox";
   /** This worker's own base URL, e.g. https://budgy.example.workers.dev (used for Plaid webhooks). */
   PUBLIC_URL: string;
+  /** "on" lets banks with a credit card send statement and due dates. Plaid bills this monthly per bank. */
+  CARD_DETAILS: "on" | "off";
   APPLE_BUNDLE_ID: string;
   APPLE_TEAM_ID: string;
   APPLE_SIWA_KEY_ID: string;

@@ -45,29 +45,29 @@ final class NotificationService {
             }
         }
 
-        for card in engine.includedAccounts where card.kind == .creditCard {
-            if card.utilizationPaymentNeeded > 0,
-               let statementDate = card.nextStatementClosingDate(),
-               statementDate <= horizon,
-               let reminderDay = Calendar.current.date(byAdding: .day, value: -3, to: statementDate),
-               let remindAt = Calendar.current.date(bySettingHour: 9, minute: 0, second: 0, of: reminderDay),
+        for plan in engine.cardPlans {
+            let card = plan.card
+            if plan.needsPayment, plan.canPay >= 1,
+               let payBy = plan.payBy,
+               payBy <= horizon,
+               let remindAt = Calendar.current.date(bySettingHour: 9, minute: 0, second: 0, of: payBy),
                remindAt > .now {
                 let content = UNMutableNotificationContent()
-                content.title = "Lower \(card.name) utilization"
-                content.body = "Pay \(card.utilizationPaymentNeeded.currency) before the statement closes on \(statementDate.formatted(.dateTime.month().day())) to report below 30%."
+                content.title = "Pay \(plan.canPay.currencyWhole) on \(card.name) today"
+                content.body = plan.detail
                 content.sound = .default
                 requests.append(request(id: "\(prefix)card.statement.\(card.id)", content: content, at: remindAt))
             }
 
-            if card.balance > 0,
-               let dueDate = card.nextPaymentDueDate(),
+            if plan.dueAmount >= 1,
+               let dueDate = plan.due,
                dueDate <= horizon,
                let reminderDay = Calendar.current.date(byAdding: .day, value: -3, to: dueDate),
                let remindAt = Calendar.current.date(bySettingHour: 9, minute: 0, second: 0, of: reminderDay),
                remindAt > .now {
                 let content = UNMutableNotificationContent()
-                content.title = "Pay \(card.name) in full"
-                content.body = "Your \(card.balance.currency) balance is due \(dueDate.formatted(.dateTime.month().day())). Pay the statement balance in full to avoid interest."
+                content.title = "\(card.name) is due \(dueDate.formatted(.dateTime.month().day()))"
+                content.body = "Pay \(plan.statementLeft == nil ? "the" : "the last") \(plan.dueAmount.currency) to avoid interest and a late mark."
                 content.sound = .default
                 requests.append(request(id: "\(prefix)card.due.\(card.id)", content: content, at: remindAt))
             }

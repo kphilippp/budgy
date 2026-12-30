@@ -1,0 +1,179 @@
+import Foundation
+import SwiftData
+import Testing
+@testable import budgy
+
+/// $2,400 every two weeks, $3,000 in checking, and a card.
+private struct CardFixture {
+    let data: Fixture
+    let checking = Account(name: "Checking", institution: "Chase", kind: .checking, balance: 3_000)
+    let card: Account
+
+    init(owed: Double, limit: Double = 2_000, closes: Int = 0, due: Int = 0) throws {
+        data = try Fixture()
+        data.paySchedule()
+        card = Account(name: "Quicksilver", institution: "Capital One", kind: .creditCard, balance: owed)
+        card.creditLimit = limit
+        card.statementClosingDay = closes
+        card.paymentDueDay = due
+        [checking, card].forEach(data.context.insert)
+    }
+
+    func snapshot(_ account: Account, _ balance: Double, _ date: Date) {
+        let snapshot = BalanceSnapshot(date: date, balance: balance)
+        data.context.insert(snapshot)
+        snapshot.account = account
+    }
+
+    func pay(_ amount: Double, _ date: Date, left: Bool = true, reached: Bool = true, name: String = "CAPITAL ONE MOBILE PMT") {
+        if left { data.charge(name, amount, date, kind: .creditCardPayment).account = checking }
+        if reached { data.charge("PAYMENT THANK YOU", -amount, date, kind: .creditCardPayment).account = card }
+    }
+
+    func safe() throws -> Double { try data.engine().safeToSpend().amount }
+}
+
+@Suite("Card payments", .serialized)
+struct CardPaymentTests {
+    @Test("Safe to Spend is the same before, during and after paying a card")
+    func steady() throws {
+        let before = try CardFixture(owed: 1_000)
+        let start = try before.safe()
+
+        // Left checking, but the card hasn't caught up.
+        let during = try CardFixture(owed: 1_000)
+        during.checking.balance = 2_500
+        during.snapshot(during.card, -1_000, day(12, 12))
+        during.pay(500, day(12, 13), reached: false)
+        #expect(try during.safe() == start)
+        #expect(try during.data.engine().cashForecast().events.first { $0.kind == .card }?.amount == -500)
+
+        let after = try CardFixture(owed: 500)
+        after.checking.balance = 2_500
+        after.pay(500, day(12, 13))
+        #expect(try after.safe() == start)
+    }
+
+    @Test("The card catching up first doesn't make Safe to Spend too high")
+    func cardFirst() throws {
+        let setup = try CardFixture(owed: 500)
+        setup.pay(300, day(11, 13))
+        setup.snapshot(setup.checking, 3_000, day(12, 12))
+        setup.pay(500, day(12, 13), left: false)
+        #expect(try setup.data.engine().safeToSpend().cardOwed == 1_000)
+    }
+
+    @Test("A balance that already dropped is never counted down twice")
+    func alreadyDropped() throws {
+        let setup = try CardFixture(owed: 500)
+        setup.snapshot(setup.card, -1_000, day(12, 12))
+        setup.pay(500, day(12, 13), reached: false)
+        #expect(try setup.data.engine().safeToSpend().cardOwed == 500)
+    }
+
+    @Test("Paying a card Budgy doesn't know never lowers what another card owes")
+    func otherCard() throws {
+        let setup = try CardFixture(owed: 1_000)
+        setup.snapshot(setup.card, -1_000, day(12, 12))
+        setup.pay(500, day(12, 13), reached: false, name: "DISCOVER E-PAYMENT")
+        #expect(try setup.data.engine().safeToSpend().cardOwed == 1_000)
+        #expect(try setup.data.engine().cardPayments.isEmpty)
+    }
+
+    @Test("A payment stops being on its way after a few days")
+    func old() throws {
+        let setup = try CardFixture(owed: 1_000)
+        setup.snapshot(setup.card, -1_000, day(12, 1))
+        setup.pay(500, day(12, 3), reached: false)
+        #expect(try setup.data.engine().safeToSpend().cardOwed == 1_000)
+    }
+
+    @Test("Paying on a different day doesn't move the start of the month")
+    func monthStays() throws {
+        let setup = try CardFixture(owed: 0)
+        let schedule = try #require(try setup.data.context.fetch(FetchDescriptor<PaySchedule>()).first)
+        schedule.budgetCycleDay = 0
+        setup.pay(400, day(11, 3))
+        SyncService.pinMonthStart(engine: try setup.data.engine(), context: setup.data.context)
+        #expect(schedule.budgetCycleDay == 3)
+        setup.pay(500, day(12, 12))
+        SyncService.pinMonthStart(engine: try setup.data.engine(), context: setup.data.context)
+        #expect(try setup.data.engine().budgetMonth().start == day(12, 3))
+    }
+}
+
+@Suite("Credit plans", .serialized)
+struct CreditPlanTests {
+    private func plan(_ setup: CardFixture) throws -> CardPlan { try #require(try setup.data.engine().cardPlans.first) }
+
+    @Test("$900 on a $2,000 limit: pay $320 three days early to report 29%")
+    func example() throws {
+        let setup = try CardFixture(owed: 900, closes: 22, due: 17), plan = try plan(setup)
+        #expect(plan.amount == 320 && plan.canPay == 320)
+        #expect(plan.payBy == day(12, 19) && plan.closes == day(12, 22) && plan.due == day(12, 17))
+        #expect(plan.reports(paying: 320) == 0.29)
+        #expect(plan.stretchAmount == 720)
+        #expect(plan.headline == "Pay $320 by Dec 19")
+        #expect(plan.detail == "Your statement closes Dec 22, and this gets you to 29%.")
+    }
+
+    @Test("Counts what's likely to be spent before the statement closes")
+    func likely() throws {
+        let setup = try CardFixture(owed: 500, closes: 24)
+        for back in 0..<30 { setup.data.charge("Lunch", 10, Calendar.current.date(byAdding: .day, value: -back, to: day(12, 14))!).account = setup.card }
+        let plan = try plan(setup)
+        #expect(abs(plan.likely - 103.4) < 0.1, "$300 over 29 days, for 10 more")
+        #expect(plan.used < 0.295 && plan.needsPayment)
+        #expect(plan.amount == 24)
+    }
+
+    @Test("Never asks for more than bills and the cushion leave, and the fullest card goes first")
+    func affordable() throws {
+        let setup = try CardFixture(owed: 900, closes: 22)
+        let full = Account(name: "Full card", kind: .creditCard, balance: 950)
+        full.creditLimit = 1_000
+        setup.data.context.insert(full)
+        setup.checking.balance = 1_500
+        setup.data.bill("Rent", 200, due: day(12, 16))
+        let plans = try setup.data.engine().cardPlans
+        #expect(plans.map(\.card.name) == ["Full card", "Quicksilver"])
+        #expect(plans.map(\.canPay) == [660, 140], "1,500 less rent and the 500 cushion is 800")
+        #expect(plans.allSatisfy { $0.stretchAmount == nil })
+        #expect(plans[1].detail.contains("come first"))
+    }
+
+    @Test("Under 30% needs no early payment, and a missing limit asks for one")
+    func fine() throws {
+        // Each fixture has to outlive the plans made from it.
+        let low = try CardFixture(owed: 400, closes: 22), edge = try CardFixture(owed: 595, closes: 22)
+        let unlimited = try CardFixture(owed: 900, limit: 0), paid = try CardFixture(owed: 0, closes: 22)
+        #expect(try !plan(low).needsPayment)
+        #expect(try plan(edge).needsPayment, "29.75% reads as 30%")
+        #expect(try plan(unlimited).headline == "Add this card's limit")
+        #expect(try plan(paid).dueAmount == 0)
+    }
+
+    @Test("What's due is the last statement, less what's been paid since")
+    func statement() throws {
+        let setup = try CardFixture(owed: 900, closes: 22, due: 17)
+        setup.card.statementBalance = 700
+        setup.pay(200, day(12, 2))
+        #expect(try plan(setup).dueAmount == 500)
+    }
+
+    @Test("A payment already on its way isn't asked for again")
+    func onTheWay() throws {
+        let setup = try CardFixture(owed: 900, closes: 22)
+        setup.snapshot(setup.card, -900, day(12, 12))
+        setup.pay(400, day(12, 13), reached: false)
+        #expect(try !plan(setup).needsPayment)
+    }
+
+    @Test("Each card is filled as far as it's used")
+    func streams() throws {
+        let setup = try CardFixture(owed: 900)
+        let streams = CreditStreams(plans: try setup.data.engine().cardPlans)
+        #expect(streams.overall == 0.45)
+        #expect(streams.scene(width: 390).ribbons.first?.fill == 0.45)
+    }
+}

@@ -89,9 +89,8 @@ extension FinanceEngine {
             rothYTD: rothContributionsThisYear,
             rothLimit: rothLimit,
             monthlySubscriptions: subscriptionsMonthlyTotal,
-            cards: credit.cards.map {
-                .init(name: $0.name, balance: $0.balance, limit: $0.creditLimit, payBeforeStatement: $0.utilizationPaymentNeeded,
-                      statementDate: $0.nextStatementClosingDate(after: now), dueDate: $0.nextPaymentDueDate(after: now))
+            cards: cardPlans.filter { $0.limit > 0 }.map {
+                .init(name: $0.card.name, balance: $0.owed, limit: $0.limit, payBeforeStatement: $0.canPay, statementDate: $0.closes, dueDate: $0.due)
             },
             cardsMissingLimit: credit.cardsMissingLimit,
             overallUtilization: credit.overallUtilization,

@@ -38,7 +38,7 @@ final class AccountStore {
 
     private enum Keys {
         static let profile = "signedInUser"
-        static let onboarding = "hasCompletedOnboarding"
+        static let onboarding = SettingsKeys.onboarded
     }
 
     enum AccountError: LocalizedError {

@@ -38,6 +38,7 @@ private struct AccountsData {
     var goals: [Goal]
     var netWorth: Double
     var credit: CreditSnapshot
+    var cardPlans: [CardPlan]
     var cardsOwed: Double
     var nextDue: Date?
     var history: [Point]
@@ -52,6 +53,7 @@ private struct AccountsData {
         goals = engine.goals.filter { !$0.isArchived }
         netWorth = engine.netWorth
         credit = engine.credit
+        cardPlans = engine.cardPlans
         cardsOwed = engine.creditCardOwed
         nextDue = accounts.filter { $0.kind == .creditCard && $0.balance > 0.5 }.compactMap { $0.nextPaymentDueDate() }.min()
         history = Self.history(of: accounts)
@@ -127,7 +129,7 @@ private struct AccountsPage: View {
             .padding(.horizontal, 8)
 
             if !data.leftOut.isEmpty { leftOut }
-            if !creditNotes.isEmpty { creditSection }
+            if !data.cardPlans.isEmpty { creditSection }
             if data.hasRoth { rothSection }
             if data.history.count > 1 { NetWorthSection(points: data.history) }
         }
@@ -157,11 +159,11 @@ private struct AccountsPage: View {
             row.fraction = account.utilization
             if account.creditLimit > 0 {
                 row.detail = "\(account.utilization.formatted(.percent.precision(.fractionLength(0)))) of limit"
-                if account.utilizationPaymentNeeded > 0 {
-                    let statement = account.nextStatementClosingDate().map { $0.formatted(.dateTime.month(.abbreviated).day()) } ?? "the statement closes"
-                    row.note = "Pay \(account.utilizationPaymentNeeded.currencyWhole) before \(statement) to report under 30%."
-                } else if account.balance > 0.5, let due = account.nextPaymentDueDate() {
-                    row.note = "Pay \(account.balance.currency) in full by \(due.formatted(.dateTime.month(.abbreviated).day()))."
+                let plan = data.cardPlans.first { $0.id == account.id }
+                if let plan, plan.needsPayment {
+                    row.note = "\(plan.headline) to help your credit score."
+                } else if let plan, plan.dueAmount >= 1, let due = plan.due {
+                    row.note = "Pay \(plan.dueAmount.currencyWhole) by \(due.formatted(.dateTime.month(.abbreviated).day())) so there's no interest."
                 }
             } else {
                 row.note = "Add this card's limit to see how much of it you use."
@@ -211,28 +213,9 @@ private struct AccountsPage: View {
 
     // MARK: Credit and retirement
 
-    private var creditNotes: [String] {
-        var notes: [String] = []
-        let credit = data.credit
-        if credit.lateFees12Months > 0 {
-            notes.append("\(credit.lateFees12Months.currency) in late fees this year. A payment 30 days late hurts your score more than anything else, so turn on autopay for at least the minimum.")
-        }
-        if credit.interestPaid90Days > 0.5 {
-            notes.append("\(credit.interestPaid90Days.currency) in card interest over 90 days. Pay the full statement balance by the due date to stop it.")
-        }
-        switch credit.overallBand {
-        case .excellent: notes.append("Under 10% overall is where the best scores are. Keep paying before statements close.")
-        case .good: notes.append("Paying \(credit.paydownToTenPercent.currencyWhole) more before statements close would bring you under 10%, where the best scores are.")
-        case .fair, .high, .veryHigh: notes.append("Start with the card at the highest percentage. Each card counts on its own as well as the total.")
-        case nil: break
-        }
-        return notes
-    }
-
     private var creditSection: some View {
-        PageSection(title: "Credit", trailing: data.credit.overallUtilization.map { "\($0.formatted(.percent.precision(.fractionLength(0)))) of all limits" } ?? "") {
-            ForEach(creditNotes, id: \.self) { ListNote($0) }
-        }
+        let next = data.cardPlans.first(where: \.needsPayment)
+        return LinkRow(title: "Credit", detail: next.map { "\($0.card.name): \($0.headline.lowercasedFirst)" } ?? "What to pay on each card, and when") { CreditView() }
     }
 
     private var rothSection: some View {
@@ -327,40 +310,7 @@ struct AccountDetailView: View {
                     .padding(.vertical, 4)
                 }
 
-                if account.kind == .creditCard {
-                    Section {
-                        if account.creditLimit <= 0 {
-                            Label("Add the credit limit to calculate utilization.", systemImage: "exclamationmark.triangle.fill")
-                                .foregroundStyle(.ochre)
-                        } else {
-                            LabeledContent("Current utilization") {
-                                Text(account.utilization, format: .percent.precision(.fractionLength(1)))
-                                    .foregroundStyle(account.utilization < 0.30 ? .moss : .ochre)
-                            }
-                            if account.utilizationPaymentNeeded > 0 {
-                                LabeledContent("Pay before statement", value: account.utilizationPaymentNeeded.currency)
-                                if let statementDate = account.nextStatementClosingDate() {
-                                    LabeledContent("Statement closes") {
-                                        Text(statementDate.formatted(date: .abbreviated, time: .omitted))
-                                    }
-                                }
-                            } else {
-                                Label("Already below 30% — no utilization payment needed.", systemImage: "checkmark.circle.fill")
-                                    .foregroundStyle(.moss)
-                            }
-                            LabeledContent("Pay in full", value: account.balance.currency)
-                            if let dueDate = account.nextPaymentDueDate() {
-                                LabeledContent("Payment due") {
-                                    Text(dueDate.formatted(date: .abbreviated, time: .omitted))
-                                }
-                            }
-                        }
-                    } header: {
-                        Text("Payment plan")
-                    } footer: {
-                        Text("Utilization is calculated separately for every card. Budgy targets 29% to leave a small margin below 30%.")
-                    }
-                }
+                if account.kind == .creditCard { CardPlanRows(account: account) }
 
                 if !recent.isEmpty {
                     Section("Transactions") {
@@ -383,6 +333,27 @@ struct AccountDetailView: View {
         }
         .sheet(isPresented: $showEdit) {
             AccountEditor(account: account)
+        }
+    }
+}
+
+/// What to pay on this card, from the same plan the Credit page shows.
+private struct CardPlanRows: View {
+    var account: Account
+
+    var body: some View {
+        EngineReader { engine in
+            if let plan = engine.cardPlans.first(where: { $0.id == account.id }) {
+                Section("What to pay") {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(plan.headline).font(.headline)
+                        Text(plan.detail).font(.subheadline).foregroundStyle(.inkSecondary)
+                    }
+                    if let stretch = plan.stretchText { Text(stretch).font(.subheadline).foregroundStyle(.inkSecondary) }
+                    LabeledContent(plan.due.map { "Due \($0.formatted(.dateTime.month(.abbreviated).day()))" } ?? "Due", value: plan.dueAmount.currency)
+                    NavigationLink("All your credit") { CreditView() }
+                }
+            }
         }
     }
 }
@@ -457,7 +428,7 @@ struct AccountEditor: View {
                         } header: {
                             Text("Card details")
                         } footer: {
-                            Text("The statement closing date is when the balance is typically reported. The payment due date is when the statement balance must be paid to avoid interest.")
+                            Text("Both days are on your statement. The balance is usually reported to credit bureaus the day it closes. Pay by the due day so there's no interest.")
                         }
                     }
                     if let account {

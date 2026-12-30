@@ -27,17 +27,17 @@ export async function devLogin(request: Request, env: Env): Promise<Response> {
   return json({ ...(await issueSession(env, user.id)), user: await loadProfile(env, user.id), is_new_user: user.isNew });
 }
 
-/** POST /dev/sandbox-item {institution_id?} — links a Plaid sandbox bank without the Link UI. */
+/** POST /dev/sandbox-item {institution_id?, card_details?} — links a Plaid sandbox bank without the Link UI. */
 export async function devSandboxItem(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
   const user = await authenticate(request, env);
   const body = await readBody(request, 4 * 1024);
   const institutionId = optionalString(body, "institution_id", { max: 40, pattern: /^ins_\d+$/ }) ?? "ins_109508";
   const { public_token } = await plaid<{ public_token: string }>(env, "/sandbox/public_token/create", {
     institution_id: institutionId,
-    initial_products: ["transactions"],
+    initial_products: body.card_details === true ? ["transactions", "liabilities"] : ["transactions"],
     options: { webhook: `${env.PUBLIC_URL}/plaid/webhook` },
   });
-  const item = await storeNewItem(env, user, public_token, { name: `Sandbox ${institutionId}`, institution_id: institutionId }, false);
+  const item = await storeNewItem(env, user, public_token, { name: `Sandbox ${institutionId}`, institution_id: institutionId }, false, body.card_details === true ? "on" : "");
   ctx.waitUntil(
     (async () => {
       const row = await env.DB.prepare(`SELECT ${ITEM_COLUMNS} FROM plaid_items WHERE user_id = ?1 AND id = ?2`).bind(user.id, item.id).first<SyncableItem>();

@@ -539,6 +539,7 @@ final class SyncEngine {
             item.lastError = row.lastError
             item.lastSynced = ms(row.lastSyncedAt)
             item.consentExpiresAt = ms(row.consentExpiresAt)
+            item.cardDetails = row.cardDetails ?? ""
             items[row.id] = item
         }
 

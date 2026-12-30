@@ -164,6 +164,7 @@ export const PULL_TABLES: Pick<Table, "name" | "columns">[] = [
       col("last_error", "text", ""),
       col("last_synced_at", "ms", null),
       col("consent_expires_at", "ms", null),
+      col("card_details", "text", ""),
     ],
   },
 ];

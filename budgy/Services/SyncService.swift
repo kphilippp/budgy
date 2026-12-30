@@ -97,11 +97,12 @@ final class SyncService {
     func connectBank(
         investments: Bool,
         reconnecting itemID: String? = nil,
+        cardDetails: Bool = false,
         context: ModelContext,
         authenticate: (URL) async throws -> Void
     ) async throws -> [String]? {
         guard let api else { throw APIError.signedOut }
-        let session = try await api.createLink(investments: investments, itemID: itemID)
+        let session = try await api.createLink(investments: investments, itemID: itemID, cardDetails: cardDetails)
         guard let url = URL(string: session.hostedLinkUrl) else { throw APIError.unexpectedResponse }
         // Closing the sheet early doesn't mean nothing happened, so ask the server either way.
         try? await authenticate(url)
@@ -491,6 +492,14 @@ final class SyncService {
         UserDefaults.standard.set(true, forKey: key)
     }
 
+    /// Keeps the day the budget month starts where it is. Guessing again after every card payment would
+    /// move the month whenever you pay on a different day.
+    static func pinMonthStart(engine: FinanceEngine, context: ModelContext) {
+        guard let schedule = engine.schedule, schedule.budgetCycleDay == 0 else { return }
+        schedule.budgetCycleDay = engine.budgetCycleDay
+        try? context.save()
+    }
+
     /// Work that runs after every launch and sync, with or without Plaid:
     /// rolls past-due recurring items forward, refreshes reminders, and updates the widget.
     static func performHousekeeping(context: ModelContext) {
@@ -504,6 +513,8 @@ final class SyncService {
 
         var engine = FinanceEngine.fetch(from: context)
         if inferPaySchedule(context: context, engine: engine) { engine = FinanceEngine.fetch(from: context) }
+        // During setup the day is still being asked.
+        if UserDefaults.standard.bool(forKey: SettingsKeys.onboarded) { pinMonthStart(engine: engine, context: context) }
         SnapshotStore.write(engine: engine)
         Task { await NotificationService.shared.reschedule(recurring: recurring, engine: engine) }
     }

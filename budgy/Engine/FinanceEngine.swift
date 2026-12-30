@@ -183,10 +183,15 @@ struct FinanceEngine {
             }
         }
 
-        // Card purchases already count as spent, so reserve the whole card balance.
-        for card in accounts where card.kind == .creditCard && !card.isHidden && card.balance > 0 {
+        // Card purchases already count as spent, so reserve the whole card balance. A payment on its way isn't reserved twice.
+        let payments = cardPayments
+        var cardOwed = 0.0
+        for card in accounts where card.kind == .creditCard && !card.isHidden {
+            let reserve = cardReserve(card, payments: payments)
+            cardOwed += reserve
+            guard reserve > 0 else { continue }
             let due = card.nextPaymentDueDate(after: now) ?? until
-            upcoming.append(UpcomingCharge(name: "\(card.name) payment", amount: card.balance, date: due, source: .creditCard, systemImage: "creditcard.fill"))
+            upcoming.append(UpcomingCharge(name: "\(card.name) payment", amount: reserve, date: due, source: .creditCard, systemImage: "creditcard.fill"))
         }
 
         // Future paydays before the target date bring in base pay but also goal contributions.
@@ -209,7 +214,7 @@ struct FinanceEngine {
         return SafeToSpendResult(
             untilDate: until,
             cash: spendableCash,
-            cardOwed: creditCardOwed,
+            cardOwed: cardOwed,
             upcoming: upcoming.sorted { $0.date < $1.date },
             expectedIncome: basePaycheck * Double(futurePaydays.count),
             paydaysBeforeDate: futurePaydays.count,

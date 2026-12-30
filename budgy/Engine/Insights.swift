@@ -12,7 +12,7 @@ struct Insight: Identifiable {
         case charges(String)
         case group(Category)
         case recurring(RecurringItem)
-        case debt
+        case credit
     }
 
     var kind: Kind
@@ -176,10 +176,10 @@ extension FinanceEngine {
     }
 
     private func cardNearLimit() -> Insight? {
-        guard let card = credit.cardsOverTarget.first else { return nil }
-        let when = card.nextStatementClosingDate(after: now).map { "before \(short($0))" } ?? "before the statement closes"
-        return Insight(kind: .cardNearLimit, id: "card-\(card.id)", title: "\(card.name) is \(card.utilization.formatted(.percent.precision(.fractionLength(0)))) full",
-                       detail: "Pay \(card.utilizationPaymentNeeded.currencyWhole) \(when) and it reports under 30%, which is easier on your credit score.",
-                       action: "Plan a payoff", target: .debt, weight: card.utilizationPaymentNeeded)
+        guard let plan = cardPlans.first(where: \.needsPayment) else { return nil }
+        let card = plan.card
+        return Insight(kind: .cardNearLimit, id: "card-\(card.id)", title: "\(card.name) is at \(CardPlan.percent(plan.used)) of its limit",
+                       detail: "\(plan.headline). \(plan.detail)",
+                       action: "See your credit", target: .credit, weight: plan.amount)
     }
 }

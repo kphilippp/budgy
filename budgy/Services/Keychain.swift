@@ -42,4 +42,7 @@ enum SettingsKeys {
     static let appearance = "appearance"
     static let colorStyle = "colorStyle"
     static let rothLimit = "rothAnnualLimit"
+    static let onboarded = "hasCompletedOnboarding"
+    /// The last card payment whose note was closed on Today.
+    static let cardPaidSeen = "cardPaidSeen"
 }

@@ -171,7 +171,7 @@ private struct TodayPage: View {
         .transition(.opacity)
 
         if !today.insights.isEmpty {
-            InsightCards(insights: today.insights, cards: engine.includedAccounts.filter { $0.kind == .creditCard })
+            InsightCards(insights: today.insights)
         }
         RecentTransactionsCard(transactions: today.recent)
     }

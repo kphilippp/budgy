@@ -59,9 +59,12 @@ extension FinanceEngine {
                 due[date, default: []].append((.bill, item.name, item.amount))
             }
         }
-        for card in includedAccounts where card.kind == .creditCard && card.balance > 0 {
+        let payments = cardPayments
+        for card in includedAccounts where card.kind == .creditCard {
+            let owed = cardReserve(card, payments: payments)
+            guard owed > 0 else { continue }
             let date = calendar.startOfDay(for: card.nextPaymentDueDate(after: now, calendar: calendar) ?? nextPayday)
-            due[min(max(date, today), day(days)), default: []].append((.card, "\(card.name) payment", card.balance))
+            due[min(max(date, today), day(days)), default: []].append((.card, "\(card.name) payment", owed))
         }
         let stillToSave = safeToSpend().goalReserve
         if stillToSave >= 1 { due[today, default: []].append((.saving, "To savings", stillToSave)) }

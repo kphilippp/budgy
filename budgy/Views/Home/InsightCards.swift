@@ -4,7 +4,6 @@ import SwiftUI
 struct InsightCards: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     var insights: [Insight]
-    var cards: [Account]
     @State private var current: Insight.ID?
 
     var body: some View {
@@ -88,7 +87,7 @@ struct InsightCards: View {
         case .charges(let name): TransactionsPage(search: name)
         case .group(let category): GroupDetailView(category: category)
         case .recurring(let item): BillDetailView(item: item)
-        case .debt: DebtPayoffView(cards: cards)
+        case .credit: CreditView()
         }
     }
 }

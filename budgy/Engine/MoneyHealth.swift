@@ -47,16 +47,6 @@ struct CreditSnapshot {
     var overallUtilization: Double? { totalLimit > 0 ? totalBalance / totalLimit : nil }
     var overallBand: UtilizationBand? { overallUtilization.map { UtilizationBand($0) } }
 
-    /// Cards over 30%, worst first — pay these down first because per-card utilization counts on its own.
-    var cardsOverTarget: [Account] {
-        cards.filter { $0.utilizationPaymentNeeded > 0 }.sorted { $0.utilization > $1.utilization }
-    }
-
-    /// Total to pay before statements close so every card reports under 30%.
-    var paydownToThirtyPercent: Double { cards.reduce(0) { $0 + $1.utilizationPaymentNeeded } }
-
-    /// Total to pay so overall utilization reports under 10% (the stretch target).
-    var paydownToTenPercent: Double { max(totalBalance - totalLimit * 0.09, 0) }
 }
 
 // MARK: - Emergency fund

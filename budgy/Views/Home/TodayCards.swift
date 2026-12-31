@@ -323,16 +323,20 @@ struct SampleDataBanner: View {
 
 // MARK: - Recent
 
-/// The latest purchases, listed the way Transactions lists them.
+/// The latest purchases, listed the way Transactions lists them. "See all" grows into that page, and going back shrinks it here again.
 struct RecentTransactions: View {
+    @Namespace private var opening
     var transactions: [Transaction]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline) {
                 SectionHeader(title: "Recent")
-                NavigationLink("See all") { TransactionsPage() }
-                    .font(.subheadline.weight(.medium))
+                NavigationLink { TransactionsPage().zoomDestination("all", in: opening) } label: {
+                    // A full-size target without moving anything around it.
+                    Text("See all").font(.subheadline.weight(.medium)).padding(.vertical, 12).padding(.leading, 24).contentShape(.rect)
+                }
+                .padding(.vertical, -12)
             }
             // The header brings its own small inset; the rows below don't.
             .padding(.leading, -4)
@@ -340,5 +344,8 @@ struct RecentTransactions: View {
             TransactionDays(transactions: transactions)
         }
         .padding(.horizontal, 8)
+        .padding(.bottom, 8)
+        .background(Color.canvas)
+        .zoomSource("all", in: opening)
     }
 }

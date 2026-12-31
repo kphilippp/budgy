@@ -341,35 +341,64 @@ struct PinchDirection {
     }
 }
 
-/// How tall the river is on the page. Pinching it taller makes it take up more room, so all of it is always there to scroll through.
+/// How tall the river is. Pinching it taller first makes it take up more of the page. Once it fills what's on screen the page
+/// stops moving, and pinching further looks closer at the part between your fingers, with the rest cut off above and below.
 struct RiverHeight: Equatable {
     static let most = 4.0
     /// Its normal height with the dates under it, and how much of that is the river at its widest.
     static let normal = 264.0, river = 204.0
+    /// Under the river, for the amounts and dates.
+    static let captions = 44.0
+    /// Always enough to be worth growing into, even where little of the page is left.
+    private static let leastRoom = 366.0
 
     private(set) var scale = 1.0
-    private var scaleAtStart = 1.0
+    /// How much is cut off above.
+    private(set) var hidden = 0.0
+    /// The most it can take up on the page.
+    private(set) var room = Double.infinity
+    private var scaleAtStart = 1.0, finger = 0.0
 
     /// What it takes up on the page.
-    var points: Double { Self.normal + Self.river * (scale - 1) }
+    var points: Double { Self.points(scale: scale, room: room) }
     var isTall: Bool { scale > 1.12 }
 
-    /// The other way around, so a drawing partway through settling matches the room it has.
-    static func scale(points: Double) -> Double { 1 + (points - normal) / river }
+    static func points(scale: Double, room: Double) -> Double { min(whole(scale), room) }
+    /// How tall it would be with nothing cut off.
+    static func whole(_ scale: Double) -> Double { normal + river * (scale - 1) }
     /// How far small streams have opened up, from 0 at the normal height to 1 at three times it.
     static func openness(_ scale: Double) -> Double { min(max((scale - 1) / 2, 0), 1) }
 
-    mutating func beginPinch() { scaleAtStart = scale }
+    /// `finger` is how far down the river the middle of the pinch is.
+    mutating func beginPinch(at finger: Double = 0, room: Double = .infinity) {
+        scaleAtStart = scale
+        self.finger = finger
+        self.room = max(room, Self.leastRoom)
+        keepInside()
+    }
 
-    mutating func pinch(scale by: Double) {
+    mutating func pinch(scale by: Double, at finger: Double = 0) {
         guard by > 0 else { return }
-        let asked = scaleAtStart * by
+        let asked = scaleAtStart * by, before = Self.whole(scale) - Self.captions
         scale = asked > Self.most ? Self.most + rubberBand(asked - Self.most, dimension: 0.4) : asked < 1 ? 1 + rubberBand(asked - 1, dimension: 0.1) : asked
+        // What was between the fingers stays between them.
+        hidden = (self.finger + hidden) / before * (Self.whole(scale) - Self.captions) - finger
+        self.finger = finger
+        keepInside()
     }
 
     /// Stays where it was left, unless it was hardly pinched or pulled too far.
-    mutating func endPinch() { scale = isTall ? min(scale, Self.most) : 1 }
-    mutating func reset() { scale = 1 }
+    mutating func endPinch() {
+        scale = isTall ? min(scale, Self.most) : 1
+        keepInside()
+    }
+
+    mutating func reset() {
+        scale = 1
+        hidden = 0
+    }
+
+    private mutating func keepInside() { hidden = min(max(hidden, 0), Self.whole(scale) - points) }
 
     /// How far down the page should be scrolled during a pinch. Growing pushes everything below it down and leaves the page alone.
     /// Shrinking a river that's been scrolled into brings the page back, so the river can't slip out of view.

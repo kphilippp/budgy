@@ -18,7 +18,25 @@ struct RiverHeightTests {
         #expect(pinched(to: 1.05) == RiverHeight())
         #expect(pinched(to: 0.3).points == RiverHeight.normal)
         #expect(pinched(to: 0.5, from: pinched(to: 3)).scale == 1.5, "Carries on from where it was")
-        #expect(RiverHeight.scale(points: pinched(to: 3).points) == 3, "The drawing fills the room it's given")
+    }
+
+    @Test("Once it fills the screen it stops growing, and what's between your fingers stays there")
+    func clipping() {
+        var height = RiverHeight()
+        height.beginPinch(at: 200, room: 500)
+        height.pinch(scale: 1.8, at: 200)
+        #expect(height.points < 500 && height.hidden == 0, "Nothing is cut off while there's room")
+        for step in 19...40 { height.pinch(scale: Double(step) / 10, at: 200) }
+        #expect(height.points == 500 && height.scale == 4)
+        #expect(height.hidden > 0 && height.hidden < RiverHeight.whole(4) - 500, "Cut off above and below")
+        var top = height
+        top.pinch(scale: 4, at: 2_000)
+        #expect(top.hidden == 0, "Never goes past its own top")
+        height.pinch(scale: 1, at: 200)
+        #expect(height.points == RiverHeight.normal && height.hidden == 0)
+        height.beginPinch(at: 0, room: 40)
+        height.pinch(scale: 4, at: 0)
+        #expect(height.points == 366, "Little of the page is left, but it still grows some")
     }
 
     @Test("Growing leaves the page where it is, and shrinking brings the river back into view")

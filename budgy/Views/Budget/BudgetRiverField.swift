@@ -21,12 +21,12 @@ struct BudgetRiverField: View {
 
     var body: some View {
         let isPaused = reduceMotion || !isVisible || !isOnScreen || scenePhase != .active, shape = river.shape
-        GeometryReader { proxy in
+        RiverWindow(scale: height.scale, hidden: height.hidden, room: height.room) { scale, hidden in
             TimelineView(.animation(paused: isPaused)) { timeline in
                 Canvas { context, size in
                     _ = redraws
                     simulation.step(to: river, shape: shape, day: day, width: size.width, at: timeline.date, animated: !reduceMotion)
-                    simulation.draw(river, in: context, size: size)
+                    simulation.draw(river, in: context, size: size, scale: scale, hidden: hidden)
                 }
             }
             // A new timeline for each start: one that begins paused can miss being started. See StreamField.
@@ -34,10 +34,10 @@ struct BudgetRiverField: View {
             .transition(.identity)
             .contentShape(.rect)
             .onTapGesture { tap(at: $0.x) }
-            .background(RiverPinch(isDown: $isPinching, height: height.points, onBegan: { isUpright, x in
-                if isUpright { height.beginPinch() } else { simulation.lens?.beginPinch(at: x) }
-            }, onChange: { isUpright, scale, x in
-                if isUpright { height.pinch(scale: scale) } else { simulation.lens?.pinch(scale: scale, at: x) }
+            .background(RiverPinch(isDown: $isPinching, height: height.points, onBegan: { isUpright, middle, room in
+                if isUpright { height.beginPinch(at: middle.y, room: room) } else { simulation.lens?.beginPinch(at: middle.x) }
+            }, onChange: { isUpright, scale, middle in
+                if isUpright { height.pinch(scale: scale, at: middle.y) } else { simulation.lens?.pinch(scale: scale, at: middle.x) }
                 changed()
                 return height.points
             }, onEnd: { isUpright, speed in
@@ -56,7 +56,6 @@ struct BudgetRiverField: View {
             }))
             .accessibilityChildren { spoken }
         }
-        .frame(height: height.points)
         .overlay(alignment: .topTrailing) {
             // Only the button fades: the river's height has to keep up with the fingers.
             ZStack {
@@ -132,6 +131,25 @@ struct BudgetRiverField: View {
     }
 }
 
+/// Gives the river its room, and passes along how closely it's looked at. Animated together, so settling never shows a gap.
+private struct RiverWindow<Content: View>: View, Animatable {
+    var scale: Double
+    var hidden: Double
+    var room: Double
+    @ViewBuilder var content: (_ scale: Double, _ hidden: Double) -> Content
+
+    var animatableData: AnimatablePair<Double, Double> {
+        get { .init(scale, hidden) }
+        set { (scale, hidden) = (newValue.first, newValue.second) }
+    }
+
+    var body: some View {
+        let height = RiverHeight.points(scale: scale, room: room)
+        // Partway back, there's less to hide than there was.
+        content(scale, min(hidden, RiverHeight.whole(scale) - height)).frame(height: height)
+    }
+}
+
 /// The moving state behind the river. A class, so a frame can advance it without redrawing any views.
 final class BudgetRiverSimulation {
     var lens: RiverLens?
@@ -146,8 +164,7 @@ final class BudgetRiverSimulation {
     private var carried = 0.0
     private var chosen: Int?, chosenFade = 0.0
 
-    /// Under the river, for the amounts and dates.
-    private static let captions = 44.0
+    private static let captions = RiverHeight.captions
 
     func step(to river: BudgetRiver, shape target: BudgetRiver.Shape, day: Int?, width: Double, at date: Date, animated: Bool) {
         let dt = min(max(date.timeIntervalSince(lastDate ?? date), 0), 0.05)
@@ -209,13 +226,13 @@ final class BudgetRiverSimulation {
         }
     }
 
-    private func layout(_ river: BudgetRiver, size: CGSize) -> Layout? {
+    private func layout(_ river: BudgetRiver, size: CGSize, scale stretch: Double, hidden: Double) -> Layout? {
         guard let lens, let shape else { return nil }
         var layout = Layout(lens: lens, shape: shape, elapsed: Double(river.elapsed))
         layout.zoom = min(max(lens.detail, 0), 1)
-        let width = size.width, stretch = RiverHeight.scale(points: size.height)
+        let width = size.width
         layout.openness = RiverHeight.openness(stretch)
-        layout.middle = (size.height - Self.captions) / 2
+        layout.middle = (RiverHeight.whole(stretch) - Self.captions) / 2 - hidden
         layout.tallest = RiverHeight.river * stretch
         layout.first = max(lens.x(0), 0)
         layout.last = min(lens.x(Double(river.dayCount)), width)
@@ -235,13 +252,13 @@ final class BudgetRiverSimulation {
         return layout
     }
 
-    func draw(_ river: BudgetRiver, in base: GraphicsContext, size: CGSize) {
-        guard let layout = layout(river, size: size) else { return }
-        let lens = layout.lens, zoom = layout.zoom, middle = layout.middle, window = middle * 2
+    func draw(_ river: BudgetRiver, in base: GraphicsContext, size: CGSize, scale stretch: Double, hidden: Double) {
+        guard let layout = layout(river, size: size, scale: stretch, hidden: hidden) else { return }
+        let lens = layout.lens, zoom = layout.zoom, middle = layout.middle, window = size.height - Self.captions
         let first = layout.first, last = layout.last, today = layout.today, bank = layout.bank, ahead = layout.ahead
 
         var context = base
-        context.clip(to: Path(CGRect(x: 0, y: 0, width: first + (last - first) * poured, height: size.height)))
+        context.clip(to: Path(CGRect(x: 0, y: 0, width: first + (last - first) * poured, height: window)))
         if bank > 0.5 { context.fill(Path(CGRect(x: first, y: middle - bank, width: last - first, height: bank * 2)), with: .color(.hairline.opacity(0.5))) }
         func widths(at x: Double) -> [Double] { layout.widths(at: x) }
 
@@ -256,7 +273,7 @@ final class BudgetRiverSimulation {
             edge = levels.last.map { (($0.edges.last ?? 0) - ($0.edges.first ?? 0)) / 2 } ?? 0
             var sideways = context
             sideways.concatenate(CGAffineTransform(a: 0, b: 1, c: 1, d: 0, tx: 0, ty: 0))
-            sideways.draw(River(colors: river.groups.map(\.color), levels: levels, isCurved: false), time: time, origin: -carried, visible: 0...window, spacing: 15 * max(RiverHeight.scale(points: size.height) / 2.5, 1))
+            sideways.draw(River(colors: river.groups.map(\.color), levels: levels, isCurved: false), time: time, origin: -carried, visible: 0...window, spacing: 15 * max(stretch / 2.5, 1))
 
             if bank > 0.5, let widest = levels.map({ ($0.edges.last ?? 0) - ($0.edges.first ?? 0) }).max(), widest > bank * 2 + 1 {
                 // Past the banks the river gets a red edge. The streams keep their own colors, since that's where the money went.
@@ -297,7 +314,7 @@ final class BudgetRiverSimulation {
         for day in 1..<max(river.dayCount, 2) {
             let isWeek = day.isMultiple(of: BudgetRiver.weekLength), x = lens.x(Double(day))
             guard x > first, x < last, isWeek || zoom > 0.02 else { continue }
-            context.fill(Path(CGRect(x: x - (isWeek ? 1 : 0.5), y: 4, width: isWeek ? 2 : 1, height: window - 8)), with: .color(.canvas.opacity(isWeek ? 1 : zoom)))
+            context.fill(Path(CGRect(x: x - (isWeek ? 1 : 0.5), y: 4 - hidden, width: isWeek ? 2 : 1, height: RiverHeight.whole(stretch) - Self.captions - 8)), with: .color(.canvas.opacity(isWeek ? 1 : zoom)))
         }
         if bank > 0.5 {
             for y in [middle - bank, middle + bank] {
@@ -319,10 +336,12 @@ final class BudgetRiverSimulation {
             for (group, width) in zip(river.groups, across) {
                 defer { top += width }
                 // Fades in as its stream gets thick enough to hold it.
-                let room = StreamMath.smooth((width - 14) / 5)
+                // One that's partly cut off has it in the middle of what shows.
+                let shows = max(top, 0)..<max(min(top + width, window), top, 0)
+                let room = StreamMath.smooth((shows.upperBound - shows.lowerBound - 14) / 5)
                 guard room > 0.01 else { continue }
                 context.opacity = opacity * room
-                let y = top + width / 2
+                let y = (shows.lowerBound + shows.upperBound) / 2
                 let text = context.resolve(Text(known.reduce(0) { $0 + group.days[$1] }.currencyWhole).font(.fixedFigtree(12, weight: .bold)).monospacedDigit().foregroundStyle(Color.onStream))
                 let size = text.measure(in: CGSize(width: 200, height: 40))
                 guard size.width + 8 <= to - from else { continue }
@@ -376,10 +395,10 @@ private struct RiverPinch: UIViewRepresentable {
     @Binding var isDown: Bool
     /// The river's height on the page.
     var height: Double
-    /// Whether the fingers are moving up and down, and how far across the middle of them is.
-    var onBegan: (Bool, Double) -> Void
+    /// Whether the fingers are moving up and down, where the middle of them is, and how much of the page the river could fill.
+    var onBegan: (Bool, CGPoint, Double) -> Void
     /// How much wider the fingers are than when they began. Answers with the river's new height.
-    var onChange: (Bool, Double, Double) -> Double
+    var onChange: (Bool, Double, CGPoint) -> Double
     /// How fast they were moving, as a share of the size each second.
     var onEnd: (Bool, Double) -> Void
 
@@ -399,12 +418,12 @@ private struct RiverPinch: UIViewRepresentable {
     final class Area: UIView, UIGestureRecognizerDelegate {
         var onDown: (Bool) -> Void = { _ in }
         var height = 0.0
-        var onBegan: (Bool, Double) -> Void = { _, _ in }
-        var onChange: (Bool, Double, Double) -> Double = { _, _, _ in 0 }
+        var onBegan: (Bool, CGPoint, Double) -> Void = { _, _, _ in }
+        var onChange: (Bool, Double, CGPoint) -> Double = { _, _, _ in 0 }
         var onEnd: (Bool, Double) -> Void = { _, _ in }
 
         private let pinch = Recognizer()
-        private var x = 0.0
+        private var middle = CGPoint.zero
         /// When the pinch began: how far the page was scrolled, the river's height, and how far down the river the fingers were.
         private var start = (scroll: 0.0, height: 0.0, held: 0.0)
         /// The pinch being followed, once it's clear which way it's going.
@@ -427,6 +446,12 @@ private struct RiverPinch: UIViewRepresentable {
             return above as? UIScrollView
         }
 
+        /// From the top of the river down to the end of what's on screen, with the page scrolled to its start.
+        private var room: Double {
+            guard let page else { return .infinity }
+            return page.bounds.height - page.adjustedContentInset.top - page.adjustedContentInset.bottom - convert(bounds.origin, to: page).y - 12
+        }
+
         override func didMoveToWindow() {
             super.didMoveToWindow()
             detach()
@@ -439,16 +464,16 @@ private struct RiverPinch: UIViewRepresentable {
 
         @objc private func pinched() {
             // With one finger left, the middle would jump to it.
-            if pinch.numberOfTouches > 1 { x = pinch.location(in: self).x }
+            if pinch.numberOfTouches > 1 { middle = pinch.location(in: self) }
             switch pinch.state {
             case .began, .changed:
                 guard let upright = pinch.direction.isUpright else { return }
                 if isUpright == nil {
                     isUpright = upright
-                    start = (Double(page?.contentOffset.y ?? 0), height, min(max(pinch.location(in: self).y / max(height, 1), 0), 1))
-                    onBegan(upright, x)
+                    start = (Double(page?.contentOffset.y ?? 0), height, min(max(middle.y / max(height, 1), 0), 1))
+                    onBegan(upright, middle, room)
                 }
-                let now = onChange(upright, pinch.scale, x)
+                let now = onChange(upright, pinch.scale, middle)
                 guard upright, let page else { return }
                 let change = max(now, RiverHeight.normal) - start.height
                 let scroll = max(RiverHeight.scroll(from: start.scroll, held: start.held, grownBy: change), min(-page.adjustedContentInset.top, start.scroll))

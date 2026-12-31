@@ -61,7 +61,7 @@ struct River: Equatable {
 extension GraphicsContext {
     /// Draws a river and its moving lines. `origin` is how far down a longer river this piece starts, so
     /// lines run unbroken from one piece to the next.
-    func draw(_ river: River, time: Double, origin: Double = 0, widest: Double? = nil, visible: ClosedRange<Double>? = nil) {
+    func draw(_ river: River, time: Double, origin: Double = 0, widest: Double? = nil, visible: ClosedRange<Double>? = nil, spacing: Double = 15) {
         guard river.levels.count > 1 else { return }
         for band in river.colors.indices {
             let width = widest ?? river.widest(band)
@@ -71,7 +71,7 @@ extension GraphicsContext {
             var inside = self
             inside.clip(to: shape)
             let strength = river.colors[band] == .streamFree ? 0.7 : 0.4
-            for lane in 0..<Int((width / 15).rounded(.up)) {
+            for lane in 0..<Int((width / spacing).rounded(.up)) {
                 let on = Double(13 + (lane * 7 + band * 3) % 4 * 7), length = on + Double(56 + (lane * 5 + band) % 5 * 14)
                 let moved = time * Double(32 + (lane + band) % 4 * 9) + Double(lane * 37 + band * 19) - origin
                 var start = river.top + (moved - river.top).truncatingRemainder(dividingBy: length)
@@ -88,7 +88,7 @@ extension GraphicsContext {
                         start += length
                     }
                 }
-                inside.stroke(path, with: .color(.white.opacity(strength * StreamMath.smooth(width / 15 - Double(lane)))), style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round))
+                inside.stroke(path, with: .color(.white.opacity(strength * StreamMath.smooth(width / spacing - Double(lane)))), style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round))
             }
         }
     }

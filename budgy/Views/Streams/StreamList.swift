@@ -55,8 +55,6 @@ struct StreamList<Menu: View>: View {
     var columns: Bool
     /// What pressing and holding a row offers.
     @ViewBuilder var menu: (StreamRow.ID) -> Menu
-    @Environment(\.self) private var environment
-    @State private var bars = RowBars()
 
     private var isGrid: Bool { columns && !typeSize.isAccessibilitySize }
 
@@ -64,41 +62,14 @@ struct StreamList<Menu: View>: View {
         RowsOrColumns(progress: isGrid ? 1 : 0) {
             ForEach(rows) { row in
                 if Menu.self == EmptyView.self {
-                    StreamRowView(row: row, isTile: isGrid, bars: bars)
+                    StreamRowView(row: row, isTile: isGrid)
                 } else {
-                    StreamRowView(row: row, isTile: isGrid, bars: bars).contextMenu { menu(row.id) }
+                    StreamRowView(row: row, isTile: isGrid).contextMenu { menu(row.id) }
                 }
             }
         }
         .animation(Motion.animation(Motion.gentle, reduceMotion: reduceMotion), value: isGrid)
-        .coordinateSpace(.named(RowBars.space))
-        .holdsWater(bars.source, hides: false)
-        .onChange(of: rows.map(\.id), initial: true) { bars.set(rows, environment) }
-        .onAppear { bars.set(rows, environment) }
     }
-}
-
-/// Where each row's bar is, so a page change can carry it to a row on the next page.
-private final class RowBars {
-    static let space = "streamList"
-    let source = WaterSource()
-    var frames: [StreamRow.ID: CGRect] = [:]
-
-    func set(_ rows: [StreamRow], _ environment: EnvironmentValues) {
-        source.bands = { [weak self] in
-            guard let self else { return [] }
-            // A long list only needs what could be on screen.
-            return rows.prefix(24).compactMap { row in
-                guard let frame = self.frames[row.id] else { return nil }
-                let width = frame.width * min(max(row.fraction, 0), 1)
-                return WaterBand(kind: .bar, color: row.barColor.components(in: environment), box: CGRect(x: frame.minX, y: frame.minY, width: width, height: frame.height))
-            }
-        }
-    }
-}
-
-private extension StreamRow {
-    var barColor: Color { isOver ? .negative : color }
 }
 
 extension StreamList where Menu == EmptyView {
@@ -152,10 +123,8 @@ private struct RowsOrColumns: Layout {
 private struct StreamRowView: View {
     @Environment(AppNavigation.self) private var navigation
     @Environment(\.dynamicTypeSize) private var typeSize
-    @Environment(\.tourTab) private var tab
     var row: StreamRow
     var isTile: Bool
-    var bars: RowBars
 
     var body: some View {
         HStack(alignment: .center, spacing: 0) {
@@ -244,12 +213,10 @@ private struct StreamRowView: View {
             .overlay {
                 GeometryReader { proxy in
                     Capsule()
-                        .fill(row.barColor)
+                        .fill(row.isOver ? Color.negative : row.color)
                         .frame(width: proxy.size.width * min(max(row.fraction, 0), 1))
                 }
-                .opacity(tab != nil && navigation.flow.hidden == tab ? 0 : 1)
             }
-            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(RowBars.space)) } action: { bars.frames[row.id] = $0 }
             .accessibilityHidden(true)
     }
 }

@@ -154,7 +154,7 @@ final class Tour {
                  text: "Budgy holds the money for your bills so you don't spend it. Tap one you pay, like rent or your phone, then put in the amount and the date. No bills? Tap Not now.", action: .addBill),
             Stop(tab: .home, parts: [.facts], title: "What's coming", text: "Your next bill, your next payday, and what's in checking."),
             Stop(tab: .budget, parts: [.stage, .list], title: "A budget for each group",
-                 text: "The river is as wide as what you spend. Past the lines, with a red edge, means more than an even pace. Pinch it sideways, or tap a week, to see each day. Pinch it up and down to see thin streams.",
+                 text: "The river is as wide as what you spend. Past the lines, with a red edge, means more than an even pace. Pinch it sideways, or tap a week, to see each day. Pinch it up and down to make thin streams thicker.",
                  emptyText: "Give each kind of spending a monthly amount, and this river shows how each week is going."),
             Stop(tab: .budget, parts: [.links], title: "Look further ahead",
                  text: "Compare months, see your lowest point in the next 90 days, and find every bill and subscription."),

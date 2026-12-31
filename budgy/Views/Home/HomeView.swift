@@ -305,7 +305,8 @@ private struct TodayHeader: View {
                     }
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(.inkSecondary)
-                    PageAmount(amount: monthly.left, size: 38)
+                    MoneyText(monthly.left, size: 38)
+                        .foregroundStyle(monthly.left < 0 ? Color.negative : .ink)
                 }
             }
             .buttonStyle(.pressable)

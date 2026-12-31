@@ -82,7 +82,7 @@ private struct BudgetPage: View {
             .contentShape(.rect)
             .onTapGesture { close() }
         } stage: {
-            RiverHeading(advice: river.advice, isDaily: $isDaily, isTall: $isTall).arrivesWithPage()
+            RiverHeading(advice: river.advice, isDaily: $isDaily)
             BudgetRiverField(river: river, isDaily: $isDaily, isTall: $isTall, day: $day)
                 .sensoryFeedback(.selection, trigger: selection)
         } listHeader: {
@@ -265,7 +265,6 @@ private struct BudgetPage: View {
 private struct RiverHeading: View {
     var advice: String
     @Binding var isDaily: Bool
-    @Binding var isTall: Bool
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
@@ -279,9 +278,7 @@ private struct RiverHeading: View {
     private var text: some View { Text(advice).font(.subheadline.weight(.semibold)) }
 
     private var button: some View {
-        Button(isDaily || isTall ? "Whole month" : "Day by day") {
-            if isDaily || isTall { (isDaily, isTall) = (false, false) } else { isDaily = true }
-        }
+        Button(isDaily ? "Whole month" : "Day by day") { isDaily.toggle() }
             .font(.subheadline.weight(.semibold))
             .foregroundStyle(.accentInk)
             .buttonStyle(.plain)

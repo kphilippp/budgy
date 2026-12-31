@@ -15,11 +15,6 @@ struct StreamPage<Top: View, Stage: View, ListHeader: View, Content: View>: View
     @Environment(\.verticalSizeClass) private var verticalSize
     @Environment(\.modelContext) private var context
     @Environment(SyncService.self) private var sync
-    @State private var source = {
-        let source = WaterSource()
-        source.isPage = true
-        return source
-    }()
 
     var facts: [Fact] = []
     /// The title and key number.
@@ -43,18 +38,16 @@ struct StreamPage<Top: View, Stage: View, ListHeader: View, Content: View>: View
                         list
                     }
                     .tourSpot(.list)
-                    .arrivesWithPage()
                     if !pins, !facts.isEmpty { FactStrip(facts: facts).tourSpot(.facts) }
                 }
                 .tourContent()
             }
             .followsTour()
-            .holdsWater(source, hides: false)
             .refreshable { await sync.sync(context: context) }
             // Painted over rather than masked, so moving streams never have to be drawn twice.
             .overlay(alignment: .top) { fade(from: .top, to: .bottom, height: 10) }
             .overlay(alignment: .bottom) { if pins, !facts.isEmpty { fade(from: .bottom, to: .top, height: 28) } }
-            if pins, !facts.isEmpty { FactStrip(facts: facts).arrivesWithPage().tourSpot(.facts) }
+            if pins, !facts.isEmpty { FactStrip(facts: facts).tourSpot(.facts) }
         }
     }
 
@@ -88,7 +81,8 @@ struct StreamHeader<Trailing: View>: View {
                 Text(title)
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(.inkSecondary)
-                PageAmount(amount: amount, size: 38)
+                MoneyText(amount, size: 38)
+                    .foregroundStyle(amount < 0 ? Color.negative : .ink)
             }
             Spacer(minLength: 8)
             VStack(alignment: typeSize.isAccessibilitySize ? .leading : .trailing, spacing: 3) { trailing }

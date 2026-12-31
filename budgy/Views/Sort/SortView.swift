@@ -100,7 +100,7 @@ private struct SortPage: View {
             header
         } stage: {
             StreamField(height: SortStreams.height, scene: streams.scene) { tap($0, lanes: lanes) }
-                .overlay(alignment: .top) { card.arrivesWithPage() }
+                .overlay(alignment: .top) { card }
                 .gesture(dragGesture(lanes: lanes, aim: aim))
         } listHeader: {
             if current != nil { action(for: lanes[aim]) }

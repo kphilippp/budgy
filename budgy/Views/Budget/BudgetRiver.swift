@@ -298,9 +298,25 @@ struct RiverLens {
     }
 }
 
+/// Which way a pinch is going. Fingers nearly always rest at a slant, so it's how they move that counts, not how they sit.
+struct PinchDirection {
+    private var start: (across: Double, down: Double)?
+    private(set) var isUpright: Bool?
+
+    /// Takes how far apart the fingers are each way. Answers once they've moved enough to tell, then never changes its mind.
+    mutating func move(across: Double, down: Double) -> Bool? {
+        if let isUpright { return isUpright }
+        guard let start else { self.start = (across, down); return nil }
+        let sideways = abs(across - start.across), upright = abs(down - start.down)
+        guard max(sideways, upright) >= 6 else { return nil }
+        isUpright = upright >= sideways
+        return isUpright
+    }
+}
+
 /// How tall the river is drawn, and which part of it shows. Works like `RiverLens`, up and down.
 struct RiverHeight {
-    static let most = 4.0
+    static let most = 10.0
 
     /// The middle of the window, and half the river's height before it's stretched.
     var middle: Double

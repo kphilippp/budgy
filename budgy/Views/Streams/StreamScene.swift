@@ -123,56 +123,6 @@ struct StreamScene: Equatable {
     }
 }
 
-extension StreamScene {
-    /// The same picture as plain water, for turning into another page's.
-    func water(in environment: EnvironmentValues) -> [WaterBand] {
-        let parents = Dictionary(ribbons.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        var bands = ribbons.sorted { ($0.branch == nil ? 0 : 1, $0.x1) < ($1.branch == nil ? 0 : 1, $1.x1) }.flatMap { ribbon -> [WaterBand] in
-            var ribbon = ribbon
-            if let branch = ribbon.branch, let parent = parents[branch.parent] {
-                ribbon.x0 = parent.x1 + parent.w1 * branch.start
-                ribbon.w0 = parent.w1 * branch.width
-            }
-            let color = ribbon.color.components(in: environment)
-            var faint = color
-            faint.w *= 0.2
-            var parts: [WaterBand] = []
-            if ribbon.fill < 0.999 { parts.append(WaterBand(kind: .faint, color: faint) { ribbon.edges(at: $0) }) }
-            if ribbon.fill > 0.001 { parts.append(WaterBand(color: color) { ribbon.edges(at: $0 * ribbon.fill) }) }
-            if let tank = ribbon.tank, tank.level > 0.004 {
-                let level = tank.height * min(tank.level, 1), left = ribbon.x1 + (ribbon.w1 - tank.width) / 2, bottom = ribbon.y1 + tank.height
-                parts.append(WaterBand(color: tank.color.components(in: environment)) { along in
-                    let y = bottom - level * (1 - along)
-                    return (CGPoint(x: left, y: y), CGPoint(x: left + tank.width, y: y))
-                })
-            }
-            return parts
-        }
-        if source.width > 0 { bands.append(WaterBand(kind: .ink, color: Color.ink.components(in: environment), box: source.frame)) }
-        return bands
-    }
-}
-
-private extension Ribbon {
-    /// Both edges, `along` of the way down.
-    func edges(at along: Double) -> (left: CGPoint, right: CGPoint) {
-        let y = y0 + (bottom - y0) * along
-        var across = 1.0
-        if y < y1 {
-            // The curve is drawn by its own measure, so find the point on it at this height.
-            var low = 0.0, high = 1.0
-            for _ in 0..<14 {
-                let t = (low + high) / 2, rest = 1 - t, middle = (y0 + y1) / 2
-                let height = y0 * rest * rest * rest + 3 * middle * rest * t + y1 * t * t * t
-                if height < y { low = t } else { high = t }
-            }
-            across = StreamMath.smooth(low)
-        }
-        let left = x0 + (x1 - x0) * across, width = w0 + (w1 - w0) * across
-        return (CGPoint(x: left, y: y), CGPoint(x: left + width, y: y))
-    }
-}
-
 // MARK: - Sharing out width
 
 enum StreamMath {

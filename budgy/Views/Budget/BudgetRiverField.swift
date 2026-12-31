@@ -21,12 +21,12 @@ struct BudgetRiverField: View {
 
     var body: some View {
         let isPaused = reduceMotion || !isVisible || !isOnScreen || scenePhase != .active, shape = river.shape
-        RiverWindow(scale: height.scale, hidden: height.hidden, room: height.room) { scale, hidden in
+        RiverWindow(scale: height.scale, room: height.room) { scale in
             TimelineView(.animation(paused: isPaused)) { timeline in
                 Canvas { context, size in
                     _ = redraws
                     simulation.step(to: river, shape: shape, day: day, width: size.width, at: timeline.date, animated: !reduceMotion)
-                    simulation.draw(river, in: context, size: size, scale: scale, hidden: hidden)
+                    simulation.draw(river, in: context, size: size, scale: scale)
                 }
             }
             // A new timeline for each start: one that begins paused can miss being started. See StreamField.
@@ -35,9 +35,9 @@ struct BudgetRiverField: View {
             .contentShape(.rect)
             .onTapGesture { tap(at: $0.x) }
             .background(RiverPinch(isDown: $isPinching, height: height.points, onBegan: { isUpright, middle, room in
-                if isUpright { height.beginPinch(at: middle.y, room: room) } else { simulation.lens?.beginPinch(at: middle.x) }
+                if isUpright { height.beginPinch(room: room) } else { simulation.lens?.beginPinch(at: middle.x) }
             }, onChange: { isUpright, scale, middle in
-                if isUpright { height.pinch(scale: scale, at: middle.y) } else { simulation.lens?.pinch(scale: scale, at: middle.x) }
+                if isUpright { height.pinch(scale: scale) } else { simulation.lens?.pinch(scale: scale, at: middle.x) }
                 changed()
                 return height.points
             }, onEnd: { isUpright, speed in
@@ -131,23 +131,18 @@ struct BudgetRiverField: View {
     }
 }
 
-/// Gives the river its room, and passes along how closely it's looked at. Animated together, so settling never shows a gap.
+/// Gives the river its room, and passes along how closely it's looked at, so both settle together.
 private struct RiverWindow<Content: View>: View, Animatable {
     var scale: Double
-    var hidden: Double
     var room: Double
-    @ViewBuilder var content: (_ scale: Double, _ hidden: Double) -> Content
+    @ViewBuilder var content: (_ scale: Double) -> Content
 
-    var animatableData: AnimatablePair<Double, Double> {
-        get { .init(scale, hidden) }
-        set { (scale, hidden) = (newValue.first, newValue.second) }
+    var animatableData: Double {
+        get { scale }
+        set { scale = newValue }
     }
 
-    var body: some View {
-        let height = RiverHeight.points(scale: scale, room: room)
-        // Partway back, there's less to hide than there was.
-        content(scale, min(hidden, RiverHeight.whole(scale) - height)).frame(height: height)
-    }
+    var body: some View { content(scale).frame(height: RiverHeight.points(scale: scale, room: room)) }
 }
 
 /// The moving state behind the river. A class, so a frame can advance it without redrawing any views.
@@ -212,48 +207,53 @@ final class BudgetRiverSimulation {
     private struct Layout {
         var lens: RiverLens, shape: BudgetRiver.Shape
         var elapsed: Double
-        var zoom = 0.0, openness = 0.0, middle = 0.0, points = 0.0, tallest = 0.0
+        var zoom = 0.0, scale = 1.0, middle = 0.0, tallest = 0.0
+        /// How much of the widest stretch a dollar a day is.
+        var share = 0.0
         var first = 0.0, last = 0.0, today = 0.0
         /// Half the distance between the banks, and half the river still to come.
         var bank = 0.0, ahead = 0.0
 
+        /// How thick a rate is drawn. The river, its banks and what's to come all go by this, so over is always outside.
+        func thickness(_ rate: Double) -> Double { RiverHeight.thickness(rate * share, scale: scale, space: tallest) }
+
         /// Across the river at one place: how wide each group is.
         func widths(at x: Double) -> [Double] {
             let day = min(lens.day(at: x), elapsed)
-            let widths = (0..<shape.groupCount).map { max(shape.rate($0, at: day, zoom: zoom, openness: openness), 0) * points }
-            let total = widths.reduce(0, +), fit = total > tallest ? tallest / total : 1
-            return widths.map { $0 * fit }
+            let rates = (0..<shape.groupCount).map { max(shape.rate($0, at: day, zoom: zoom, openness: RiverHeight.openness(scale)), 0) }
+            let total = rates.reduce(0, +), fit = total > 0 ? thickness(total) / total : 0
+            return rates.map { $0 * fit }
         }
     }
 
-    private func layout(_ river: BudgetRiver, size: CGSize, scale stretch: Double, hidden: Double) -> Layout? {
+    private func layout(_ river: BudgetRiver, size: CGSize, scale stretch: Double) -> Layout? {
         guard let lens, let shape else { return nil }
         var layout = Layout(lens: lens, shape: shape, elapsed: Double(river.elapsed))
         layout.zoom = min(max(lens.detail, 0), 1)
         let width = size.width
-        layout.openness = RiverHeight.openness(stretch)
-        layout.middle = (RiverHeight.whole(stretch) - Self.captions) / 2 - hidden
-        layout.tallest = RiverHeight.river * stretch
+        layout.scale = stretch
+        layout.middle = (size.height - Self.captions) / 2
+        layout.tallest = size.height - Self.captions - (RiverHeight.normal - Self.captions - RiverHeight.river)
         layout.first = max(lens.x(0), 0)
         layout.last = min(lens.x(Double(river.dayCount)), width)
         layout.today = min(lens.x(Double(river.elapsed)), layout.last)
         guard layout.last > layout.first else { return nil }
 
-        // Points per dollar a day. A rare huge day is cut off at the tallest rather than squashing every other day flat.
-        // Weeks are there to be compared, so they keep their true sizes unless the banks would all but touch.
+        // A rare huge day is cut off at the tallest rather than squashing every other day flat.
+        // Weeks are there to be compared, so none is cut off unless the banks would all but touch.
         func scale(_ widest: Double, thinnestBanks: Double) -> Double {
             guard widest > 0 else { return 0 }
-            return max(RiverHeight.river / widest, shape.evenDay > 0 ? thinnestBanks / shape.evenDay : 0)
+            return max(1 / widest, shape.evenDay > 0 ? thinnestBanks / RiverHeight.river / shape.evenDay : 0)
         }
         let wide = scale(shape.widestMonth, thinnestBanks: 10)
-        layout.points = (wide + (scale(shape.widestDay, thinnestBanks: 30) - wide) * layout.zoom) * stretch
-        layout.bank = shape.evenDay * layout.points / 2
-        layout.ahead = min(shape.dayAhead * layout.points, layout.tallest) / 2
+        layout.share = wide + (scale(shape.widestDay, thinnestBanks: 30) - wide) * layout.zoom
+        layout.bank = layout.thickness(shape.evenDay) / 2
+        layout.ahead = layout.thickness(shape.dayAhead) / 2
         return layout
     }
 
-    func draw(_ river: BudgetRiver, in base: GraphicsContext, size: CGSize, scale stretch: Double, hidden: Double) {
-        guard let layout = layout(river, size: size, scale: stretch, hidden: hidden) else { return }
+    func draw(_ river: BudgetRiver, in base: GraphicsContext, size: CGSize, scale stretch: Double) {
+        guard let layout = layout(river, size: size, scale: stretch) else { return }
         let lens = layout.lens, zoom = layout.zoom, middle = layout.middle, window = size.height - Self.captions
         let first = layout.first, last = layout.last, today = layout.today, bank = layout.bank, ahead = layout.ahead
 
@@ -314,7 +314,7 @@ final class BudgetRiverSimulation {
         for day in 1..<max(river.dayCount, 2) {
             let isWeek = day.isMultiple(of: BudgetRiver.weekLength), x = lens.x(Double(day))
             guard x > first, x < last, isWeek || zoom > 0.02 else { continue }
-            context.fill(Path(CGRect(x: x - (isWeek ? 1 : 0.5), y: 4 - hidden, width: isWeek ? 2 : 1, height: RiverHeight.whole(stretch) - Self.captions - 8)), with: .color(.canvas.opacity(isWeek ? 1 : zoom)))
+            context.fill(Path(CGRect(x: x - (isWeek ? 1 : 0.5), y: 4, width: isWeek ? 2 : 1, height: window - 8)), with: .color(.canvas.opacity(isWeek ? 1 : zoom)))
         }
         if bank > 0.5 {
             for y in [middle - bank, middle + bank] {
@@ -336,12 +336,10 @@ final class BudgetRiverSimulation {
             for (group, width) in zip(river.groups, across) {
                 defer { top += width }
                 // Fades in as its stream gets thick enough to hold it.
-                // One that's partly cut off has it in the middle of what shows.
-                let shows = max(top, 0)..<max(min(top + width, window), top, 0)
-                let room = StreamMath.smooth((shows.upperBound - shows.lowerBound - 14) / 5)
+                let room = StreamMath.smooth((width - 14) / 5)
                 guard room > 0.01 else { continue }
                 context.opacity = opacity * room
-                let y = (shows.lowerBound + shows.upperBound) / 2
+                let y = top + width / 2
                 let text = context.resolve(Text(known.reduce(0) { $0 + group.days[$1] }.currencyWhole).font(.fixedFigtree(12, weight: .bold)).monospacedDigit().foregroundStyle(Color.onStream))
                 let size = text.measure(in: CGSize(width: 200, height: 40))
                 guard size.width + 8 <= to - from else { continue }

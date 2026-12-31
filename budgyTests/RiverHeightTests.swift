@@ -20,23 +20,29 @@ struct RiverHeightTests {
         #expect(pinched(to: 0.5, from: pinched(to: 3)).scale == 1.5, "Carries on from where it was")
     }
 
-    @Test("Once it fills the screen it stops growing, and what's between your fingers stays there")
-    func clipping() {
+    @Test("Once it fills the screen only the river keeps growing")
+    func filling() {
         var height = RiverHeight()
-        height.beginPinch(at: 200, room: 500)
-        height.pinch(scale: 1.8, at: 200)
-        #expect(height.points < 500 && height.hidden == 0, "Nothing is cut off while there's room")
-        for step in 19...40 { height.pinch(scale: Double(step) / 10, at: 200) }
+        height.beginPinch(room: 500)
+        height.pinch(scale: 1.8)
+        #expect(height.points < 500)
+        height.pinch(scale: 4)
         #expect(height.points == 500 && height.scale == 4)
-        #expect(height.hidden > 0 && height.hidden < RiverHeight.whole(4) - 500, "Cut off above and below")
-        var top = height
-        top.pinch(scale: 4, at: 2_000)
-        #expect(top.hidden == 0, "Never goes past its own top")
-        height.pinch(scale: 1, at: 200)
-        #expect(height.points == RiverHeight.normal && height.hidden == 0)
-        height.beginPinch(at: 0, room: 40)
-        height.pinch(scale: 4, at: 0)
+        height.pinch(scale: 1)
+        #expect(height.points == RiverHeight.normal)
+        height.beginPinch(room: 40)
+        height.pinch(scale: 4)
         #expect(height.points == 366, "Little of the page is left, but it still grows some")
+    }
+
+    @Test("Thin stretches start 3/5 thicker, and nothing outgrows its space", arguments: [1.0, 2, 4, 6])
+    func thickness(scale: Double) {
+        let space = min(RiverHeight.river * scale, 440)
+        func thick(_ share: Double) -> Double { RiverHeight.thickness(share, scale: scale, space: space) }
+        #expect(abs(thick(0.001) / (0.001 * RiverHeight.river * scale) - 1.6) < 0.01)
+        #expect(abs(thick(1) - space) < 0.001, "The widest just fits")
+        #expect(thick(5) == space && thick(0) == 0)
+        #expect(zip([0.1, 0.3, 0.6, 0.9], [0.3, 0.6, 0.9, 1]).allSatisfy { thick($0) < thick($1) }, "Wider stays wider")
     }
 
     @Test("Growing leaves the page where it is, and shrinking brings the river back into view")

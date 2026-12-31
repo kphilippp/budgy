@@ -204,7 +204,7 @@ xcrun simctl launch booted com.kevinphilip.budgy -BudgyDemo YES -BudgyNoPayday Y
 `-BudgyDemo YES` signs into the test account with the Demo Bank (first run only),
 `-BudgyNoPayday YES` keeps the payday flow closed, `-BudgyTab` is `home|budget|sort|goals|accounts`,
 `-appearance` is `dark|light`, `-hasCompletedOnboarding NO` shows onboarding (`-BudgyOnboardingStep card` opens one step),
-`-BudgyTour 0` starts the walkthrough at that stop, `-BudgyCard YES` fills in the demo card's dates and a payment.
+`-BudgyTour 0` starts the walkthrough at that stop, `-BudgyCard YES` fills in the demo card's dates and a payment, `-BudgyScore YES` types in five credit scores and adds two cards, `-BudgyTwice YES` adds a double charge to flag.
 `-BudgyOpen bills|bill|found|transactions|purchase|group|months|days|debt|settings|ask|paycheck|themes|icons|costs|credit` opens a screen
 directly, `-BudgyAsk "Can I spend $400?|What bills are due?"` asks each question in Ask Budgy,
 and `-BudgyGoals YES` adds two goals to an account with none.

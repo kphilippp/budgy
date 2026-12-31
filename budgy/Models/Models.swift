@@ -469,10 +469,38 @@ extension String {
     }
 }
 
+// MARK: - CreditScore
+
+/// A credit score typed in by hand. Banks don't send it, and it stays on this iPhone.
+@Model
+final class CreditScore {
+    static let range = 300...850
+
+    /// The start of the day it was true.
+    var date: Date = Date.now
+    var score: Int = 0
+
+    init(date: Date, score: Int) {
+        self.date = date
+        self.score = score
+    }
+
+    /// Saves a score, replacing one from the same day.
+    static func record(_ score: Int, on date: Date, in context: ModelContext) {
+        let day = Calendar.current.startOfDay(for: date)
+        if let existing = (try? context.fetch(FetchDescriptor<CreditScore>()))?.first(where: { Calendar.current.isDate($0.date, inSameDayAs: day) }) {
+            existing.score = score
+        } else {
+            context.insert(CreditScore(date: day, score: score))
+        }
+        try? context.save()
+    }
+}
+
 /// All model types, for building the container.
 enum BudgySchema {
     static let models: [any PersistentModel.Type] = [
         Account.self, BalanceSnapshot.self, Category.self, Transaction.self,
-        RecurringItem.self, Goal.self, PaySchedule.self, PlaidItem.self, MerchantRule.self
+        RecurringItem.self, Goal.self, PaySchedule.self, PlaidItem.self, MerchantRule.self, CreditScore.self
     ]
 }

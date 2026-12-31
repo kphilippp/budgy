@@ -4,14 +4,12 @@ import Foundation
 struct Insight: Identifiable {
     enum Kind: Int {
         // In the order they matter.
-        case chargedAfterCancel, chargedTwice, shortCheck, priceUp, cardNearLimit, fees, renewing, habit, maybeEnded
+        case chargedAfterCancel, chargedTwice, shortCheck, fees
     }
 
     enum Target {
         case transaction(Transaction)
         case charges(String)
-        case recurring(RecurringItem)
-        case credit
     }
 
     var kind: Kind
@@ -40,10 +38,10 @@ extension FinanceEngine {
     private func ago(_ days: Int) -> Date { calendar.date(byAdding: .day, value: -days, to: calendar.startOfDay(for: now)) ?? now }
     private func short(_ date: Date) -> String { date.formatted(.dateTime.month(.abbreviated).day()) }
 
-    /// What needs a look in your last few months, most important first.
-    /// Going over in a group isn't here: Today and Budget already show it on the group itself.
-    func insights(limit: Int = 6) -> [Insight] {
-        let found = subscriptionFindings() + chargedTwice() + [shortCheck(), cardNearLimit(), fees(), habit()].compactMap(\.self)
+    /// Money that may have gone wrong, most important first.
+    /// Groups going over, price changes, renewals and card use aren't here: Today, Bills and Credit already show those.
+    func insights(limit: Int = 4) -> [Insight] {
+        let found = chargedAfterCancel() + chargedTwice() + [shortCheck(), fees()].compactMap(\.self)
         return Array(found.sorted { ($0.kind.rawValue, -$0.weight, $0.id) < ($1.kind.rawValue, -$1.weight, $1.id) }.prefix(limit))
     }
 
@@ -76,32 +74,12 @@ extension FinanceEngine {
 
     // MARK: Subscriptions
 
-    private func subscriptionFindings() -> [Insight] {
-        let review = subscriptionInsights
-        var found = review.chargedAfterCancel.map { charge in
+    private func chargedAfterCancel() -> [Insight] {
+        subscriptionInsights.chargedAfterCancel.map { charge in
             Insight(kind: .chargedAfterCancel, id: "after-\(charge.id)", title: "\(charge.item.name) charged you after you cancelled",
                     detail: "\(charge.transaction.amount.currency) on \(short(charge.transaction.date)). Ask them for it back.",
                     action: "See the charge", target: .transaction(charge.transaction), weight: charge.transaction.amount)
         }
-        found += activeSubscriptions.filter(\.hasPriceIncrease).compactMap { item in
-            let yearly = (item.amount - item.previousAmount) * item.frequency.occurrencesPerYear
-            guard yearly >= 6 else { return nil }
-            return Insight(kind: .priceUp, id: "price-\(item.id)", title: "\(item.name) went up \((item.amount - item.previousAmount).currency)",
-                           detail: "\(item.previousAmount.currency) to \(item.amount.currency), \(yearly.currencyWhole) more a year.",
-                           action: "See \(item.name)", target: .recurring(item), weight: yearly)
-        }
-        found += review.renewingSoon.map { item in
-            Insight(kind: .renewing, id: "renew-\(item.id)", title: "\(item.name) renews \(short(item.nextDueDate))",
-                    detail: "\(item.amount.currency) \(item.frequency.plain). Cancel before then if you don't use it.",
-                    action: "See \(item.name)", target: .recurring(item), weight: item.amount)
-        }
-        found += review.noRecentCharge.compactMap { item in
-            guard let last = item.lastChargedDate else { return nil }
-            return Insight(kind: .maybeEnded, id: "ended-\(item.id)", title: "\(item.name) hasn't charged you lately",
-                           detail: "The last one was \(short(last)). If you cancelled, mark it as ended so Budgy stops holding \(item.amount.currency).",
-                           action: "See \(item.name)", target: .recurring(item), weight: item.monthlyCost)
-        }
-        return found
     }
 
     // MARK: Charges
@@ -122,18 +100,6 @@ extension FinanceEngine {
         }
     }
 
-    /// The place you go back to most.
-    private func habit() -> Insight? {
-        let recent = includedTransactions.filter { $0.kind == .expense && $0.amount > 0 && $0.recurringItem == nil && $0.date >= ago(30) }
-        let places = Dictionary(grouping: recent) { $0.displayName.merchantKey }.filter { !$0.key.isEmpty && $0.value.count >= 5 }
-        guard let visits = places.values.max(by: { $0.reduce(0) { $0 + $1.amount } < $1.reduce(0) { $0 + $1.amount } }), let first = visits.first else { return nil }
-        let total = visits.reduce(0) { $0 + $1.amount }
-        guard total >= 30 else { return nil }
-        return Insight(kind: .habit, id: "habit-\(first.displayName.merchantKey)", title: "\(first.displayName), \(visits.count) times in 30 days",
-                       detail: "\(total.currencyWhole) in all, about \((total / Double(visits.count)).currencyWhole) each time. At that pace it's \((total * 365 / 30).currencyWhole) a year.",
-                       action: "See the charges", target: .charges(first.displayName), weight: total)
-    }
-
     private func fees() -> Insight? {
         let charges = includedTransactions.filter {
             $0.date >= ago(90) && $0.amount > 0 && ($0.plaidCategory.hasPrefix(Self.feeCategory) || $0.name.localizedCaseInsensitiveContains("interest charge"))
@@ -142,11 +108,11 @@ extension FinanceEngine {
         // A couple of dollars isn't worth your attention.
         guard total >= 10, let biggest = charges.max(by: { $0.amount < $1.amount }) else { return nil }
         let detail = charges.count == 1 ? "\(biggest.displayName) on \(short(biggest.date))." : "\(charges.count) charges in 90 days. The biggest was \(biggest.amount.currency), \(biggest.displayName) on \(short(biggest.date))."
-        return Insight(kind: .fees, id: "fees", title: "\(total.currencyWhole) went to bank fees and interest", detail: detail,
+        return Insight(kind: .fees, id: "fees-\(biggest.id)", title: "\(total.currencyWhole) went to bank fees and interest", detail: detail,
                        action: "See the biggest", target: .transaction(biggest), weight: total)
     }
 
-    // MARK: Pay and cards
+    // MARK: Pay
 
     private func shortCheck() -> Insight? {
         guard let last = paychecks.first, last.date >= ago(14), paychecks.count >= 3 else { return nil }
@@ -155,13 +121,5 @@ extension FinanceEngine {
         return Insight(kind: .shortCheck, id: "short-\(last.id)", title: "Your last check was \(short.currencyWhole) short",
                        detail: "\((-last.amount).currencyWhole) landed \(self.short(last.date)), and your usual is \(basePaycheck.currencyWhole). Safe to Spend already counts the smaller one.",
                        action: "See the check", target: .transaction(last), weight: short)
-    }
-
-    private func cardNearLimit() -> Insight? {
-        guard let plan = cardPlans.first(where: \.needsPayment) else { return nil }
-        let card = plan.card
-        return Insight(kind: .cardNearLimit, id: "card-\(card.id)", title: "\(card.name) is at \(CardPlan.percent(plan.used)) of its limit",
-                       detail: "\(plan.headline). \(plan.detail)",
-                       action: "See your credit", target: .credit, weight: plan.amount)
     }
 }

@@ -139,6 +139,34 @@ struct RootView: View {
                     payment.account = account
                 }
             }
+            // `-BudgyTwice YES` charges the demo account twice for the same thing.
+            if UserDefaults.standard.bool(forKey: "BudgyTwice"), let checking = try? context.fetch(FetchDescriptor<Account>()).first(where: { $0.kind == .checking }) {
+                for _ in 0..<2 {
+                    let charge = Transaction(name: "BLUE HARBOR GRILL", merchant: "Blue Harbor Grill", amount: 48.6, date: .now, kind: .expense)
+                    context.insert(charge)
+                    charge.account = checking
+                }
+            }
+            // `-BudgyScore YES` types in five months of credit scores, and adds two cards with a history.
+            if UserDefaults.standard.bool(forKey: "BudgyScore") {
+                for (back, score) in [(4, 688), (3, 695), (2, 691), (1, 704), (0, 712)] {
+                    if let date = Calendar.current.date(byAdding: .month, value: -back, to: .now) { CreditScore.record(score, on: date, in: context) }
+                }
+                if let all = try? context.fetch(FetchDescriptor<Account>()), !all.contains(where: { $0.name == "Travel Rewards" }) {
+                    for (name, limit, balances) in [("Travel Rewards", 7_000.0, [900.0, 2_400, 3_100, 1_500, 1_200]), ("Store Card", 1_500, [200, 700, 640, 500, 580])] {
+                        let card = Account(name: name, institution: "Demo", kind: .creditCard, balance: balances.last ?? 0)
+                        card.creditLimit = limit
+                        card.sortOrder = all.count
+                        context.insert(card)
+                        for (index, balance) in balances.dropLast().enumerated() {
+                            guard let date = Calendar.current.date(byAdding: .month, value: index - 4, to: .now) else { continue }
+                            let snapshot = BalanceSnapshot(date: date, balance: -balance)
+                            context.insert(snapshot)
+                            snapshot.account = card
+                        }
+                    }
+                }
+            }
             // `-BudgyTour 0` starts the walkthrough at that stop.
             if UserDefaults.standard.object(forKey: "BudgyTour") != nil { tour.start(hasCard: true, at: UserDefaults.standard.integer(forKey: "BudgyTour")) }
             if let raw = UserDefaults.standard.string(forKey: "BudgyOpen") { screen = ReviewScreen(rawValue: raw) }

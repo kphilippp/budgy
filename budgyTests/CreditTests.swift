@@ -263,3 +263,39 @@ struct TourTests {
         #expect(try data.engine().safeToSpend().amount == 0)
     }
 }
+
+@Suite("Credit score", .serialized)
+struct CreditScoreTests {
+    @Test("Each month keeps its last score and how full the cards were when it ended")
+    func months() throws {
+        let setup = try CardFixture(owed: 500)
+        setup.snapshot(setup.card, -900, day(10, 5))
+        setup.snapshot(setup.card, -200, day(10, 28))
+        setup.snapshot(setup.card, -800, day(11, 20))
+        for (score, date) in [(690, day(10, 3)), (700, day(10, 30)), (712, day(12, 2))] { CreditScore.record(score, on: date, in: setup.data.context) }
+        let scores = try setup.data.context.fetch(FetchDescriptor<CreditScore>())
+        let history = CreditHistory(scores: scores, cards: [setup.card], now: setup.data.now)
+        #expect(history.months.map(\.id) == (7...12).map { day($0, 1) })
+        #expect(history.months.map(\.score) == [nil, nil, nil, 700, nil, 712])
+        #expect(history.months.map(\.used) == [nil, nil, nil, 0.1, 0.4, 0.25])
+        #expect(history.latest?.score == 712 && history.change?.points == 12)
+    }
+
+    @Test("Typing a score again on the same day replaces it")
+    func again() throws {
+        let data = try Fixture()
+        CreditScore.record(700, on: day(12, 1), in: data.context)
+        CreditScore.record(706, on: day(12, 1), in: data.context)
+        #expect(try data.context.fetch(FetchDescriptor<CreditScore>()).map(\.score) == [706])
+        #expect(CreditHistory(scores: [], cards: []).latest == nil)
+    }
+
+    @Test("Nothing divides by zero without limits or balances")
+    func empty() throws {
+        let setup = try CardFixture(owed: 500, limit: 0)
+        #expect(CreditHistory(scores: [], cards: [setup.card], now: setup.data.now).months.allSatisfy { $0.used == nil })
+    }
+
+    @Test("Score ranges", arguments: [(850, "Exceptional"), (799, "Very good"), (739, "Good"), (669, "Fair"), (579, "Poor")])
+    func bands(score: Int, band: String) { #expect(CreditHistory.band(score) == band) }
+}

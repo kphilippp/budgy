@@ -30,6 +30,7 @@ struct StartOverTests {
         past.plaidTransactionID = "t2"
         past.account = closed
         data.charge("Typed in", 10, day(12, 6), category: old)
+        CreditScore.record(700, on: day(12, 1), in: context)
         try context.save()
 
         StartOver.run(context: context)
@@ -42,6 +43,7 @@ struct StartOverTests {
         #expect(groceries.recurringItem == nil && groceries.notes.isEmpty)
         #expect(past.category?.name == "Gas & Transportation")
         #expect(try context.fetchCount(FetchDescriptor<Goal>()) == 0)
+        #expect(try context.fetchCount(FetchDescriptor<CreditScore>()) == 0)
         #expect(try context.fetchCount(FetchDescriptor<PaySchedule>()) == 0)
         #expect(try context.fetchCount(FetchDescriptor<MerchantRule>()) == 0)
         #expect(try context.fetchCount(FetchDescriptor<RecurringItem>()) == 0)

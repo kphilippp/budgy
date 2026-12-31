@@ -14,6 +14,7 @@ enum StartOver {
         all(PaySchedule.self).forEach(context.delete)
         all(MerchantRule.self).forEach(context.delete)
         all(Category.self).forEach(context.delete)
+        all(CreditScore.self).forEach(context.delete)
         all(Transaction.self).filter { $0.plaidTransactionID.isEmpty }.forEach(context.delete)
         // An account with bank history stays, even if its bank was disconnected since.
         all(Account.self).filter { !$0.isLinked && ($0.transactions ?? []).allSatisfy(\.plaidTransactionID.isEmpty) }.forEach(context.delete)
@@ -35,7 +36,7 @@ enum StartOver {
         SyncService.detectRecurring(context: context)
 
         let defaults = UserDefaults.standard
-        for key in [SettingsKeys.faceIDEnabled, SettingsKeys.notificationsEnabled, SettingsKeys.rothLimit, SettingsKeys.cardPaidSeen] + DebtTerms.keys {
+        for key in [SettingsKeys.faceIDEnabled, SettingsKeys.notificationsEnabled, SettingsKeys.rothLimit, SettingsKeys.cardPaidSeen, SettingsKeys.alertsSeen] + DebtTerms.keys {
             defaults.removeObject(forKey: key)
         }
         // Also works out the paycheck again, as it does for someone new.

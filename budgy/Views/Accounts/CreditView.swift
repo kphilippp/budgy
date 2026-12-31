@@ -68,9 +68,13 @@ struct CreditView: View {
 /// Apart from `CreditView` so navigation can rebuild that freely. See `FoundView`.
 private struct CreditPage: View {
     @Query private var banks: [PlaidItem]
+    @Query(sort: \CreditScore.date) private var scores: [CreditScore]
 
     var body: some View {
-        EngineReader { engine in CreditContent(plans: engine.cardPlans, credit: engine.credit, banks: banks) }
+        EngineReader { engine in
+            let plans = engine.cardPlans
+            CreditContent(plans: plans, credit: engine.credit, banks: banks, history: CreditHistory(scores: scores, cards: plans.map(\.card), now: engine.now, calendar: engine.calendar))
+        }
             .budgyCanvas()
             .navigationTitle("Credit")
             .navigationBarTitleDisplayMode(.inline)
@@ -81,8 +85,10 @@ private struct CreditContent: View {
     var plans: [CardPlan]
     var credit: CreditSnapshot
     var banks: [PlaidItem]
+    var history: CreditHistory
     @State private var page = 0
     @State private var editing: Account?
+    @State private var isAddingScore = false
 
     var body: some View {
         let streams = CreditStreams(plans: plans, page: page)
@@ -103,6 +109,7 @@ private struct CreditContent: View {
         } content: {
             VStack(alignment: .leading, spacing: 0) {
                 if plans.isEmpty { ListNote("Connect a credit card, or add one by hand in Accounts, to see what to pay and when.") }
+                CreditScoreSection(history: history) { isAddingScore = true }
                 ForEach(plans) { plan in CardPlanSection(plan: plan) { editing = plan.card } }
                 CardDatesOffer(banks: banks.filter { $0.cardDetails == "available" })
                 if !plans.isEmpty { howItWorks }
@@ -110,6 +117,7 @@ private struct CreditContent: View {
             .padding(.horizontal, 8)
         }
         .sheet(item: $editing) { AccountEditor(account: $0) }
+        .sheet(isPresented: $isAddingScore) { ScoreEditor() }
     }
 
     @ViewBuilder private var howItWorks: some View {
@@ -118,7 +126,7 @@ private struct CreditContent: View {
         LedgerRow(name: "Using less of your limits", note: "Next biggest. It resets with every statement, so one high month doesn't last.")
         LedgerRow(name: "Time", note: "Keep old cards open. Closing one shrinks your limits, and new ones each cost you a little.")
         LedgerRow(name: "You don't need to hit 0%", note: "A small balance that you pay in full does just as well, and there's never a reason to pay interest.", showsDivider: false)
-        ListNote("Budgy can't see your score. Paying a card early doesn't change Safe to Spend either: that money was already set aside.")
+        ListNote("Paying a card early doesn't change Safe to Spend: that money was already set aside.")
     }
 
     private var facts: [Fact] {

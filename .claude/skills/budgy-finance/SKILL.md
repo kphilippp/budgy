@@ -89,6 +89,10 @@ for more than bills, savings and the cushion leave. Paying a card never changes 
 takes off a payment that left checking but hasn't reached the card. The month's start day is pinned once setup
 ends, so paying on a different day can't move it.
 
+**The score itself is typed in** (`CreditScore`, kept on the iPhone, never synced). Plaid has no FICO or VantageScore to give:
+Liabilities carries balances and dates only, and Plaid Check's LendScore is a lender's default-risk score.
+`CreditHistory` puts the score beside limits used by month.
+
 **Utilization rules (most commonly gotten wrong):**
 - **Per-card and overall both count.** One card at 90% hurts even if overall is 8%. Show both;
   pay down the *highest-utilization card first*.

@@ -67,6 +67,7 @@ private struct TodayData {
     var monthly: MonthlySpendResult
     var plan: StreamPlan
     var insights: [Insight]
+    var cardPlans: [CardPlan]
     var needsPaycheck: Bool
     var recent: [Transaction]
     var nextBill: NextBill?
@@ -86,6 +87,7 @@ private struct TodayData {
         monthly = engine.monthlySpend()
         plan = engine.streamPlan()
         insights = engine.insights()
+        cardPlans = engine.cardPlans
         needsPaycheck = engine.needsPaycheckChoice
         recent = TransactionDays.latest(5, of: engine.includedTransactions, calendar: engine.calendar)
         nextBill = plan.bills.compactMap { bill in
@@ -192,9 +194,7 @@ private struct TodayPage: View {
         .id(streams.selection)
         .transition(.opacity)
 
-        if !today.insights.isEmpty {
-            InsightCards(insights: today.insights)
-        }
+        TodayCredit(plans: today.cardPlans)
         RecentTransactions(transactions: today.recent)
     }
 
@@ -378,6 +378,12 @@ private struct AttentionBar: View {
     var today: TodayData
     var shortfall: Double
     @State private var isOpen = false
+    @AppStorage(SettingsKeys.alertsSeen) private var seen = ""
+
+    private var alerts: [Insight] {
+        let seen = seen.split(separator: ",").map(String.init)
+        return today.insights.filter { !seen.contains($0.id) }
+    }
 
     private var syncProblem: String? {
         if let error = sync.lastError { return error }
@@ -389,6 +395,7 @@ private struct AttentionBar: View {
     private var headlines: [String] {
         var result: [String] = []
         if syncProblem != nil { result.append("Your bank needs a look") }
+        result += alerts.map(\.title)
         if today.needsPaycheck { result.append("Show Budgy your paycheck") }
         if shortfall > 0 { result.append("Your plan is \(shortfall.currencyWhole) over income") }
         if let transfer = today.savingsTransfer { result.append("Move \(transfer.amount.currencyWhole) to savings") }
@@ -416,6 +423,7 @@ private struct AttentionBar: View {
                         Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.inkTertiary)
                     }
                     .padding(.horizontal, 14)
+                    .padding(.vertical, 6)
                     .frame(minHeight: 40)
                     .background(Color.surface, in: .rect(cornerRadius: 12))
                     .frame(minHeight: 44)
@@ -428,12 +436,14 @@ private struct AttentionBar: View {
         }
         .onChange(of: headlines.isEmpty) { _, isEmpty in if isEmpty { isOpen = false } }
         .sheet(isPresented: $isOpen) {
-            AttentionSheet(today: today, shortfall: shortfall, syncProblem: syncProblem)
+            AttentionSheet(today: today, shortfall: shortfall, syncProblem: syncProblem, alerts: alerts) { alert in
+                withAnimation(Motion.standard) { seen += seen.isEmpty ? alert.id : ",\(alert.id)" }
+            }
         }
     }
 
     @Environment(\.dynamicTypeSize) private var typeSize
-    private var typeSizeLines: Int { typeSize.isAccessibilitySize ? 3 : 1 }
+    private var typeSizeLines: Int { typeSize.isAccessibilitySize ? 3 : 2 }
 }
 
 private struct AttentionSheet: View {
@@ -441,6 +451,8 @@ private struct AttentionSheet: View {
     var today: TodayData
     var shortfall: Double
     var syncProblem: String?
+    var alerts: [Insight]
+    var dismissAlert: (Insight) -> Void
 
     private var engine: FinanceEngine { today.engine }
     private var found: Int { today.found }
@@ -450,6 +462,7 @@ private struct AttentionSheet: View {
             ScrollView {
                 VStack(spacing: 14) {
                     if let syncProblem { SyncProblemCard(message: syncProblem) }
+                    ForEach(alerts) { alert in AlertCard(alert: alert) { dismissAlert(alert) } }
                     if today.needsPaycheck {
                         NavigationLink { PaycheckPicker() } label: {
                             HStack {
@@ -508,6 +521,35 @@ private struct AttentionSheet: View {
             }
         }
         .presentationDetents([.medium, .large])
+    }
+}
+
+/// A charge or paycheck that may be wrong: see it, or say it's fine.
+private struct AlertCard: View {
+    var alert: Insight
+    var dismiss: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(alert.title).font(.headline)
+            Text(alert.detail).font(.subheadline).foregroundStyle(.secondary)
+            HStack(spacing: 24) {
+                NavigationLink(alert.action) {
+                    switch alert.target {
+                    case .transaction(let transaction): TransactionEditor(transaction: transaction)
+                    case .charges(let name): TransactionsPage(search: name)
+                    }
+                }
+                Button("It's fine", action: dismiss).foregroundStyle(.inkSecondary)
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.accentInk)
+            .font(.subheadline.weight(.semibold))
+            .frame(minHeight: 44)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .card()
     }
 }
 

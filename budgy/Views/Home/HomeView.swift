@@ -143,7 +143,7 @@ private struct TodayPage: View {
         let streams = TodayStreams(plan: plan, selection: open, page: page)
 
         StreamPage(facts: today.facts) {
-            TodayHeader(monthly: today.monthly, plan: plan, schedule: engine.schedule).tourSpot(.top)
+            TodayHeader(monthly: today.monthly, schedule: engine.schedule).tourSpot(.top)
             AttentionBar(today: today, shortfall: streams.shortfall)
             if let payment = today.cardPaid { CardPaidNote(payment: payment) }
         } stage: {
@@ -288,11 +288,8 @@ private struct TodayHeader: View {
     @Environment(SyncService.self) private var sync
     @Environment(\.dynamicTypeSize) private var typeSize
     var monthly: MonthlySpendResult
-    var plan: StreamPlan
     var schedule: PaySchedule?
     @State private var showBreakdown = false
-
-    private var day: Int { min(Int((plan.pace * Double(plan.period.dayCount)).rounded()), plan.period.dayCount) }
 
     var body: some View {
         let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout(alignment: .lastTextBaseline))
@@ -313,8 +310,9 @@ private struct TodayHeader: View {
             .accessibilityHint("Shows how Safe to Spend is calculated")
             Spacer(minLength: 8)
             VStack(alignment: typeSize.isAccessibilitySize ? .leading : .trailing, spacing: 3) {
-                Text(sync.isSyncing ? "Refreshing…" : "Day \(day) of \(plan.period.dayCount)")
-                Text(monthly.left < 0 ? "until \(monthly.safeUntilDate.formatted(.dateTime.month(.abbreviated).day()))" : "\(monthly.perDay.currencyWhole) a day")
+                // Both lines are about payday, like the amount. The budget month is on Budget.
+                Text("until \(monthly.safeUntilDate.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()))")
+                Text(sync.isSyncing ? "Refreshing…" : monthly.pace())
             }
             .font(.subheadline.weight(.medium))
             .foregroundStyle(.inkSecondary)

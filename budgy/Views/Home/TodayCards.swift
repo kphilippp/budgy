@@ -18,7 +18,7 @@ struct SafeToSpendBreakdownView: View {
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
                             MoneyText(monthly.left, size: 40, showsCents: true)
-                            Text("\(monthly.perDay.currency) a day for \(monthly.daysRemaining) \(monthly.daysRemaining == 1 ? "day" : "days")")
+                            Text(monthly.daysRemaining == 1 ? "Payday is tomorrow" : "\(monthly.perDay.currency) a day for \(monthly.daysRemaining) days, until payday")
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
                         }
@@ -40,7 +40,7 @@ struct SafeToSpendBreakdownView: View {
                     } header: {
                         Text(periodTitle)
                     } footer: {
-                        Text([SafeToSpendResult.foundNote(monthly.foundReserve), "Safe to Spend starts with included checking cash, protects savings, pays off included credit cards, reserves commitments, goals, and your checking buffer, then adds only base pay expected before this budget month ends."].compactMap(\.self).joined(separator: "\n\n"))
+                        Text([SafeToSpendResult.foundNote(monthly.foundReserve), "Safe to Spend starts with included checking cash, protects savings, pays off included credit cards, reserves commitments, goals, and your checking buffer, and lasts until your next payday. Your budget month is separate: it's what the streams on Today and the Budget page follow."].compactMap(\.self).joined(separator: "\n\n"))
                     }
 
                     if let schedule {

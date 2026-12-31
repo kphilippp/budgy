@@ -183,4 +183,19 @@ struct AskTests {
         #expect(plan.allocations[0].amountPerPaycheck == 300)
         #expect(plan.allocations.reduce(0) { $0 + $1.amountPerPaycheck } == 600)
     }
+
+    @Test("Safe to Spend counts down to payday, not to the end of the budget month")
+    func countsToPayday() throws {
+        let data = try Fixture()
+        data.paySchedule()
+        data.context.insert(Account(name: "Checking", kind: .checking, balance: 1_900))
+        var month = try data.engine().monthlySpend()
+        #expect(month.safeUntilDate == day(12, 18) && month.period.end == day(1, 1, year: 2027))
+        #expect(month.left == 1_400)
+        #expect(month.pace(from: day(12, 14)) == "$350 a day")
+        #expect(month.pace(from: day(12, 17)) == "payday tomorrow")
+        month.cash = 0
+        #expect(month.pace(from: day(12, 14)) == "payday in 4 days")
+        #expect(month.pace(from: day(12, 17)) == "payday tomorrow")
+    }
 }

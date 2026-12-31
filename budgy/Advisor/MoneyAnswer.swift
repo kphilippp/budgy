@@ -64,7 +64,7 @@ struct MoneyAnswer {
     private static func overview(_ finance: FinanceContext) -> MoneyAnswer {
         let safe = finance.safeToSpendUntilPayday, payday = day(finance.nextPayday)
         return safe >= 0
-            ? .init("You can spend \(safe.currencyWhole) until \(payday).", "That's \(finance.perDay.currencyWhole) a day, after bills, cards, savings and your cushion.", .month)
+            ? .init("You can spend \(safe.currencyWhole) until \(payday).", "\(finance.perDay < safe ? "That's \(finance.perDay.currencyWhole) a day" : "Payday is tomorrow. That's what's left"), after bills, cards, savings and your cushion.", .month)
             : .init("You're \((-safe).currencyWhole) short until \(payday).", "Your cards, savings, cushion, and the bills due before payday add up to more than you have in checking.", .month)
     }
 

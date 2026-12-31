@@ -35,13 +35,21 @@ struct MonthlySpendResult {
     /// Cash left after paying cards and remaining commitments, including expected base pay.
     var left: Double { cash - cardOwed - upcoming - goalReserve - checkingBuffer + expectedIncome }
 
-    var daysRemaining: Int {
+    /// Days until payday, today included. Not the budget month's: that has its own end.
+    var daysRemaining: Int { days() }
+    var perDay: Double { max(left, 0) / Double(daysRemaining) }
+
+    private func days(from now: Date = .now) -> Int {
         let calendar = Calendar.current
-        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: .now), to: safeUntilDate).day ?? 0
-        return max(days, 1)
+        return max(calendar.dateComponents([.day], from: calendar.startOfDay(for: now), to: safeUntilDate).day ?? 0, 1)
     }
 
-    var perDay: Double { max(left, 0) / Double(daysRemaining) }
+    /// What to say beside the amount. The day before payday, all of it "a day" would only read as a mistake.
+    func pace(from now: Date = .now) -> String {
+        let days = days(from: now)
+        if days == 1 { return "payday tomorrow" }
+        return left < 0 ? "payday in \(days) days" : "\((left / Double(days)).currencyWhole) a day"
+    }
 }
 
 extension FinanceEngine {

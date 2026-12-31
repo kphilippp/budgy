@@ -13,9 +13,10 @@ struct SafeToSpendIntent: AppIntent {
         let amount = snapshot.safeToSpend.formatted(.currency(code: "USD").precision(.fractionLength(0)))
         let daily = snapshot.dailyAllowance.formatted(.currency(code: "USD").precision(.fractionLength(0)))
         let days = snapshot.daysUntilPayday
+        let when = days == 1 ? "tomorrow" : "in \(days) days"
         let dialog: IntentDialog = snapshot.safeToSpend >= 0
-            ? "You have \(amount) safe to spend for the next \(days) days. That's about \(daily) a day."
-            : "You're \(amount) over budget this month, with \(days) days to go. Try to hold off on extra spending."
+            ? "You have \(amount) safe to spend until payday, \(when).\(days > 1 ? " That's about \(daily) a day." : "")"
+            : "You're \(amount) short until payday, \(when). Try to hold off on extra spending."
         return .result(value: snapshot.safeToSpend, dialog: dialog)
     }
 }

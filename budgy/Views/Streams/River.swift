@@ -61,7 +61,7 @@ struct River: Equatable {
 extension GraphicsContext {
     /// Draws a river and its moving lines. `origin` is how far down a longer river this piece starts, so
     /// lines run unbroken from one piece to the next.
-    func draw(_ river: River, time: Double, origin: Double = 0, widest: Double? = nil) {
+    func draw(_ river: River, time: Double, origin: Double = 0, widest: Double? = nil, visible: ClosedRange<Double>? = nil) {
         guard river.levels.count > 1 else { return }
         for band in river.colors.indices {
             let width = widest ?? river.widest(band)
@@ -79,6 +79,8 @@ extension GraphicsContext {
                 let path = Path { path in
                     while start < river.bottom {
                         let from = start - 2, to = start + on + 2
+                        // A river stretched far past its window only draws the lines in view.
+                        if let visible, !visible.contains(river.x(band, StreamMath.lane(lane), at: from)), !visible.contains(river.x(band, StreamMath.lane(lane), at: to)) { start += length; continue }
                         for (index, y) in stride(from: from, through: to, by: 5).enumerated() {
                             let point = CGPoint(x: river.x(band, StreamMath.lane(lane), at: y), y: y)
                             if index == 0 { path.move(to: point) } else { path.addLine(to: point) }

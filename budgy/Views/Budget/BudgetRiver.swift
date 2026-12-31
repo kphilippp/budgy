@@ -297,3 +297,96 @@ struct RiverLens {
         if abs(heldX - xGoal) < 0.05, abs(xSpeed) < 1 { heldX = xGoal; xSpeed = 0 }
     }
 }
+
+/// How tall the river is drawn, and which part of it shows. Works like `RiverLens`, up and down.
+struct RiverHeight {
+    static let most = 4.0
+
+    /// The middle of the window, and half the river's height before it's stretched.
+    var middle: Double
+    var half: Double
+    private(set) var scale = 1.0
+    private(set) var isHeld = false
+    private var lift = 0.0, liftSpeed = 0.0, liftGoal = 0.0
+    private var scaleGoal = 1.0, scaleSpeed = 0.0
+    private var scaleAtStart = 1.0, liftAtStart = 0.0, held = 0.0
+
+    init(middle: Double, half: Double) {
+        self.middle = middle
+        self.half = half
+    }
+
+    /// Where the middle of the river is drawn.
+    var center: Double { middle + lift }
+    var isTall: Bool { scaleGoal > 1 }
+    /// How far it can move before its edge is in view.
+    private func room(at scale: Double) -> Double { max(half * scale - half, 0) }
+
+    func canMove(_ direction: Double) -> Bool {
+        guard isTall else { return false }
+        return direction > 0 ? lift < room(at: scale) - 0.5 : lift > 0.5 - room(at: scale)
+    }
+
+    mutating func beginPinch(at y: Double) {
+        isHeld = true
+        scaleAtStart = scale
+        // The part of the river under the fingers stays under them.
+        held = (y - center) / scale
+    }
+
+    mutating func pinch(scale by: Double, at y: Double) {
+        guard isHeld, by > 0 else { return }
+        let asked = scaleAtStart * by
+        scale = asked > Self.most ? Self.most + rubberBand(asked - Self.most, dimension: 1) : asked < 1 ? 1 + rubberBand(asked - 1, dimension: 0.15) : asked
+        lift = min(max(y - held * scale - middle, -room(at: scale)), room(at: scale))
+        scaleGoal = asked > 1.12 ? min(asked, Self.most) : 1
+    }
+
+    mutating func endPinch() {
+        guard isHeld else { return }
+        isHeld = false
+        scaleSpeed = 0
+        liftSpeed = 0
+        liftGoal = min(max(lift, -room(at: scaleGoal)), room(at: scaleGoal))
+    }
+
+    mutating func beginDrag() {
+        guard isTall else { return }
+        isHeld = true
+        scale = scaleGoal
+        liftAtStart = lift
+    }
+
+    mutating func drag(by distance: Double) {
+        guard isHeld else { return }
+        let asked = liftAtStart + distance, limit = room(at: scale)
+        lift = asked > limit ? limit + rubberBand(asked - limit, dimension: half) : asked < -limit ? -limit + rubberBand(asked + limit, dimension: half) : asked
+    }
+
+    mutating func endDrag(speed: Double) {
+        guard isHeld else { return }
+        isHeld = false
+        liftSpeed = speed
+        liftGoal = min(max(lift + speed * 0.2, -room(at: scale)), room(at: scale))
+    }
+
+    mutating func reset() {
+        isHeld = false
+        scaleGoal = 1
+        liftGoal = 0
+    }
+
+    mutating func finish() {
+        scale = scaleGoal
+        lift = liftGoal
+        scaleSpeed = 0
+        liftSpeed = 0
+    }
+
+    mutating func step(_ dt: Double) {
+        guard !isHeld, scale != scaleGoal || lift != liftGoal else { return }
+        StreamMath.spring(&scale, &scaleSpeed, to: scaleGoal, stiffness: 10, dt: dt)
+        StreamMath.spring(&lift, &liftSpeed, to: liftGoal, stiffness: 10, dt: dt)
+        if abs(scale - scaleGoal) < 0.0005, abs(lift - liftGoal) < 0.05, abs(liftSpeed) < 1 { finish() }
+    }
+}

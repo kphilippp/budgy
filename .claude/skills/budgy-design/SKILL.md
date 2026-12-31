@@ -31,7 +31,8 @@ Platform: iOS 27.2+, SwiftUI. Check every screen in light **and** dark.
 | Full-screen moments: `StreamStage`, `StageTitle`, `StageButtonStyle`, `StageLinkStyle`, `StreamGrip` | `budgy/Views/Streams/StreamStage.swift` |
 | Detail screens: `DetailHeader`, `NoticeLabel`, `TextTabs`, `LedgerRow`, `ControlRow`, `LedgerHeading`, `HistoryStreams` | `budgy/Views/Streams/DetailParts.swift` |
 | A stream that changes width as it runs down (months, 90 days, debt): `River`, `RiverField` | `budgy/Views/Streams/River.swift` |
-| Budget's river: numbers and shape (`BudgetRiver`), pinch, drag and settling (`RiverLens`), drawing (`BudgetRiverField`) | `budgy/Views/Budget/` |
+| One page turning into the next: `PageFlow`, `WaterBand`. Anything drawing streams calls `.holdsWater(source)`; words beside them use `.arrivesWithPage()`; the page's key number is `PageAmount` | `budgy/Views/Streams/PageFlow.swift` |
+| Budget's river: numbers and shape (`BudgetRiver`), pinch, drag and settling (`RiverLens`), making it taller (`RiverHeight`), drawing (`BudgetRiverField`) | `budgy/Views/Budget/` |
 | Dragging sideways inside a scrolling page | `budgy/Views/Streams/SidewaysPan.swift` |
 | Ask Budgy: the conversation, and the picture drawn from the same numbers as the answer (`AdvisorTopic`, `AnswerPicture`) | `budgy/Advisor/` |
 | The logo opening: `BudgyMark`, `OpeningView`, `Opening` (its launch-screen twin is `LaunchMark` in the assets) | `budgy/Views/Streams/Opening.swift` |

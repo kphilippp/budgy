@@ -31,7 +31,10 @@ enum AppTab: String, Hashable {
 /// Lets any screen switch tabs (e.g. Home's "to sort" badge opens the Sort tab).
 @Observable
 final class AppNavigation {
-    var selectedTab: AppTab = .home
+    var selectedTab: AppTab = .home {
+        willSet { if newValue != selectedTab { flow.leave(selectedTab, for: newValue) } }
+    }
+    let flow = PageFlow()
     /// Goes up each time a tab should start over from its first screen.
     private(set) var restarts: [AppTab: Int] = [:]
 
@@ -74,6 +77,7 @@ struct RootView: View {
                         }
                     }
                 }
+                .overlay { PageFlowOverlay(flow: navigation.flow) }
                 // The keyboard needs the room more than the tabs do.
                 if !isKeyboardUp {
                     StreamTabBar(selection: $navigation.selectedTab, unsortedCount: unsorted.count) { navigation.restart($0) }
@@ -83,6 +87,7 @@ struct RootView: View {
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in isKeyboardUp = true }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in isKeyboardUp = false }
             .environment(navigation)
+            .onChange(of: opening.isDone, initial: true) { _, isDone in navigation.flow.isReady = isDone }
             .overlay { if tour.isActive, opening.isDone { TourOverlay(tour: tour, navigation: navigation).transition(.opacity) } }
             // Finishing onboarding: the app settles in underneath as the flow fades away.
             .transition(reduceMotion ? .opacity : .scale(scale: 0.96).combined(with: .opacity))

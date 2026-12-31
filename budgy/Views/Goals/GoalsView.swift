@@ -69,7 +69,7 @@ private struct GoalsPage: View {
         } stage: {
             if !data.goals.isEmpty {
                 StreamField(height: GoalStreams.height, scene: streams.scene) { tap($0) }
-                    .overlay { GoalHandles(streams: streams, shift: $shift, commit: commit) }
+                    .overlay { GoalHandles(streams: streams, shift: $shift, commit: commit).arrivesWithPage() }
             }
         } listHeader: {
             if data.goals.isEmpty {

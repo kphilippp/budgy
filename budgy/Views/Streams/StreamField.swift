@@ -14,6 +14,9 @@ struct StreamField: View {
     @State private var isOnScreen = true
 
     @Environment(Opening.self) private var opening: Opening?
+    @Environment(AppNavigation.self) private var navigation: AppNavigation?
+    @Environment(\.tourTab) private var tab
+    @State private var source = WaterSource()
 
     var height: Double
     /// The logo turns into this field's bar when Budgy opens.
@@ -25,16 +28,17 @@ struct StreamField: View {
 
     var body: some View {
         // Read here, not inside the reader: a change that lands mid-layout is lost in there, and the stream never starts.
-        let isPaused = isPaused
+        let isPaused = isPaused, isSettling = tab != nil && navigation?.flow.settling == tab
         GeometryReader { proxy in
             let target = scene(proxy.size.width)
             let environment = colors
+            let _ = source.bands = { target.water(in: environment) }
             Group {
                 // Nothing pours until the logo has landed.
                 if opening?.isDone ?? true {
                     TimelineView(.animation(paused: isPaused)) { timeline in
                         Canvas { context, _ in
-                            simulation.step(to: target, at: timeline.date, environment: environment, animated: !reduceMotion)
+                            simulation.step(to: target, at: timeline.date, environment: environment, animated: !reduceMotion && !isSettling)
                             simulation.draw(in: &context, scene: target)
                         }
                     }
@@ -62,6 +66,7 @@ struct StreamField: View {
             }
         }
         .frame(height: height)
+        .holdsWater(source)
         // Words inside a stream have only the stream's width. The list below repeats them at any size.
         .dynamicTypeSize(.large)
         .onAppear { isVisible = true }

@@ -31,10 +31,11 @@ Platform: iOS 27.2+, SwiftUI. Check every screen in light **and** dark.
 | Full-screen moments: `StreamStage`, `StageTitle`, `StageButtonStyle`, `StageLinkStyle`, `StreamGrip` | `budgy/Views/Streams/StreamStage.swift` |
 | Detail screens: `DetailHeader`, `NoticeLabel`, `TextTabs`, `LedgerRow`, `ControlRow`, `LedgerHeading`, `HistoryStreams` | `budgy/Views/Streams/DetailParts.swift` |
 | A stream that changes width as it runs down (months, 90 days, debt): `River`, `RiverField` | `budgy/Views/Streams/River.swift` |
+| Budget's river: numbers and shape (`BudgetRiver`), pinch, drag and settling (`RiverLens`), drawing (`BudgetRiverField`) | `budgy/Views/Budget/` |
 | Dragging sideways inside a scrolling page | `budgy/Views/Streams/SidewaysPan.swift` |
 | Ask Budgy: the conversation, and the picture drawn from the same numbers as the answer (`AdvisorTopic`, `AnswerPicture`) | `budgy/Advisor/` |
 | The logo opening: `BudgyMark`, `OpeningView`, `Opening` (its launch-screen twin is `LaunchMark` in the assets) | `budgy/Views/Streams/Opening.swift` |
-| How a page describes its streams (the pattern to copy) | `TodayStreams`, `BudgetStreams`, `SortStreams`, `GoalStreams`, `AccountStreams`, each beside its page |
+| How a page describes its streams (the pattern to copy) | `TodayStreams`, `SortStreams`, `GoalStreams`, `AccountStreams`, each beside its page |
 | Colors | `budgy/Views/Components/Palette.swift` |
 | Figtree text styles, `MoneyText`, `Motion`, `Radius`, `.budgyCanvas()`, `Haptics`, `.pressable` | `budgy/Views/Components/DesignSystem.swift` |
 | `.card()`, `SectionHeader`, `BudgetBar`, `ProgressBar` | `budgy/Views/Components/Theme.swift` |
@@ -62,8 +63,10 @@ Platform: iOS 27.2+, SwiftUI. Check every screen in light **and** dark.
 - A split hangs from its parent with `branch`, so lines run through the join unbroken.
 - White lines keep fixed lanes and only fade in or out. Movement is a critically damped spring that is
   identical at 60 and 120 Hz. No bounce, ever.
-- **What each page's streams mean:** Today, income into bills, spending and saving. Budget, spending
-  money into groups, solid as far down as it's spent (`fill`), with the even-pace line. Sort, one
+- **What each page's streams mean:** Today, income into bills, spending and saving. Budget, one
+  river across the month, as wide as you were spending; the banks are an even day and anything outside them is red. A pinch
+  stretches it into days under the fingers and only settles when they lift or reach the end; tapping a week and the "Day by
+  day" button do the same. Opening a group leaves only its water between its own banks. Sort, one
   purchase bending toward a group. Goals, monthly saving into tanks that fill (`tank`), with handles on
   the edges to move money between neighbors. Accounts, everything you have pouring into one bar, then
   into yours and owed.

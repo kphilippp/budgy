@@ -10,6 +10,8 @@ struct SidewaysPan: UIGestureRecognizerRepresentable {
     /// Off where a swipe right should still go back a page.
     var allowsRight = true
     var onChange: (CGSize) -> Void
+    /// How fast it was moving sideways, just before `onEnd`.
+    var onSpeed: (Double) -> Void = { _ in }
     /// Where it was let go, or nil if the system took the touch away (a call, a swipe home).
     var onEnd: (CGSize?) -> Void
 
@@ -36,7 +38,9 @@ struct SidewaysPan: UIGestureRecognizerRepresentable {
         let moved = pan.translation(in: nil), size = CGSize(width: moved.x, height: moved.y)
         switch pan.state {
         case .began, .changed: onChange(size)
-        case .ended: onEnd(size)
+        case .ended:
+            onSpeed(pan.velocity(in: nil).x)
+            onEnd(size)
         case .cancelled, .failed: onEnd(nil)
         default: break
         }

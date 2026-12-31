@@ -6,37 +6,136 @@ import Testing
 struct StreamPagesTests {
     // MARK: Budget
 
-    @Test("Budget: a stream is solid as far as it's spent, and overspending is marked")
-    func budgetFill() throws {
+    private func river(only group: String? = nil) throws -> BudgetRiver {
         let data = try Fixture()
         data.paySchedule()
-        let food = data.group("Food", budget: 400), fun = data.group("Fun", budget: 100, order: 1)
+        let food = data.group("Food", budget: 310), fun = data.group("Fun", budget: 62, order: 1)
         data.charge("Store", 100, day(12, 3), category: food)
         data.charge("Show", 125, day(12, 4), category: fun)
-        let streams = BudgetStreams(plan: try data.engine().streamPlan(), selection: nil, page: 0, isCurrentMonth: true)
-        let ribbons = Dictionary(uniqueKeysWithValues: streams.scene(width: 390).ribbons.map { ($0.title, $0) })
-        #expect(streams.left == 275)
-        #expect(ribbons["Food"]?.fill == 0.25)
-        #expect(ribbons["Food"]?.value == "$300")
-        #expect(ribbons["Fun"]?.fill == 1)
-        #expect(ribbons["Fun"]?.isValueNegative == true)
-        #expect(abs((ribbons["Fun"]?.overFraction ?? 0) - 0.2) < 0.001)
+        data.charge("Refund", -20, day(12, 9), kind: .refund, category: food)
+        data.charge("Last month", 900, day(11, 30), category: food)
+        let engine = try data.engine(), plan = engine.streamPlan()
+        let bought = engine.includedTransactions.filter { plan.period.contains($0.date) && $0.recurringItem == nil }
+        let river = BudgetRiver(plan: plan, purchases: bought, offset: 0)
+        #expect(abs(river.spent - plan.spent) < 0.001, "The river and the page's total agree")
+        return river.only(group.flatMap { name in plan.spending.first { $0.name == name }?.id })
     }
 
-    @Test("Budget: opening any group turns to the page its stream is on")
-    func budgetPages() throws {
-        let data = try Fixture()
-        data.paySchedule()
-        for index in 0..<11 { data.group("Group \(index)", budget: Double(100 + index), order: index) }
-        let plan = try data.engine().streamPlan()
-        for group in plan.spending {
-            let streams = BudgetStreams(plan: plan, selection: group.id, page: BudgetStreams.page(of: group.id, in: plan), isCurrentMonth: true)
-            let ribbons = streams.scene(width: 390).ribbons
-            let open = try #require(ribbons.first { $0.id == group.id && $0.isSelected })
-            #expect(abs(open.w1 - 171) < 0.001, "It takes half the room")
-            #expect(ribbons.allSatisfy { !$0.showsLabel && $0.w1 >= 24 }, "The list below names it")
-            #expect(abs((ribbons.last.map { $0.x1 + $0.w1 } ?? 0) - 366) < 0.001, "The rest fill what's left")
-        }
+    @Test("Budget: the river has every day's spending, and what's left for the days ahead")
+    func riverDays() throws {
+        let river = try river()
+        #expect(river.dayCount == 31)
+        #expect(river.elapsed == 14, "Today counts as gone by")
+        #expect(river.spent(on: 2) == 100)
+        #expect(river.spent(on: 3) == 125)
+        #expect(river.spent(on: 8) == -20)
+        #expect(river.weeks.map(\.count) == [7, 7, 7, 7, 3])
+        #expect(river.isOver(river.weeks[0]) && !river.isOver(river.weeks[1]))
+        #expect(abs(river.dayAhead - 167.0 / 17) < 0.001)
+        #expect(abs(river.amount(in: river.weeks[2]) - 7 * 167.0 / 17) < 0.001)
+        #expect(river.advice == "Keep it to $69 a week from here")
+    }
+
+    @Test("Budget: opening a group leaves only its water, between its own banks")
+    func riverGroup() throws {
+        let fun = try river(only: "Fun")
+        #expect(fun.budget == 62)
+        #expect(fun.spent == 125)
+        #expect(fun.dayAhead == 0)
+        #expect(fun.advice == "$63 over for the month")
+        #expect(fun.groups.count == 2, "The other group thins away instead of vanishing")
+    }
+
+    @Test("Budget: fully zoomed in, the river is exactly as wide as each day's spending")
+    func riverShape() throws {
+        let river = try river(), shape = river.shape
+        func total(_ day: Double, zoom: Double) -> Double { (0..<shape.groupCount).reduce(0) { $0 + shape.rate($1, at: day, zoom: zoom) } }
+        #expect(abs(total(2.5, zoom: 1) - 100) < 0.001)
+        #expect(abs(total(3.5, zoom: 1) - 125) < 0.001)
+        #expect(total(8.5, zoom: 1) == 0, "A refund never turns the river inside out")
+        #expect(total(3.5, zoom: 0) < 100, "Zoomed out, days blend together")
+        #expect(shape.evenDay == 12)
+    }
+
+    @Test("Budget: a month with no groups still draws")
+    func riverEmpty() {
+        let river = BudgetRiver(id: "0", start: day(12, 1), dayCount: 31, elapsed: 14, groups: [])
+        #expect(river.shape.widestDay == 0)
+        #expect(river.advice.isEmpty)
+        #expect(river.label(0..<7) == "December 1 to December 7, $0 spent")
+    }
+
+    // MARK: Budget zoom
+
+    private func settled(_ lens: RiverLens) -> RiverLens {
+        var lens = lens
+        for _ in 0..<240 { lens.step(1 / 60) }
+        #expect(lens.isSettled)
+        return lens
+    }
+
+    @Test("Zoom: the day under the fingers stays under them, and it isn't day by day until they let go")
+    func pinchFollows() {
+        var lens = RiverLens(width: 402, dayCount: 31)
+        #expect(lens.x(0) == 24)
+        #expect(abs(lens.x(31) - 378) < 0.001)
+        let held = lens.day(at: 200)
+        lens.beginPinch(at: 200)
+        lens.pinch(scale: 2, at: 210)
+        #expect(abs(lens.day(at: 210) - held) < 0.001)
+        #expect(lens.zoom > 0.4 && lens.zoom < 0.5)
+        #expect(!lens.isDaily)
+        lens.endPinch(speed: 0)
+        #expect(lens.isDaily)
+        lens = settled(lens)
+        #expect(lens.zoom == 1)
+        #expect(abs(lens.offset - lens.offset.rounded()) < 0.001, "Rests on whole days")
+    }
+
+    @Test("Zoom: a small pinch goes back, a fast one carries on, and reaching the end arrives without letting go")
+    func pinchCommits() {
+        var small = RiverLens(width: 402, dayCount: 31)
+        small.beginPinch(at: 200)
+        small.pinch(scale: 1.3, at: 200)
+        var fast = small
+        small.endPinch(speed: 0)
+        #expect(!small.isDaily)
+        #expect(settled(small).offset == 0)
+        fast.endPinch(speed: 3)
+        #expect(fast.isDaily)
+
+        var full = RiverLens(width: 402, dayCount: 31)
+        full.beginPinch(at: 200)
+        full.pinch(scale: 5, at: 200)
+        #expect(full.isDaily && full.isHeld)
+        full.pinch(scale: 0.9, at: 200)
+        #expect(!full.isDaily)
+    }
+
+    @Test("Zoom: pinching out does the opposite")
+    func pinchOut() {
+        var lens = RiverLens(width: 402, dayCount: 31)
+        lens.show(daily: true, from: 14)
+        lens = settled(lens)
+        #expect(abs(lens.offset - 14) < 0.001)
+        lens.beginPinch(at: 200)
+        lens.pinch(scale: 0.5, at: 200)
+        #expect(lens.isDaily)
+        lens.endPinch(speed: 0)
+        #expect(!lens.isDaily)
+        lens = settled(lens)
+        #expect(lens.zoom == 0 && lens.offset == 0)
+    }
+
+    @Test("Zoom: dragging along the days stops at the month's ends", arguments: [(5_000.0, 0.0), (-5_000, 24), (-101, 16)])
+    func dragDays(distance: Double, first: Double) {
+        var lens = RiverLens(width: 402, dayCount: 31)
+        lens.show(daily: true, from: 14)
+        lens = settled(lens)
+        lens.beginDrag()
+        lens.drag(by: distance)
+        lens.endDrag(speed: 0)
+        #expect(abs(settled(lens).offset - first) < 0.001)
     }
 
     @Test("Budget: pace compares with spending the same every day")

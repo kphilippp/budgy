@@ -1,0 +1,289 @@
+import SwiftUI
+
+/// The month as one river: as wide as you were spending, between two banks that mark an even day.
+struct BudgetRiver: Equatable {
+    struct Group: Equatable {
+        var id: String
+        var color: Color
+        var budget: Double
+        /// What went out on each day of the month.
+        var days: [Double]
+    }
+
+    /// Changes with the month, so turning to another one pours a new river.
+    var id: String
+    var start: Date
+    var dayCount: Int
+    /// Days gone by, today included.
+    var elapsed: Int
+    var groups: [Group]
+
+    static let weekLength = 7
+
+    var budget: Double { groups.reduce(0) { $0 + $1.budget } }
+    var spent: Double { groups.reduce(0) { $0 + $1.days.reduce(0, +) } }
+    var left: Double { budget - spent }
+    var daysLeft: Int { dayCount - elapsed }
+    /// Spending the same every day: how far apart the banks are.
+    var evenDay: Double { budget / Double(dayCount) }
+    /// What each day still to come can have.
+    var dayAhead: Double { daysLeft > 0 ? max(left, 0) / Double(daysLeft) : 0 }
+
+    /// The whole month's weeks. The last one is whatever days remain.
+    var weeks: [Range<Int>] {
+        stride(from: 0, to: dayCount, by: Self.weekLength).map { $0..<min($0 + Self.weekLength, dayCount) }
+    }
+
+    /// One group on its own, between its own banks.
+    func only(_ id: String?) -> BudgetRiver {
+        guard let id, groups.contains(where: { $0.id == id }) else { return self }
+        var river = self
+        river.groups = groups.map { group in
+            var group = group
+            if group.id != id { group.budget = 0; group.days = group.days.map { _ in 0 } }
+            return group
+        }
+        return river
+    }
+
+    func spent(on day: Int) -> Double { groups.reduce(0) { $0 + $1.days[day] } }
+    func spent(in days: Range<Int>) -> Double { days.reduce(0) { $0 + spent(on: $1) } }
+    func isAhead(_ day: Int) -> Bool { day >= elapsed }
+    /// What's written under a stretch of days: spent so far, or what it can have if it's all still to come.
+    func amount(in days: Range<Int>) -> Double { isAhead(days.lowerBound) ? dayAhead * Double(days.count) : spent(in: days) }
+    func isOver(_ days: Range<Int>) -> Bool { budget > 0 && !isAhead(days.lowerBound) && spent(in: days) > evenDay * Double(days.count) + 0.5 }
+
+    func date(_ day: Int) -> Date { Calendar.current.date(byAdding: .day, value: day, to: start) ?? start }
+
+    /// The one line above the river.
+    var advice: String {
+        guard budget > 0 else { return "" }
+        if elapsed == 0 { return "\((evenDay * 7).currencyWhole) a week planned" }
+        if daysLeft == 0 { return left < -0.5 ? "Finished \((-left).currencyWhole) over" : "Finished with \(left.currencyWhole) left" }
+        if left < -0.5 { return "\((-left).currencyWhole) over for the month" }
+        if left < 0.5 { return "Nothing left this month" }
+        return daysLeft >= 7 ? "Keep it to \((dayAhead * 7).currencyWhole) a week from here" : "\(left.currencyWhole) for the last \(daysLeft == 1 ? "day" : "\(daysLeft) days")"
+    }
+
+    func label(_ days: Range<Int>) -> String {
+        let style = Date.FormatStyle.dateTime.month(.wide).day(), first = date(days.lowerBound).formatted(style)
+        let name = days.count == 1 ? first : "\(first) to \(date(days.upperBound - 1).formatted(style))"
+        let amount = amount(in: days).currencyWhole
+        if isAhead(days.lowerBound) { return budget > 0 ? "\(name), \(amount) to spend" : "\(name), still to come" }
+        return "\(name), \(amount) spent" + (isOver(days) ? ", more than an even \(days.count == 1 ? "day" : "week")" : "")
+    }
+
+    // MARK: Shape
+
+    /// Points a day the wide view is measured at.
+    static let detail = 2
+
+    /// Each day's share of its neighbors' spending, so the whole month reads as one flowing shape.
+    static func smoothed(_ days: [Double], elapsed: Int) -> [Double] {
+        let reach = 3.2, known = min(elapsed, days.count)
+        return (0...(days.count * detail)).map { step in
+            let at = min(Double(step) / Double(detail), Double(known))
+            var total = 0.0, weight = 0.0
+            for day in 0..<known {
+                let distance = abs(Double(day) + 0.5 - at) / reach
+                guard distance < 1 else { continue }
+                let share = 0.5 + 0.5 * cos(.pi * distance)
+                total += max(days[day], 0) * share
+                weight += share
+            }
+            return weight > 0 ? total / weight : 0
+        }
+    }
+
+    /// Everything the drawing eases between, in one list so one spring can carry it all.
+    struct Shape: Equatable {
+        var values: [Double]
+        var groupCount: Int
+        var dayCount: Int
+
+        private var samples: Int { dayCount * BudgetRiver.detail + 1 }
+        private var stride: Int { samples + dayCount }
+        private var tail: Int { groupCount * stride }
+        /// Dollars a day between the banks, and in each day ahead.
+        var evenDay: Double { values[tail] }
+        var dayAhead: Double { values[tail + 1] }
+        var widestMonth: Double { values[tail + 2] }
+        var widestDay: Double { values[tail + 3] }
+
+        /// Dollars a day for one group at a moment, from the wide view (`zoom` 0) to day by day (1).
+        func rate(_ group: Int, at day: Double, zoom: Double) -> Double {
+            let base = group * stride
+            var wide = 0.0, close = 0.0
+            if zoom < 1 {
+                let at = min(max(day, 0), Double(dayCount)) * Double(BudgetRiver.detail), index = min(Int(at), samples - 2)
+                wide = values[base + index] + (values[base + index + 1] - values[base + index]) * (at - Double(index))
+            }
+            if zoom > 0 {
+                // Level through the middle of each day, so its width is exactly what was spent.
+                let at = min(max(day - 0.5, 0), Double(dayCount - 1)), index = min(Int(at), max(dayCount - 2, 0)), next = min(index + 1, dayCount - 1)
+                let across = StreamMath.smooth((at - Double(index) - 0.22) / 0.56)
+                close = values[base + samples + index] + (values[base + samples + next] - values[base + samples + index]) * across
+            }
+            return wide + (close - wide) * zoom
+        }
+    }
+
+    var shape: Shape {
+        var values: [Double] = [], month = [Double](repeating: 0, count: dayCount * Self.detail + 1)
+        for group in groups {
+            let smooth = Self.smoothed(group.days, elapsed: elapsed)
+            for index in smooth.indices { month[index] += smooth[index] }
+            // The last day known runs on, so today's edge isn't already bending toward an empty tomorrow.
+            let last = elapsed > 0 ? max(group.days[elapsed - 1], 0) : 0
+            values += smooth + group.days.enumerated().map { $0 < elapsed ? max($1, 0) : last }
+        }
+        let floor = max(evenDay, dayAhead)
+        let busiest = (0..<elapsed).map { day in groups.reduce(0) { $0 + max($1.days[day], 0) } }.max() ?? 0
+        values += [evenDay, dayAhead, max(month.max() ?? 0, floor), max(busiest, floor)]
+        return Shape(values: values, groupCount: groups.count, dayCount: dayCount)
+    }
+}
+
+/// Where the river is being looked at: how close, and which day is under which point.
+/// Everything is measured from one day held at one spot, so a pinch, a drag and settling all move the same thing.
+struct RiverLens {
+    static let inset = 24.0
+    static let daysShown = 7.0
+
+    var width: Double
+    var dayCount: Int
+    /// 0 is the whole month, 1 is day by day. A pinch can pull a little past either end.
+    private(set) var zoom = 0.0
+    private(set) var isDaily = false
+    private(set) var isHeld = false
+    private var zoomSpeed = 0.0
+    private var heldDay = 0.0, heldX = 0.0, xGoal = 0.0, xSpeed = 0.0
+    private var zoomAtStart = 0.0, xAtStart = 0.0
+
+    init(width: Double, dayCount: Int) {
+        self.width = width
+        self.dayCount = dayCount
+    }
+
+    private var room: Double { max(width - Self.inset * 2, 1) }
+    private var ratio: Double { max(Double(dayCount) / Self.daysShown, 1.01) }
+    private func dayWidth(at zoom: Double) -> Double { room / Double(dayCount) * pow(ratio, zoom) }
+    var dayWidth: Double { dayWidth(at: zoom) }
+    /// How much of the day-by-day shape shows, eased at both ends.
+    var detail: Double { StreamMath.smooth(zoom) }
+    var isSettled: Bool { !isHeld && zoom == (isDaily ? 1 : 0) && heldX == xGoal }
+
+    /// The day at the left margin.
+    var offset: Double {
+        let raw = heldDay - heldX / dayWidth
+        // Fully in, a drag may pull past the ends. Anywhere else the month's ends stay at the margins.
+        if zoom == 1 { return raw }
+        let most = Double(dayCount) - room / dayWidth
+        return most < 0 ? most / 2 : min(max(raw, 0), most)
+    }
+
+    func x(_ day: Double) -> Double { Self.inset + (day - offset) * dayWidth }
+    func day(at x: Double) -> Double { offset + (x - Self.inset) / dayWidth }
+
+    private mutating func hold(at x: Double) {
+        heldDay = day(at: x)
+        heldX = x - Self.inset
+        xGoal = heldX
+        xSpeed = 0
+        zoomSpeed = 0
+    }
+
+    // MARK: Pinching
+
+    mutating func beginPinch(at x: Double) {
+        hold(at: x)
+        zoomAtStart = zoom
+        isHeld = true
+    }
+
+    /// Follows the fingers exactly. Reaching either end counts as arriving, without letting go.
+    mutating func pinch(scale: Double, at x: Double) {
+        guard isHeld, scale > 0 else { return }
+        let asked = zoomAtStart + log(scale) / log(ratio)
+        zoom = asked > 1 ? 1 + rubberBand(asked - 1, dimension: 0.25) : asked < 0 ? rubberBand(asked, dimension: 0.12) : asked
+        heldX = x - Self.inset
+        if asked >= 1 { isDaily = true } else if asked <= 0 { isDaily = false }
+    }
+
+    /// Letting go finishes the move: on to the view it was heading for, or back if it had barely begun.
+    mutating func endPinch(speed: Double) {
+        guard isHeld else { return }
+        let heading = zoom + speed / log(ratio) * 0.12
+        settle(daily: heading > (isDaily ? 0.65 : 0.35))
+    }
+
+    // MARK: Dragging along the days
+
+    mutating func beginDrag() {
+        guard isDaily else { return }
+        hold(at: width / 2)
+        xAtStart = heldX
+        isHeld = true
+    }
+
+    mutating func drag(by distance: Double) {
+        guard isHeld else { return }
+        // Catching it mid-zoom finishes the zoom.
+        zoom = 1
+        let limits = xLimits
+        let asked = xAtStart + distance
+        heldX = asked > limits.upperBound ? limits.upperBound + rubberBand(asked - limits.upperBound, dimension: room)
+            : asked < limits.lowerBound ? limits.lowerBound + rubberBand(asked - limits.lowerBound, dimension: room) : asked
+    }
+
+    mutating func endDrag(speed: Double) {
+        guard isHeld else { return }
+        settle(daily: true, carrying: speed)
+    }
+
+    /// Where the held day can sit with the month still filling the view.
+    private var xLimits: ClosedRange<Double> {
+        let most = max(Double(dayCount) - Self.daysShown, 0), wide = dayWidth(at: 1)
+        return (heldDay - most) * wide...heldDay * wide
+    }
+
+    // MARK: Settling
+
+    /// Zooms to a week starting on `day`, or out to the whole month.
+    mutating func show(daily: Bool, from day: Int = 0) {
+        if daily {
+            let first = min(max(Double(day), 0), max(Double(dayCount) - Self.daysShown, 0))
+            hold(at: x(first + Self.daysShown / 2))
+        } else { hold(at: width / 2) }
+        settle(daily: daily)
+        if daily { xGoal = room / 2 }
+    }
+
+    private mutating func settle(daily: Bool, carrying speed: Double = 0) {
+        isHeld = false
+        isDaily = daily
+        xSpeed = speed
+        let wide = dayWidth(at: daily ? 1 : 0)
+        guard daily else { xGoal = heldDay * wide; return }
+        // Rests with whole days showing, a little further along if it was flicked.
+        let most = max(Double(dayCount) - Self.daysShown, 0)
+        let first = min(max((heldDay - (heldX + speed * 0.22) / wide).rounded(), 0), most)
+        xGoal = (heldDay - first) * wide
+    }
+
+    mutating func finish() {
+        zoom = isDaily ? 1 : 0
+        heldX = xGoal
+        zoomSpeed = 0
+        xSpeed = 0
+    }
+
+    mutating func step(_ dt: Double) {
+        guard !isSettled, !isHeld else { return }
+        let goal = isDaily ? 1.0 : 0
+        StreamMath.spring(&zoom, &zoomSpeed, to: goal, stiffness: 10, dt: dt)
+        StreamMath.spring(&heldX, &xSpeed, to: xGoal, stiffness: 10, dt: dt)
+        if abs(zoom - goal) < 0.0005, abs(zoomSpeed) < 0.01 { zoom = goal; zoomSpeed = 0 }
+        if abs(heldX - xGoal) < 0.05, abs(xSpeed) < 1 { heldX = xGoal; xSpeed = 0 }
+    }
+}

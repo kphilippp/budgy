@@ -24,6 +24,7 @@ private struct BudgetMonth {
     var engine: FinanceEngine
     var offset: Int
     var plan: StreamPlan
+    var river: BudgetRiver
     var purchases: [Transaction]
     var received: Double
     var hasBonusPaycheck: Bool
@@ -36,6 +37,7 @@ private struct BudgetMonth {
         let period = plan.period
         let month = engine.includedTransactions.filter { period.contains($0.date) }
         purchases = month.filter { $0.recurringItem == nil && $0.spendingAmount != 0 }.sorted { $0.date > $1.date }
+        river = BudgetRiver(plan: plan, purchases: purchases, offset: offset)
         received = max(month.filter { $0.kind == .income }.reduce(0) { $0 - $1.amount }, 0)
         hasBonusPaycheck = engine.payCycle.paydays(from: period.start, to: period.end).count > engine.paychecksPerMonth
         // Everything waiting, whatever month it's from, to match the badge on Sort.
@@ -59,7 +61,9 @@ private struct BudgetPage: View {
     @Binding var offset: Int
 
     @State private var selection: StreamPlan.Stream.ID?
-    @State private var page = 0
+    /// The river is stretched out day by day, and the day that was tapped.
+    @State private var isDaily = false
+    @State private var day: Int?
     @State private var editing: Category?
     @State private var showNewGroup = false
 
@@ -68,19 +72,22 @@ private struct BudgetPage: View {
     var body: some View {
         // The open group may not exist in the month you turned to, or may have just been deleted.
         let open = plan.spending.first { $0.id == selection }
-        let streams = BudgetStreams(plan: plan, selection: open?.id, page: page, isCurrentMonth: month.isCurrent)
+        let whole = month.river, river = whole.only(open?.id), openDay = day.flatMap { $0 < whole.dayCount ? $0 : nil }
 
-        StreamPage(facts: facts(streams)) {
-            StreamHeader(title: streams.budgeted > 0 ? "Left to spend" : "Spent", amount: streams.budgeted > 0 ? streams.left : plan.spent) {
+        StreamPage(facts: facts) {
+            StreamHeader(title: budgeted > 0 ? "Left to spend" : "Spent", amount: budgeted > 0 ? left : plan.spent) {
                 MonthStepper(name: month.name, offset: $offset)
             }
             .contentShape(.rect)
             .onTapGesture { close() }
         } stage: {
-            StreamField(height: streams.height, scene: streams.scene, onTap: { tap($0, isOpen: open != nil) }, onTapOutside: close)
+            RiverHeading(advice: river.advice, isDaily: $isDaily)
+            BudgetRiverField(river: river, isDaily: $isDaily, day: $day)
                 .sensoryFeedback(.selection, trigger: selection)
         } listHeader: {
-            if let open {
+            if let openDay {
+                StreamListHeader(title: whole.date(openDay).formatted(.dateTime.weekday(.wide).month(.abbreviated).day()), detail: dayDetail(openDay), showsColumns: false, onBack: closeDay)
+            } else if let open {
                 StreamListHeader(title: open.name, detail: open.planned > 0 ? "\(abs(open.left).currencyWhole) \(open.isOver ? "over" : "left of") \(open.planned.currencyWhole)" : "\(open.actual.currencyWhole) spent",
                                  showsColumns: false, onBack: { select(nil) }) {
                     if let category = category(of: open) {
@@ -90,17 +97,17 @@ private struct BudgetPage: View {
                     }
                 }
             } else {
-                StreamListHeader(title: "Groups", detail: month.offset > 0 ? "planned" : "left in each", showsColumns: streams.groups.count > 2)
+                StreamListHeader(title: "Groups", detail: month.offset > 0 ? "planned" : month.isCurrent ? "left this month" : "left at the end", showsColumns: plan.spending.count > 2)
             }
         } content: {
             Group {
-                if let open { purchases(in: open) } else { groups }
+                if let openDay { purchases(on: openDay) } else if let open { purchases(in: open) } else { groups }
             }
             .padding(.horizontal, 8)
-            .id(open?.id ?? "all")
+            .id(openDay.map { "day-\($0)" } ?? open?.id ?? "all")
             .transition(.opacity)
 
-            if open == nil {
+            if open == nil, openDay == nil {
                 wholeMonth
                 VStack(spacing: 8) {
                     LinkRow(title: "Spending by month", detail: "Where your money went, against your usual") { SpendingByMonthView() }
@@ -110,22 +117,12 @@ private struct BudgetPage: View {
                 .tourSpot(.links)
             }
         }
+        .onChange(of: offset) { day = nil }
         .sheet(item: $editing) { CategoryEditor(category: $0) }
         .sheet(isPresented: $showNewGroup) { CategoryEditor(category: nil) }
     }
 
     // MARK: Opening a group
-
-    /// While a group is open, a tap anywhere on the streams closes it: the others have no names to choose by.
-    private func tap(_ id: Ribbon.ID, isOpen: Bool) {
-        if isOpen {
-            close()
-        } else if id == BudgetStreams.moreID {
-            page += 1
-        } else {
-            open(id)
-        }
-    }
 
     private func open(_ id: StreamPlan.Stream.ID) {
         if id == BudgetStreams.unsortedID {
@@ -136,11 +133,15 @@ private struct BudgetPage: View {
     }
 
     private func close() {
+        if day != nil { closeDay() }
         if selection != nil { select(nil) }
     }
 
+    private func closeDay() {
+        withAnimation(Motion.animation(Motion.standard, reduceMotion: reduceMotion)) { day = nil }
+    }
+
     private func select(_ id: StreamPlan.Stream.ID?) {
-        if let id { page = BudgetStreams.page(of: id, in: plan) }
         withAnimation(Motion.animation(Motion.standard, reduceMotion: reduceMotion)) { selection = id }
     }
 
@@ -171,6 +172,29 @@ private struct BudgetPage: View {
         )
     }
 
+    private func dayDetail(_ day: Int) -> String {
+        let river = month.river
+        guard river.isAhead(day) else { return "\(river.spent(on: day).currencyWhole) spent" }
+        return river.budget > 0 ? "\(river.dayAhead.currencyWhole) to spend" : ""
+    }
+
+    @ViewBuilder private func purchases(on day: Int) -> some View {
+        let date = month.river.date(day), groups = Dictionary(plan.spending.map { ($0.sourceID, $0) }, uniquingKeysWith: { first, _ in first })
+        let bought = month.purchases.filter { Calendar.current.isDate($0.date, inSameDayAs: date) && groups[$0.category?.id] != nil }.sorted { $0.spendingAmount > $1.spendingAmount }
+        let total = max(bought.reduce(0) { $0 + max($1.spendingAmount, 0) }, 0.01)
+        VStack(alignment: .leading, spacing: 6) {
+            StreamList(rows: bought.map { purchase in
+                let group = groups[purchase.category?.id]
+                return StreamRow(
+                    id: purchase.id.uuidString, name: purchase.displayName, detail: group?.name ?? "",
+                    value: purchase.spendingAmount, valueText: purchase.spendingAmount.currency, fraction: purchase.spendingAmount / total,
+                    color: .stream(named: group?.colorName ?? "gray"), destination: .transaction(purchase)
+                )
+            }, columns: false)
+            if bought.isEmpty { ListNote(month.river.isAhead(day) ? "This day is still to come." : "Nothing spent this day.") }
+        }
+    }
+
     @ViewBuilder private func purchases(in group: StreamPlan.Stream) -> some View {
         let rows = month.purchases.filter { $0.category?.id == group.sourceID }.map { purchase in
             StreamRow(
@@ -192,15 +216,15 @@ private struct BudgetPage: View {
     private var wholeMonth: some View {
         PageSection(title: "The whole month") {
             FigureRow(name: "Income", detail: month.received > 0 ? "\(month.received.currencyWhole) received" : "", value: plan.income > 0 ? plan.income.currencyWhole : "Not set")
-            FigureRow(name: "Bills", value: plan.billsTotal.currencyWhole)
-            FigureRow(name: "Spending", value: plan.spendingTotal.currencyWhole)
-            FigureRow(name: "Saving", value: plan.savingTotal.currencyWhole)
+            taken("Bills", plan.billsTotal)
+            taken("Spending", plan.spendingTotal)
+            taken("Saving", plan.savingTotal)
             if plan.income > 0 {
                 Divider().overlay(Color.hairline)
                 if plan.overBy >= 1 {
-                    FigureRow(name: "Over your income", value: plan.overBy.currencyWhole, color: .negative)
+                    FigureRow(name: "Over your income", value: "= " + plan.overBy.currencyWhole, color: .negative)
                 } else {
-                    FigureRow(name: "No job yet", value: plan.unplanned.currencyWhole)
+                    FigureRow(name: "No job yet", value: "= " + plan.unplanned.currencyWhole)
                 }
             }
             if month.hasBonusPaycheck {
@@ -209,22 +233,56 @@ private struct BudgetPage: View {
         }
     }
 
-    private func facts(_ streams: BudgetStreams) -> [Fact] {
+    /// Red, with a minus: it comes out of your income.
+    private func taken(_ name: String, _ amount: Double) -> some View {
+        FigureRow(name: name, value: amount < 0.5 ? amount.currencyWhole : "\u{2212} \(amount.currencyWhole)", color: amount < 0.5 ? .ink : .negative)
+    }
+
+    private var budgeted: Double { month.river.budget }
+    private var left: Double { budgeted - plan.spent }
+
+    private var facts: [Fact] {
         let days = plan.period.dayCount - month.daysLeft
         let toSort = Fact(title: "To sort", value: "\(month.unsorted)", detail: month.unsorted == 1 ? "purchase" : "purchases")
         if month.isCurrent {
             return [
                 Fact(title: "Spent", value: plan.spent.currencyWhole, detail: "in \(days) \(days == 1 ? "day" : "days")"),
-                Fact(title: "Budget a day", value: (max(streams.left, 0) / Double(max(month.daysLeft, 1))).currencyWhole,
+                Fact(title: "Budget a day", value: (max(left, 0) / Double(max(month.daysLeft, 1))).currencyWhole,
                      detail: month.daysLeft == 0 ? "last day" : "for \(month.daysLeft) more"),
                 toSort
             ]
         }
         return [
-            Fact(title: "Spent", value: plan.spent.currencyWhole, detail: "of \(streams.budgeted.currencyWhole)"),
+            Fact(title: "Spent", value: plan.spent.currencyWhole, detail: "of \(budgeted.currencyWhole)"),
             Fact(title: "Received", value: month.received.currencyWhole, detail: "in income"),
             toSort
         ]
+    }
+}
+
+/// What to do from here, and the same zoom a pinch does.
+private struct RiverHeading: View {
+    var advice: String
+    @Binding var isDaily: Bool
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) { text; Spacer(minLength: 0); button }
+            VStack(alignment: .leading, spacing: 0) { text; button }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 24)
+    }
+
+    private var text: some View { Text(advice).font(.subheadline.weight(.semibold)) }
+
+    private var button: some View {
+        Button(isDaily ? "Whole month" : "Day by day") { isDaily.toggle() }
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(.accentInk)
+            .buttonStyle(.plain)
+            .frame(minHeight: 44)
+            .contentShape(.rect)
     }
 }
 

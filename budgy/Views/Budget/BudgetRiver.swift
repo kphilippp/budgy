@@ -78,9 +78,10 @@ struct BudgetRiver: Equatable {
     /// Points a day the wide view is measured at.
     static let detail = 2
 
-    /// Each day's share of its neighbors' spending, so the whole month reads as one flowing shape.
+    /// About a week of spending around each moment, like the weekly amounts under it. Any less and a few quiet days
+    /// pinch the river to a thread.
     static func smoothed(_ days: [Double], elapsed: Int) -> [Double] {
-        let reach = 3.2, known = min(elapsed, days.count)
+        let reach = 7.0, known = min(elapsed, days.count)
         return (0...(days.count * detail)).map { step in
             let at = min(Double(step) / Double(detail), Double(known))
             var total = 0.0, weight = 0.0

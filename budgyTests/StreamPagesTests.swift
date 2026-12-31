@@ -57,6 +57,14 @@ struct StreamPagesTests {
         #expect(shape.evenDay == 12)
     }
 
+    @Test("Budget: quiet days between shopping trips don't pinch the whole month's river")
+    func riverKeepsItsWidth() {
+        // A big shop twice a week and nothing in between.
+        let days = (0..<30).map { [0, 4].contains($0 % 7) ? 100.0 : 0 }
+        let widths = BudgetRiver.smoothed(days, elapsed: 30)
+        #expect((widths.min() ?? 0) > 0.6 * (widths.max() ?? 0))
+    }
+
     @Test("Budget: a month with no groups still draws")
     func riverEmpty() {
         let river = BudgetRiver(id: "0", start: day(12, 1), dayCount: 31, elapsed: 14, groups: [])

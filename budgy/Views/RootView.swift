@@ -48,6 +48,7 @@ struct RootView: View {
     @State private var navigation = AppNavigation()
     @State private var opening = Opening()
     @State private var tour = Tour()
+    @State private var flow = BudgetFlow()
     @State private var isKeyboardUp = false
     #if DEBUG
     @State private var screen: ReviewScreen?
@@ -74,9 +75,10 @@ struct RootView: View {
                         }
                     }
                 }
+                .overlay { if flow.isRunning { BudgetFlowView(flow: flow).ignoresSafeArea(edges: .top).transition(.identity) } }
                 // The keyboard needs the room more than the tabs do.
                 if !isKeyboardUp {
-                    StreamTabBar(selection: $navigation.selectedTab, unsortedCount: unsorted.count) { navigation.restart($0) }
+                    StreamTabBar(selection: tab, unsortedCount: unsorted.count) { navigation.restart($0) }
                 }
             }
             .background(Color.canvas)
@@ -101,6 +103,7 @@ struct RootView: View {
         .sensoryFeedback(.impact(flexibility: .rigid, intensity: 0.8), trigger: tour.clicks)
         .environment(opening)
         .environment(tour)
+        .environment(flow)
         .movesTransactions()
         .animation(Motion.gentle, value: lock.isUnlocked)
         .animation(Motion.gentle, value: accounts.hasCompletedOnboarding)
@@ -173,6 +176,14 @@ struct RootView: View {
         }
         .fullScreenCover(item: $screen) { $0.page.movesTransactions().environment(navigation).environment(opening).environment(tour).font(.body).foregroundStyle(.ink).tint(.control).preferredColorScheme(appearance.colorScheme) }
         #endif
+    }
+
+    /// The tab bar's choice. From Today to Budget, the spending stream runs from one page to the other.
+    private var tab: Binding<AppTab> {
+        Binding { navigation.selectedTab } set: { tab in
+            if navigation.selectedTab == .home, tab == .budget, !reduceMotion, !tour.isActive, opening.isDone { flow.begin() } else { flow.cancel() }
+            navigation.selectedTab = tab
+        }
     }
 
     @ViewBuilder private func page(for tab: AppTab) -> some View {

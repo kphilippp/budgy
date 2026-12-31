@@ -57,6 +57,14 @@ struct Ribbon: Identifiable, Equatable {
     var tag: String?
     /// Once it's gone from the scene, how long it waits before draining.
     var drainDelay = 0.0
+    /// Splits without needing more room: it stops here once its splits have opened, and they carry on below.
+    var splitsAt: Double?
+    /// Opens out of its parent where it is: it starts as part of the parent, then parts from its neighbors and takes on its own color.
+    var opensInPlace = false
+    /// The icon over the amount on a split that opens in place, or a few letters if there isn't one.
+    var symbol: String?
+    /// Its name stands on its side once it's too slim to hold it.
+    var turnsWhenSlim = false
     /// How quickly it gets to a new place.
     var stiffness = StreamMath.stiffness
 

@@ -14,10 +14,13 @@ struct StreamField: View {
     @State private var isOnScreen = true
 
     @Environment(Opening.self) private var opening: Opening?
+    @Environment(BudgetFlow.self) private var flow: BudgetFlow?
 
     var height: Double
     /// The logo turns into this field's bar when Budgy opens.
     var landsOpening = false
+    /// Today's streams run on into Budget. What they turn into as they go.
+    var leaving: ((_ width: Double) -> StreamScene)?
     var scene: (_ width: Double) -> StreamScene
     var onTap: (Ribbon.ID) -> Void
     /// A tap that misses every stream.
@@ -29,6 +32,7 @@ struct StreamField: View {
         GeometryReader { proxy in
             let target = scene(proxy.size.width)
             let environment = colors
+            let _ = leaving.map { flow?.leaving = $0 }
             Group {
                 // Nothing pours until the logo has landed.
                 if opening?.isDone ?? true {
@@ -64,8 +68,19 @@ struct StreamField: View {
         .frame(height: height)
         // Words inside a stream have only the stream's width. The list below repeats them at any size.
         .dynamicTypeSize(.large)
-        .onAppear { isVisible = true }
-        .onDisappear { isVisible = false }
+        .onAppear {
+            isVisible = true
+            guard let leaving, let flow else { return }
+            (flow.streams, flow.leaving, flow.isTodayShowing) = (simulation, leaving, true)
+        }
+        .onDisappear {
+            isVisible = false
+            if leaving != nil { flow?.isTodayShowing = false }
+        }
+        .onGeometryChange(for: [CGRect].self) { [$0.frame(in: .global), $0.frame(in: .scrollView(axis: .vertical))] } action: { frames in
+            guard leaving != nil else { return }
+            flow?.today = (frames[0], frames[0].minY - frames[1].minY)
+        }
         // Measured rather than onScrollVisibilityChange, which can miss a change when the page shifts and leave a stream stopped.
         .onGeometryChange(for: Bool.self) { proxy in
             guard let page = proxy.bounds(of: .scrollView(axis: .vertical))?.height, proxy.size.height > 0 else { return true }
@@ -142,6 +157,10 @@ final class StreamSimulation {
         var startsAt: Double
         var drainsFrom: Double?
         var order: Int
+        /// How far a split that opens in place has opened, 0 to 1.
+        var split = 0.0, splitSpeed = 0.0
+        /// Where it lands and how wide, as shares of its parent, so it moves as one with it.
+        var landing = [0.0, 1.0], landingSpeed = [0.0, 0.0]
 
         var x0: Double { shape[0] }
         var w0: Double { shape[1] }
@@ -169,6 +188,11 @@ final class StreamSimulation {
     private var markerX: Double?
     private var markerSpeed = 0.0
     private var labels: [String: (lines: [String], size: Double)] = [:]
+    /// How far each stream that splits in place has opened.
+    private var opened: [String: Double] = [:]
+
+    /// Where a stream ends right now.
+    func end(of id: String) -> (x: Double, width: Double)? { streams[id].map { ($0.x1, $0.w1) } }
 
     // MARK: Moving
 
@@ -183,16 +207,25 @@ final class StreamSimulation {
             if !animated { streams[id] = nil; continue }
             let started = streams[id]?.drainsFrom ?? time + (streams[id]?.target.drainDelay ?? 0)
             streams[id]?.drainsFrom = started
+            if var stream = streams[id], stream.target.opensInPlace {
+                // Closes back into its parent.
+                StreamMath.spring(&stream.split, &stream.splitSpeed, to: 0, stiffness: 24, dt: dt)
+                streams[id] = stream.split < 0.01 || !wanted.contains(stream.target.branch?.parent ?? "") ? nil : stream
+                continue
+            }
             if time - started > Self.drainTime { streams[id] = nil }
         }
 
-        let reach = StreamPour.reach(of: scene.ribbons.filter { streams[$0.id] == nil }, in: scene)
+        let closing = Set(streams.values.compactMap { $0.drainsFrom != nil && $0.target.opensInPlace ? $0.target.branch?.parent : nil })
+        let reach = StreamPour.reach(of: scene.ribbons.filter { streams[$0.id] == nil && !$0.opensInPlace }, in: scene)
         var newcomers = 0
         for (order, ribbon) in scene.ribbons.enumerated() {
             let resolved = ribbon.color.resolve(in: environment)
             let color = SIMD4(Double(resolved.red), Double(resolved.green), Double(resolved.blue), Double(resolved.opacity))
             let level = ribbon.tank?.level ?? 0
             var goal = [ribbon.x0, ribbon.w0, ribbon.y0, ribbon.x1, ribbon.w1, ribbon.y1, ribbon.tail, ribbon.fill, level]
+            let landing = Self.landing(ribbon, in: scene)
+            if ribbon.opensInPlace { streams[ribbon.id]?.drainsFrom = nil }
             guard var stream = streams[ribbon.id], stream.drainsFrom == nil, animated else {
                 // New streams pour in where they belong, after the old ones have begun to drain.
                 let delay = isFirst ? 0.1 : 0.13
@@ -201,7 +234,14 @@ final class StreamSimulation {
                 if let branch = ribbon.branch, let parent = streams[branch.parent] {
                     stream.followsParent = parent.pour.reach > 1 && parent.pour.front < 1
                 }
-                if animated { stream.shape[8] = 0 } else { stream.poured = 1; stream.pour.finish() }
+                if ribbon.opensInPlace {
+                    stream.poured = 1
+                    stream.landing = landing
+                    stream.split = animated ? 0 : 1
+                    // The stream grows first, then splits.
+                    if !isFirst { stream.startsAt = time + 0.19 }
+                }
+                if ribbon.opensInPlace { stream.pour.finish() } else if animated { stream.shape[8] = 0 } else { stream.poured = 1; stream.pour.finish() }
                 newcomers += 1
                 streams[ribbon.id] = stream
                 continue
@@ -221,7 +261,12 @@ final class StreamSimulation {
             stream.label += ((ribbon.showsLabel ? 1 : 0) - stream.label) * (1 - exp(-12 * dt))
             stream.color += (color - stream.color) * (1 - exp(-10 * dt))
             let parent = ribbon.branch.flatMap { streams[$0.parent] }
-            if stream.followsParent, let parent {
+            if ribbon.opensInPlace {
+                for index in 0..<2 { StreamMath.spring(&stream.landing[index], &stream.landingSpeed[index], to: landing[index], stiffness: ribbon.stiffness, dt: dt) }
+                if time >= stream.startsAt, (parent?.poured ?? 1) > 0.97, !closing.contains(ribbon.branch?.parent ?? "") {
+                    StreamMath.spring(&stream.split, &stream.splitSpeed, to: 1, stiffness: ribbon.stiffness, dt: dt)
+                }
+            } else if stream.followsParent, let parent {
                 stream.poured = max(parent.pour.past(parent.target.length, into: ribbon.length), stream.poured)
             } else if time >= stream.startsAt, (parent?.poured ?? 1) > 0.97 {
                 // A split never shows before there's a stream for it to leave.
@@ -266,6 +311,13 @@ final class StreamSimulation {
             guard let branch = stream.target.branch, let parent = streams[branch.parent] else { continue }
             streams[id]?.shape[0] = parent.x1 + parent.w1 * branch.start
             streams[id]?.shape[1] = parent.w1 * branch.width
+            guard stream.target.opensInPlace else { continue }
+            streams[id]?.shape[3] = parent.x1 + parent.w1 * (branch.start + (stream.landing[0] - branch.start) * stream.split)
+            streams[id]?.shape[4] = parent.w1 * (branch.width + (stream.landing[1] - branch.width) * stream.split)
+        }
+        opened = streams.values.reduce(into: [:]) { result, stream in
+            guard stream.target.opensInPlace, let parent = stream.target.branch?.parent else { return }
+            result[parent] = max(result[parent] ?? 0, stream.split)
         }
         // Draining first, then parents, then the splits in front.
         drawOrder = streams.keys.sorted {
@@ -274,13 +326,27 @@ final class StreamSimulation {
         }
     }
 
+    /// Where a split lands, as shares of the width its parent is heading for.
+    private static func landing(_ ribbon: Ribbon, in scene: StreamScene) -> [Double] {
+        guard ribbon.opensInPlace, let parent = scene.ribbons.first(where: { $0.id == ribbon.branch?.parent }), parent.w1 > 0 else { return [0, 1] }
+        return [(ribbon.x1 - parent.x1) / parent.w1, ribbon.w1 / parent.w1]
+    }
+
+    /// A stream that's splitting in place stops where its splits take over.
+    private func trimmed(_ stream: Stream) -> Stream {
+        guard let end = stream.target.splitsAt, (opened[stream.target.id] ?? 0) > 0.004 else { return stream }
+        var stream = stream
+        stream.shape[6] = max(end - stream.y1, 0)
+        return stream
+    }
+
     // MARK: Drawing
 
     func draw(in context: inout GraphicsContext, scene: StreamScene) {
         for id in drawOrder {
             if let stream = streams[id] {
                 drawTank(stream, water: false, in: context)
-                draw(stream, in: context)
+                draw(trimmed(stream), in: context)
                 drawTank(stream, water: true, in: context)
             }
         }
@@ -300,7 +366,8 @@ final class StreamSimulation {
 
     /// Words appear once a stream has nearly landed, and go first when it leaves.
     private func labelOpacity(_ stream: Stream) -> Double {
-        stream.label * StreamMath.smooth((stream.poured - 0.75) / 0.25) * (stream.drainsFrom.map { 1 - StreamMath.smooth((time - $0) / 0.12) } ?? 1)
+        if stream.target.opensInPlace { return StreamMath.smooth((stream.split - 0.45) / 0.4) }
+        return stream.label * StreamMath.smooth((stream.poured - 0.75) / 0.25) * (stream.drainsFrom.map { 1 - StreamMath.smooth((time - $0) / 0.12) } ?? 1)
     }
 
     private func drawCaption(_ stream: Stream, in base: GraphicsContext) {
@@ -354,12 +421,13 @@ final class StreamSimulation {
     private func draw(_ stream: Stream, in base: GraphicsContext) {
         guard stream.w0 + stream.w1 > 0.6 else { return }
         let length = stream.y1 + stream.tail - stream.y0
-        let drained = stream.drainsFrom.map { Self.ease((time - $0) / Self.drainTime) } ?? 0
+        let drained = stream.target.opensInPlace ? 0 : stream.drainsFrom.map { Self.ease((time - $0) / Self.drainTime) } ?? 0
         let from = stream.y0 + length * drained, to = stream.y0 + length * min(stream.poured, 1)
         guard to - from > 0.5 else { return }
 
         var context = base
         context.clip(to: Path(CGRect(x: -20, y: from, width: 10_000, height: to - from)))
+        if stream.target.opensInPlace { return drawSplit(stream, in: context) }
         let shape = outline(stream)
         let color = Self.color(stream.color)
         if stream.fill < 0.999 {
@@ -377,6 +445,33 @@ final class StreamSimulation {
         }
         guard stream.target.flows else { return }
         context.clip(to: shape)
+        drawLines(stream, in: context)
+    }
+
+    /// A split that opens in place leaves its parent in the parent's color and fades into its own on the way down.
+    private func drawSplit(_ stream: Stream, in base: GraphicsContext) {
+        guard let branch = stream.target.branch, let parent = streams[branch.parent], stream.split > 0.004 else { return }
+        // Until it has begun to part from its neighbors they overlap a little, so no light shows between them.
+        let overlap = 0.3 + min(max(1 - stream.split * 4, 0), 1)
+        var drawn = stream
+        for index in [0, 3] { drawn.shape[index] -= overlap }
+        for index in [1, 4] { drawn.shape[index] += overlap * 2 }
+        let shape = outline(drawn), own = parent.color + (stream.color - parent.color) * min(stream.split * 1.3, 1)
+        let stops = (0...6).map { step in
+            let along = Double(step) / 6
+            return Gradient.Stop(color: Self.color(parent.color + (own - parent.color) * StreamMath.smooth(along)), location: along)
+        }
+        base.fill(shape, with: .linearGradient(Gradient(stops: stops), startPoint: CGPoint(x: 0, y: stream.y0), endPoint: CGPoint(x: 0, y: stream.y1 + 6)))
+        var context = base
+        context.clip(to: shape)
+        if stream.target.overFraction > 0 {
+            var band = context
+            band.opacity = labelOpacity(stream)
+            let width = stream.w1 * min(stream.target.overFraction, 1)
+            let edge = CGRect(x: stream.x1 + stream.w1 - width, y: stream.y1 + stream.tail - 5, width: width, height: 5)
+            band.fill(Path(edge.insetBy(dx: 0, dy: -1.5)), with: .color(.canvas))
+            band.fill(Path(edge), with: .color(.negative))
+        }
         drawLines(stream, in: context)
     }
 
@@ -439,7 +534,7 @@ final class StreamSimulation {
     /// enough. A split carries its parent's lanes straight on, so no line ever breaks at the join.
     private func drawLines(_ stream: Stream, in context: GraphicsContext) {
         let strength = stream.target.isPale || StyleStore.shared.palette.hasDarkLabels ? 0.7 : 0.4
-        if let branch = stream.target.branch, let parent = streams[branch.parent], branch.width > 0 {
+        if let branch = stream.target.branch, let parent = streams[branch.parent].map(trimmed), branch.width > 0 {
             for index in 0..<Self.laneCount(parent) {
                 let fraction = StreamMath.lane(index)
                 let within = (fraction - branch.start) / branch.width
@@ -529,8 +624,26 @@ final class StreamSimulation {
         guard context.opacity > 0.01 else { return }
         let onPale = Color(light: ThemePalette.darkLabel, dark: ThemePalette.darkLabel)
         let ink: Color = ribbon.labelsBelow ? .ink : ribbon.isPale ? (ribbon.flows ? onPale : .ink) : .onStream
+        if ribbon.opensInPlace { return drawSplitLabel(stream, ink: ink, in: context) }
         let width = ribbon.labelsAtTop ? stream.w0 : ribbon.tank?.width ?? stream.w1
-        let center = ribbon.labelsAtTop ? stream.x0 + stream.w0 / 2 : stream.x1 + stream.w1 / 2
+        var center = ribbon.labelsAtTop ? stream.x0 + stream.w0 / 2 : stream.x1 + stream.w1 / 2, labelY = ribbon.labelY
+        if let end = ribbon.splitsAt, let opened = opened[ribbon.id] {
+            // Its splits need the bottom, so its own words move up out of their way.
+            center += (stream.x0 + stream.w0 / 2 - center) / 2 * opened
+            labelY += ((source.y + source.height + end) / 2 - 3 - labelY) * opened
+        }
+        if ribbon.turnsWhenSlim {
+            let slim = context.opacity * StreamMath.smooth((44 - stream.w1) / 10)
+            if slim > 0.01 {
+                var side = base
+                side.opacity = slim
+                side.translateBy(x: center, y: (stream.y1 + stream.y1 + stream.tail) / 2)
+                side.rotate(by: .degrees(-90))
+                side.draw(Text(ribbon.title).font(.fixedFigtree(13, weight: .semibold)).foregroundStyle(ink), at: .zero)
+            }
+            context.opacity *= StreamMath.smooth((stream.w1 - 48) / 16)
+            guard context.opacity > 0.01 else { return }
+        }
         let nameWidth = (ribbon.labelsAtTop ? ribbon.w0 : ribbon.tank?.width ?? ribbon.w1) - 4
 
         if let value = ribbon.topValue {
@@ -545,7 +658,7 @@ final class StreamSimulation {
             // The amount grows with its stream. Scaling the drawing keeps the growth smooth.
             let growth = ribbon.hasFixedValue ? 0.4 : StreamMath.smooth((width - 75) / 70)
             var figure = context
-            figure.translateBy(x: center, y: ribbon.labelY - 5 - 4 * growth)
+            figure.translateBy(x: center, y: labelY - 5 - 4 * growth)
             let number = context.resolve(Text(value).font(.fixedFigtree(19, weight: .bold)).monospacedDigit().foregroundStyle(ribbon.isValueNegative ? .negative : ink))
             let fit = min((13 + 6 * growth) / 19, max(width - 6, 1) / max(number.measure(in: CGSize(width: 1_000, height: 100)).width, 1))
             figure.scaleBy(x: fit, y: fit)
@@ -553,18 +666,37 @@ final class StreamSimulation {
             if ribbon.fitsTitle {
                 let name = fitted(ribbon.title, width: nameWidth, in: context)
                 for (index, line) in name.lines.enumerated() {
-                    context.draw(Text(line).font(.fixedFigtree(name.size, weight: .semibold)).foregroundStyle(ink), at: CGPoint(x: center, y: ribbon.labelY + 11 + Double(index) * 13))
+                    context.draw(Text(line).font(.fixedFigtree(name.size, weight: .semibold)).foregroundStyle(ink), at: CGPoint(x: center, y: labelY + 11 + Double(index) * 13))
                 }
             } else {
-                context.draw(Text(ribbon.title).font(.fixedFigtree(13, weight: .bold)).foregroundStyle(ink), at: CGPoint(x: center, y: ribbon.labelY + 11))
+                context.draw(Text(ribbon.title).font(.fixedFigtree(13, weight: .bold)).foregroundStyle(ink), at: CGPoint(x: center, y: labelY + 11))
             }
             return
         }
         let label = fitted(ribbon.title, width: nameWidth - 2, in: context)
         for (index, line) in label.lines.enumerated() {
             let offset = label.lines.count > 1 ? (index == 0 ? -6.5 : 6.5) : 0
-            context.draw(Text(line).font(.fixedFigtree(label.size, weight: .semibold)).foregroundStyle(ink), at: CGPoint(x: center, y: ribbon.labelY + offset))
+            context.draw(Text(line).font(.fixedFigtree(label.size, weight: .semibold)).foregroundStyle(ink), at: CGPoint(x: center, y: labelY + offset))
         }
+    }
+
+    /// An icon over an amount. There's no room for the name, and the list below has it.
+    private func drawSplitLabel(_ stream: Stream, ink: Color, in context: GraphicsContext) {
+        let ribbon = stream.target, x = stream.x1 + stream.w1 / 2
+        func draw(_ text: Text, y: Double) {
+            let text = context.resolve(text.foregroundStyle(ink))
+            let fit = min(1, max(stream.w1 - 6, 1) / max(text.measure(in: CGSize(width: 1_000, height: 100)).width, 1))
+            var figure = context
+            figure.translateBy(x: x, y: y)
+            figure.scaleBy(x: fit, y: fit)
+            figure.draw(text, at: .zero)
+        }
+        if let symbol = ribbon.symbol {
+            draw(Text(Image(systemName: symbol)).font(.fixedFigtree(16, weight: .semibold)), y: ribbon.labelY - 10)
+        } else {
+            draw(Text(ribbon.title).font(.fixedFigtree(ribbon.title.count > 4 ? 12 : 14, weight: .bold)), y: ribbon.labelY - 10)
+        }
+        if let value = ribbon.value { draw(Text(value).font(.fixedFigtree(13, weight: .bold)).monospacedDigit(), y: ribbon.labelY + 9) }
     }
 
     /// Two lines if the name has two words, a little smaller if it's long, cut only as a last resort.

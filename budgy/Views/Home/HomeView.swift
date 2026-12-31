@@ -126,7 +126,7 @@ private struct TodayPage: View {
     var today: TodayData
     private var engine: FinanceEngine { today.engine }
 
-    @State private var selection: TodayStreams.Branch = .spending
+    @State private var selection: TodayStreams.Branch? = .spending
     @State private var page = 0
     @State private var newBill: NewBill?
     @State private var showNewGroup = false
@@ -147,14 +147,14 @@ private struct TodayPage: View {
             AttentionBar(today: today, shortfall: streams.shortfall)
             if let payment = today.cardPaid { CardPaidNote(payment: payment) }
         } stage: {
-            StreamField(height: streams.height, landsOpening: true, scene: streams.scene, onTap: { tap($0, streams: streams) })
+            StreamField(height: TodayStreams.height, landsOpening: true, leaving: streams.leaving, scene: streams.scene, onTap: { tap($0, streams: streams) })
                 .sensoryFeedback(.selection, trigger: selection)
         } listHeader: {
             StreamListHeader(title: streams.listTitle, detail: streams.listDetail, showsColumns: rows(streams).count > 2)
         } content: {
             list(streams)
         }
-        .onChange(of: selection) { _, branch in tour.didTry(.openStream, branch.title) }
+        .onChange(of: selection) { _, branch in if let branch { tour.didTry(.openStream, branch.title) } }
         .onChange(of: isAddingInTour, initial: true) { _, isAdding in
             if isAdding { show(.bills) }
         }
@@ -168,7 +168,8 @@ private struct TodayPage: View {
 
     private func tap(_ id: Ribbon.ID, streams: TodayStreams) {
         if let branch = TodayStreams.Branch(rawValue: id) {
-            show(branch)
+            // Tapping the open one closes it.
+            show(branch == streams.selection && !tour.isActive ? nil : branch)
         } else if id.hasSuffix("/\(TodayStreams.moreID)") {
             page += 1
         }
@@ -176,7 +177,7 @@ private struct TodayPage: View {
 
     private var isAddingInTour: Bool { tour.stop?.action == .addBill }
 
-    private func show(_ branch: TodayStreams.Branch) {
+    private func show(_ branch: TodayStreams.Branch?) {
         guard branch != selection else { return }
         page = 0
         withAnimation(Motion.animation(Motion.standard, reduceMotion: reduceMotion)) { selection = branch }
@@ -204,6 +205,11 @@ private struct TodayPage: View {
         case .spending: streams.plan.spending.map(spendingRow)
         case .saving: streams.plan.saving.map(savingRow)
         case .unplanned: []
+        case nil: streams.branches.map { branch in
+            let total = streams.total(branch)
+            return StreamRow(id: branch.rawValue, name: branch.title, detail: "", value: total, fraction: streams.plan.income > 0 ? total / streams.plan.income : 0,
+                             color: TodayStreams.color(branch), destination: .action { show(branch) })
+        }
         }
     }
 
@@ -600,6 +606,8 @@ private struct ListFooter: View {
             if streams.plan.saving.isEmpty { ListNote("Add a goal and part of each paycheck pours into it.") }
         case .unplanned:
             ListNote("\(streams.plan.unplanned.currencyWhole) of this month's income has no job yet. Give it to a goal, or raise a group's budget.")
+        case nil:
+            EmptyView()
         }
     }
 }

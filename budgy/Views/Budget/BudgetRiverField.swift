@@ -5,6 +5,7 @@ import UIKit
 struct BudgetRiverField: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(BudgetFlow.self) private var flow: BudgetFlow?
     @State private var simulation = BudgetRiverSimulation()
     @State private var isVisible = false
     @State private var isOnScreen = true
@@ -26,7 +27,7 @@ struct BudgetRiverField: View {
                 Canvas { context, size in
                     _ = redraws
                     simulation.step(to: river, shape: shape, day: day, width: size.width, at: timeline.date, animated: !reduceMotion)
-                    simulation.draw(river, in: context, size: size, scale: scale)
+                    simulation.draw(river, in: context, size: size, scale: scale, filled: flow?.revealed(at: timeline.date))
                 }
             }
             // A new timeline for each start: one that begins paused can miss being started. See StreamField.
@@ -78,8 +79,18 @@ struct BudgetRiverField: View {
         // Words under a river have only a day's width. The list below repeats a day's purchases at any size.
         .dynamicTypeSize(.large)
         .sensoryFeedback(.selection, trigger: isDaily)
-        .onAppear { isVisible = true }
-        .onDisappear { isVisible = false }
+        .onAppear {
+            isVisible = true
+            flow?.river = simulation
+            flow?.isBudgetShowing = true
+        }
+        .onDisappear {
+            isVisible = false
+            flow?.isBudgetShowing = false
+        }
+        .onGeometryChange(for: [CGRect].self) { [$0.frame(in: .global), $0.frame(in: .scrollView(axis: .vertical))] } action: { frames in
+            flow?.budget = (frames[0], frames[0].minY - frames[1].minY)
+        }
         .onChange(of: isDaily) { _, daily in
             // The button was used, rather than fingers.
             if simulation.lens?.isDaily != daily { simulation.lens?.show(daily: daily, from: river.elapsed == 0 ? 0 : river.elapsed - 4) }
@@ -252,13 +263,38 @@ final class BudgetRiverSimulation {
         return layout
     }
 
-    func draw(_ river: BudgetRiver, in base: GraphicsContext, size: CGSize, scale stretch: Double) {
+    /// The river cut across at one place.
+    struct Section {
+        var top: Double
+        var widths: [Double]
+        var colors: [Color]
+    }
+
+    private var drawn: (river: BudgetRiver, size: CGSize, scale: Double)?
+
+    /// What another stream has to match to run into the river there.
+    func section(at x: Double) -> Section? {
+        guard let drawn, drawn.river.elapsed > 0, let layout = layout(drawn.river, size: drawn.size, scale: drawn.scale) else { return nil }
+        let widths = layout.widths(at: max(x, layout.first) + 3)
+        return Section(top: layout.middle - widths.reduce(0, +) / 2, widths: widths, colors: drawn.river.groups.map(\.color))
+    }
+
+    /// `filled` is the part that's there while Today's stream runs into it. Otherwise it fills by itself.
+    func draw(_ river: BudgetRiver, in base: GraphicsContext, size: CGSize, scale stretch: Double, filled: ClosedRange<Double>? = nil) {
+        drawn = (river, size, stretch)
+        if filled != nil { poured = 1; pourSpeed = 0 }
         guard let layout = layout(river, size: size, scale: stretch) else { return }
         let lens = layout.lens, zoom = layout.zoom, middle = layout.middle, window = size.height - Self.captions
         let first = layout.first, last = layout.last, today = layout.today, bank = layout.bank, ahead = layout.ahead
 
         var context = base
-        context.clip(to: Path(CGRect(x: 0, y: 0, width: first + (last - first) * poured, height: window)))
+        let water = filled ?? 0...(first + (last - first) * poured)
+        context.clip(to: Path(CGRect(x: water.lowerBound, y: 0, width: water.upperBound - water.lowerBound, height: window)))
+        /// Words come in as the water passes them.
+        func shown(_ days: Range<Int>) -> Double {
+            guard let filled else { return poured }
+            return StreamMath.smooth((filled.upperBound - (lens.x(Double(days.lowerBound)) + lens.x(Double(days.upperBound))) / 2) / 50)
+        }
         if bank > 0.5 { context.fill(Path(CGRect(x: first, y: middle - bank, width: last - first, height: bank * 2)), with: .color(.hairline.opacity(0.5))) }
         func widths(at x: Double) -> [Double] { layout.widths(at: x) }
 
@@ -331,6 +367,9 @@ final class BudgetRiverSimulation {
             guard opacity > 0, !known.isEmpty else { return }
             let from = lens.x(Double(known.lowerBound)), to = lens.x(Double(known.upperBound)), x = (from + to) / 2
             guard to > first, from < last else { return }
+            // Never cut through by the edge of the water coming in from Today.
+            let opacity = opacity * (filled.map { StreamMath.smooth((x - 18 - $0.lowerBound) / 24) } ?? 1)
+            guard opacity > 0.01 else { return }
             let across = widths(at: x)
             var top = middle - across.reduce(0, +) / 2, context = context
             for (group, width) in zip(river.groups, across) {
@@ -362,8 +401,8 @@ final class BudgetRiverSimulation {
             }
         }
 
-        if weeks > 0 { for week in river.weeks { label(week, river, lens, opacity: weeks * poured, isDay: false, in: base, size: size) } }
-        if days > 0 { for day in 0..<river.dayCount { label(day..<day + 1, river, lens, opacity: days * poured, isDay: true, in: base, size: size) } }
+        if weeks > 0 { for week in river.weeks { label(week, river, lens, opacity: weeks * shown(week), isDay: false, in: base, size: size) } }
+        if days > 0 { for day in 0..<river.dayCount { label(day..<day + 1, river, lens, opacity: days * shown(day..<day + 1), isDay: true, in: base, size: size) } }
     }
 
     /// The amount, and which week or day it's for.

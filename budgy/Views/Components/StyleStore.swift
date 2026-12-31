@@ -62,11 +62,11 @@ struct ThemePalette {
         func color(_ hex: UInt32) -> Color { Color(light: stream(hex).light, dark: stream(hex).dark) }
 
         let surfaceHex = (light: OKLCH(lightness: light.lightness - 0.022, chroma: light.chroma * 1.3, hue: light.hue).hex,
-                          dark: OKLCH(lightness: dark.lightness + 0.05, chroma: dark.chroma, hue: dark.hue).hex)
+                          dark: OKLCH(lightness: max(dark.lightness + 0.05, 0.2), chroma: dark.chroma, hue: dark.hue).hex)
         canvas = Color(light: recipe.page.light, dark: recipe.page.dark)
         surface = Color(light: surfaceHex.light, dark: surfaceHex.dark)
-        surfaceRaised = tint(min(light.lightness + 0.02, 1), dark.lightness + 0.08)
-        hairline = tint(light.lightness - 0.075, dark.lightness + 0.12, strength: 1.5)
+        surfaceRaised = tint(min(light.lightness + 0.02, 1), max(dark.lightness + 0.08, 0.24))
+        hairline = tint(light.lightness - 0.075, max(dark.lightness + 0.12, 0.3), strength: 1.5)
         ink = tint(0.23, 0.96, strength: 1.5)
         inkSecondary = tint(0.46, 0.75, strength: 1.5)
         inkTertiary = tint(0.58, 0.61, strength: 1.5)

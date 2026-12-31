@@ -57,12 +57,17 @@ struct StreamPagesTests {
         #expect(shape.evenDay == 12)
     }
 
-    @Test("Budget: quiet days between shopping trips don't pinch the whole month's river")
-    func riverKeepsItsWidth() {
-        // A big shop twice a week and nothing in between.
-        let days = (0..<30).map { [0, 4].contains($0 % 7) ? 100.0 : 0 }
-        let widths = BudgetRiver.smoothed(days, elapsed: 30)
-        #expect((widths.min() ?? 0) > 0.6 * (widths.max() ?? 0))
+    @Test("Budget: zoomed out, each week is one steady width, whatever its days did")
+    func riverWeeks() {
+        // $140, then $70, then $60 in the three days so far.
+        var days = [Double](repeating: 0, count: 31)
+        days[1] = 140; days[7] = 10; days[12] = 60; days[15] = 60
+        let widths = BudgetRiver.weekly(days, elapsed: 17)
+        func width(_ day: Double) -> Double { widths[Int(day * Double(BudgetRiver.detail))] }
+        #expect([0, 1.5, 3, 5].allSatisfy { width($0) == 20 }, "A $140 week is $20 a day all the way across")
+        #expect([9, 10, 12].allSatisfy { abs(width($0) - 10) < 0.001 })
+        #expect(abs(width(16) - 20) < 0.001, "This week is measured over the days it's had")
+        #expect(width(7) > 10 && width(7) < 20, "It bends where the weeks meet")
     }
 
     @Test("Budget: a month with no groups still draws")

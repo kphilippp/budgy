@@ -64,7 +64,7 @@ Platform: iOS 27.2+, SwiftUI. Check every screen in light **and** dark.
 - White lines keep fixed lanes and only fade in or out. Movement is a critically damped spring that is
   identical at 60 and 120 Hz. No bounce, ever.
 - **What each page's streams mean:** Today, income into bills, spending and saving. Budget, one
-  river across the month, as wide as you were spending; the banks are an even day and anything outside them is red. A pinch
+  river across the month, as wide as you were spending; the banks are an even day and anything outside them is red. Zoomed out, each week is one level width; days show only zoomed in. A pinch
   stretches it into days under the fingers and only settles when they lift or reach the end; tapping a week and the "Day by
   day" button do the same. Opening a group leaves only its water between its own banks. Sort, one
   purchase bending toward a group. Goals, monthly saving into tanks that fill (`tank`), with handles on

@@ -51,7 +51,8 @@ struct BudgetRiver: Equatable {
     func isAhead(_ day: Int) -> Bool { day >= elapsed }
     /// What's written under a stretch of days: spent so far, or what it can have if it's all still to come.
     func amount(in days: Range<Int>) -> Double { isAhead(days.lowerBound) ? dayAhead * Double(days.count) : spent(in: days) }
-    func isOver(_ days: Range<Int>) -> Bool { budget > 0 && !isAhead(days.lowerBound) && spent(in: days) > evenDay * Double(days.count) + 0.5 }
+    /// Faster than an even pace, counting only the days that have happened. The river is red in the same places.
+    func isOver(_ days: Range<Int>) -> Bool { budget > 0 && !isAhead(days.lowerBound) && spent(in: days) > evenDay * Double(days.clamped(to: 0..<elapsed).count) + 0.5 }
 
     func date(_ day: Int) -> Date { Calendar.current.date(byAdding: .day, value: day, to: start) ?? start }
 
@@ -70,29 +71,28 @@ struct BudgetRiver: Equatable {
         let name = days.count == 1 ? first : "\(first) to \(date(days.upperBound - 1).formatted(style))"
         let amount = amount(in: days).currencyWhole
         if isAhead(days.lowerBound) { return budget > 0 ? "\(name), \(amount) to spend" : "\(name), still to come" }
-        return "\(name), \(amount) spent" + (isOver(days) ? ", more than an even \(days.count == 1 ? "day" : "week")" : "")
+        return "\(name), \(amount) spent" + (isOver(days) ? ", faster than an even pace" : "")
     }
 
     // MARK: Shape
 
     /// Points a day the wide view is measured at.
-    static let detail = 2
+    static let detail = 4
 
-    /// About a week of spending around each moment, like the weekly amounts under it. Any less and a few quiet days
-    /// pinch the river to a thread.
-    static func smoothed(_ days: [Double], elapsed: Int) -> [Double] {
-        let reach = 7.0, known = min(elapsed, days.count)
+    /// Each week as a whole: level all the way across at that week's average day, bending only where one week meets the next.
+    static func weekly(_ days: [Double], elapsed: Int) -> [Double] {
+        let known = min(elapsed, days.count)
+        // This week counts the days it's had so far.
+        let weeks = stride(from: 0, to: known, by: weekLength).map { $0..<min($0 + weekLength, known) }
+        let levels = weeks.map { week in max(week.reduce(0) { $0 + days[$1] }, 0) / Double(week.count) }
         return (0...(days.count * detail)).map { step in
-            let at = min(Double(step) / Double(detail), Double(known))
-            var total = 0.0, weight = 0.0
-            for day in 0..<known {
-                let distance = abs(Double(day) + 0.5 - at) / reach
-                guard distance < 1 else { continue }
-                let share = 0.5 + 0.5 * cos(.pi * distance)
-                total += max(days[day], 0) * share
-                weight += share
+            guard var width = levels.first else { return 0 }
+            let at = Double(step) / Double(detail)
+            for index in weeks.indices.dropFirst() {
+                let start = Double(weeks[index].lowerBound), before = 1.75, after = min(1.75, Double(weeks[index].count) / 2)
+                width += (levels[index] - levels[index - 1]) * StreamMath.smooth((at - start + before) / (before + after))
             }
-            return weight > 0 ? total / weight : 0
+            return max(width, 0)
         }
     }
 
@@ -132,11 +132,11 @@ struct BudgetRiver: Equatable {
     var shape: Shape {
         var values: [Double] = [], month = [Double](repeating: 0, count: dayCount * Self.detail + 1)
         for group in groups {
-            let smooth = Self.smoothed(group.days, elapsed: elapsed)
-            for index in smooth.indices { month[index] += smooth[index] }
+            let whole = Self.weekly(group.days, elapsed: elapsed)
+            for index in whole.indices { month[index] += whole[index] }
             // The last day known runs on, so today's edge isn't already bending toward an empty tomorrow.
             let last = elapsed > 0 ? max(group.days[elapsed - 1], 0) : 0
-            values += smooth + group.days.enumerated().map { $0 < elapsed ? max($1, 0) : last }
+            values += whole + group.days.enumerated().map { $0 < elapsed ? max($1, 0) : last }
         }
         let floor = max(evenDay, dayAhead)
         let busiest = (0..<elapsed).map { day in groups.reduce(0) { $0 + max($1.days[day], 0) } }.max() ?? 0

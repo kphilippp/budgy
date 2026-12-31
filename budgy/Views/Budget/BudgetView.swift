@@ -187,7 +187,8 @@ private struct BudgetPage: View {
                 let group = groups[purchase.category?.id]
                 return StreamRow(
                     id: purchase.id.uuidString, name: purchase.displayName, detail: group?.name ?? "",
-                    value: purchase.spendingAmount, valueText: purchase.spendingAmount.currency, fraction: purchase.spendingAmount / total,
+                    value: purchase.spendingAmount, icon: .init(group?.systemImage ?? "questionmark", colorName: group?.colorName ?? "gray"),
+                    valueText: purchase.spendingAmount.currency, fraction: purchase.spendingAmount / total,
                     color: .stream(named: group?.colorName ?? "gray"), destination: .transaction(purchase)
                 )
             }, columns: false)

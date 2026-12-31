@@ -63,7 +63,6 @@ private struct BudgetPage: View {
     @State private var selection: StreamPlan.Stream.ID?
     /// The river is stretched out day by day, and the day that was tapped.
     @State private var isDaily = false
-    @State private var isTall = false
     @State private var day: Int?
     @State private var editing: Category?
     @State private var showNewGroup = false
@@ -83,7 +82,7 @@ private struct BudgetPage: View {
             .onTapGesture { close() }
         } stage: {
             RiverHeading(advice: river.advice, isDaily: $isDaily)
-            BudgetRiverField(river: river, isDaily: $isDaily, isTall: $isTall, day: $day)
+            BudgetRiverField(river: river, isDaily: $isDaily, day: $day)
                 .sensoryFeedback(.selection, trigger: selection)
         } listHeader: {
             if let openDay {

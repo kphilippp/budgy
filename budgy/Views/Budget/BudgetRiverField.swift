@@ -117,7 +117,7 @@ final class BudgetRiverSimulation {
     private var carried = 0.0
     private var chosen: Int?, chosenFade = 0.0
 
-    private static let middle = 110.0, tallest = 204.0, thinnestBanks = 30.0
+    private static let middle = 110.0, tallest = 204.0
 
     func step(to river: BudgetRiver, shape target: BudgetRiver.Shape, day: Int?, width: Double, at date: Date, animated: Bool) {
         let dt = min(max(date.timeIntervalSince(lastDate ?? date), 0), 0.05)
@@ -168,11 +168,12 @@ final class BudgetRiverSimulation {
         guard last > first else { return }
 
         // Points per dollar a day. A rare huge day is cut off at the tallest rather than squashing every other day flat.
-        func scale(_ widest: Double) -> Double {
+        // Weeks are there to be compared, so they keep their true sizes unless the banks would all but touch.
+        func scale(_ widest: Double, thinnestBanks: Double) -> Double {
             guard widest > 0 else { return 0 }
-            return max(Self.tallest / widest, shape.evenDay > 0 ? Self.thinnestBanks / shape.evenDay : 0)
+            return max(Self.tallest / widest, shape.evenDay > 0 ? thinnestBanks / shape.evenDay : 0)
         }
-        let points = scale(shape.widestMonth) + (scale(shape.widestDay) - scale(shape.widestMonth)) * zoom
+        let wide = scale(shape.widestMonth, thinnestBanks: 10), points = wide + (scale(shape.widestDay, thinnestBanks: 30) - wide) * zoom
         let bank = shape.evenDay * points / 2, ahead = min(shape.dayAhead * points, Self.tallest) / 2
 
         var context = base
@@ -200,16 +201,17 @@ final class BudgetRiverSimulation {
             sideways.concatenate(CGAffineTransform(a: 0, b: 1, c: 1, d: 0, tx: 0, ty: 0))
             sideways.draw(River(colors: river.groups.map(\.color), levels: levels, isCurved: false), time: time, origin: -carried)
 
-            if bank > 0.5 {
-                // Whatever's outside the banks turns red.
-                let whole = River(colors: [.negative], levels: levels.map { River.Level(y: $0.y, edges: [$0.edges.first ?? 0, $0.edges.last ?? 0]) }, isCurved: false)
-                if whole.widest(0) > bank * 2 {
-                    var outside = sideways
-                    outside.clip(to: Path { path in
-                        path.addRect(CGRect(x: -50, y: first, width: middle - bank + 50, height: today - first))
-                        path.addRect(CGRect(x: middle + bank, y: first, width: 400, height: today - first))
-                    })
-                    outside.draw(whole, time: time, origin: -carried)
+            if bank > 0.5, let widest = levels.map({ ($0.edges.last ?? 0) - ($0.edges.first ?? 0) }).max(), widest > bank * 2 + 1 {
+                // Past the banks the river gets a red edge. The streams keep their own colors, since that's where the money went.
+                var outside = sideways
+                outside.clip(to: Path { path in
+                    path.addRect(CGRect(x: -50, y: first, width: middle - bank + 50, height: today - first))
+                    path.addRect(CGRect(x: middle + bank, y: first, width: 400, height: today - first))
+                })
+                for (side, gap) in [(0, -3.5), (river.groups.count, 3.5)] {
+                    outside.stroke(Path { path in
+                        path.addLines(levels.map { CGPoint(x: $0.edges[side] + gap, y: $0.y) })
+                    }, with: .color(.negative), style: StrokeStyle(lineWidth: 3, lineJoin: .round))
                 }
             }
         }
@@ -245,6 +247,37 @@ final class BudgetRiverSimulation {
                 context.stroke(Path { $0.move(to: CGPoint(x: first, y: y)); $0.addLine(to: CGPoint(x: last, y: y)) }, with: .color(.ink), style: StrokeStyle(lineWidth: 2, lineCap: .round))
             }
         }
+        let progress = min(max(lens.zoom, 0), 1)
+        // Weeks' names leave before days' names arrive, which is once they have room not to touch.
+        let weeks = 1 - StreamMath.smooth((progress - 0.35) / 0.3), days = StreamMath.smooth((progress - 0.68) / 0.24)
+
+        // How much went to each group, on its own stream wherever there's room.
+        func amounts(_ span: Range<Int>, opacity: Double) {
+            let known = span.clamped(to: 0..<river.elapsed)
+            guard opacity > 0, !known.isEmpty else { return }
+            let from = lens.x(Double(known.lowerBound)), to = lens.x(Double(known.upperBound)), x = (from + to) / 2
+            guard to > first, from < last else { return }
+            let across = widths(at: x)
+            var top = middle - across.reduce(0, +) / 2, context = context
+            context.opacity = opacity
+            for (group, width) in zip(river.groups, across) {
+                defer { top += width }
+                guard width >= 17 else { continue }
+                let text = context.resolve(Text(known.reduce(0) { $0 + group.days[$1] }.currencyWhole).font(.fixedFigtree(12, weight: .bold)).monospacedDigit().foregroundStyle(Color.canvas))
+                let size = text.measure(in: CGSize(width: 200, height: 40))
+                guard size.width + 8 <= to - from else { continue }
+                // Clears the moving lines, and a bank, from behind the figures.
+                let plate = CGRect(x: x - size.width / 2 - 3, y: top + width / 2 - size.height / 2, width: size.width + 6, height: size.height)
+                context.fill(Path(roundedRect: plate, cornerRadius: 4), with: .color(group.color))
+                context.draw(text, at: CGPoint(x: x, y: top + width / 2))
+            }
+        }
+        // One group on its own already has its amount underneath.
+        if river.groups.count(where: { group in group.days.contains { $0 > 0 } }) > 1 {
+            if weeks > 0 { for week in river.weeks { amounts(week, opacity: weeks) } }
+            if days > 0 { for day in 0..<river.elapsed { amounts(day..<day + 1, opacity: days) } }
+        }
+
         if let chosen, chosenFade > 0.01 {
             let from = lens.x(Double(chosen)), to = lens.x(Double(chosen + 1))
             for rect in [CGRect(x: 0, y: 0, width: max(from, 0), height: middle * 2), CGRect(x: to, y: 0, width: max(size.width - to, 0), height: middle * 2)] {
@@ -252,9 +285,6 @@ final class BudgetRiverSimulation {
             }
         }
 
-        let progress = min(max(lens.zoom, 0), 1)
-        // Weeks' names leave before days' names arrive, which is once they have room not to touch.
-        let weeks = 1 - StreamMath.smooth((progress - 0.35) / 0.3), days = StreamMath.smooth((progress - 0.68) / 0.24)
         if weeks > 0 { for week in river.weeks { label(week, river, lens, opacity: weeks * poured, isDay: false, in: base, width: size.width) } }
         if days > 0 { for day in 0..<river.dayCount { label(day..<day + 1, river, lens, opacity: days * poured, isDay: true, in: base, width: size.width) } }
     }

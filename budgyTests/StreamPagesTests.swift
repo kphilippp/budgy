@@ -70,6 +70,17 @@ struct StreamPagesTests {
         #expect(width(7) > 10 && width(7) < 20, "It bends where the weeks meet")
     }
 
+    @Test("Budget: money back in one group narrows the river to what the week really cost")
+    func riverRefunds() {
+        var dining = [Double](repeating: 0, count: 28), fun = dining
+        dining[8] = 1_640; fun[9] = -700; dining[1] = 1_500
+        let groups = [BudgetRiver.Group(id: "a", color: .ink, budget: 400, days: dining), .init(id: "b", color: .ink, budget: 200, days: fun)]
+        let shape = BudgetRiver(id: "m", start: .now, dayCount: 28, elapsed: 28, groups: groups).shape
+        func width(_ day: Double) -> Double { shape.rate(0, at: day, zoom: 0) + shape.rate(1, at: day, zoom: 0) }
+        #expect(abs(width(10.5) - 940.0 / 7) < 0.01)
+        #expect(width(3) > width(10.5), "A $1,500 week is wider than a $940 one")
+    }
+
     @Test("Budget: a month with no groups still draws")
     func riverEmpty() {
         let river = BudgetRiver(id: "0", start: day(12, 1), dayCount: 31, elapsed: 14, groups: [])

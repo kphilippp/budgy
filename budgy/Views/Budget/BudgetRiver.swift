@@ -104,6 +104,17 @@ struct BudgetRiver: Equatable {
         return gone > 0 ? min(max(spent(in: days), 0) / gone, 1) : 1
     }
 
+    /// How evenly groups share the river's width: true amounts would be 1, and equal shares 0.
+    /// The first is for the river at its normal height. Making it taller eases to the second, so small groups open up soonest.
+    static let sharing = [0.5, 0.35]
+
+    /// What to multiply each group's amount by so small ones can be seen beside a big one.
+    /// Bigger stays bigger, and together they come to `total`, so the river's own width is still what was spent.
+    static func sharing(_ amounts: [Double], total: Double, power: Double) -> [Double] {
+        let eased = amounts.map { $0 > 0 ? pow($0, power) : 0 }, sum = eased.reduce(0, +)
+        return zip(amounts, eased).map { $0 > 0 ? $1 / sum * total / $0 : 0 }
+    }
+
     /// Everything the drawing eases between, in one list so one spring can carry it all.
     struct Shape: Equatable {
         var values: [Double]
@@ -111,7 +122,8 @@ struct BudgetRiver: Equatable {
         var dayCount: Int
 
         private var samples: Int { dayCount * BudgetRiver.detail + 1 }
-        private var stride: Int { samples + dayCount }
+        private var view: Int { samples + dayCount }
+        private var stride: Int { view * BudgetRiver.sharing.count }
         private var tail: Int { groupCount * stride }
         /// Dollars a day between the banks, and in each day ahead.
         var evenDay: Double { values[tail] }
@@ -119,9 +131,15 @@ struct BudgetRiver: Equatable {
         var widestMonth: Double { values[tail + 2] }
         var widestDay: Double { values[tail + 3] }
 
-        /// Dollars a day for one group at a moment, from the wide view (`zoom` 0) to day by day (1).
-        func rate(_ group: Int, at day: Double, zoom: Double) -> Double {
-            let base = group * stride
+        /// Dollars a day of width for one group at a moment, from the wide view (`zoom` 0) to day by day (1),
+        /// and from the river's normal height (`openness` 0) to stretched tall (1).
+        func rate(_ group: Int, at day: Double, zoom: Double, openness: Double = 0) -> Double {
+            let normal = openness < 1 ? rate(from: group * stride, at: day, zoom: zoom) : 0
+            let tall = openness > 0 ? rate(from: group * stride + view, at: day, zoom: zoom) : 0
+            return normal + (tall - normal) * openness
+        }
+
+        private func rate(from base: Int, at day: Double, zoom: Double) -> Double {
             var wide = 0.0, close = 0.0
             if zoom < 1 {
                 let at = min(max(day, 0), Double(dayCount)) * Double(BudgetRiver.detail), index = min(Int(at), samples - 2)
@@ -139,13 +157,22 @@ struct BudgetRiver: Equatable {
 
     var shape: Shape {
         var values: [Double] = [], month = [Double](repeating: 0, count: dayCount * Self.detail + 1)
-        let weeksKept = weeks.map { kept(in: $0.clamped(to: 0..<elapsed)) }, daysKept = (0..<dayCount).map { kept(in: $0..<$0 + 1) }
-        for group in groups {
-            let whole = Self.weekly(group.days, elapsed: elapsed, kept: weeksKept)
-            for index in whole.indices { month[index] += whole[index] }
-            // The last day known runs on, so today's edge isn't already bending toward an empty tomorrow.
-            let last = elapsed > 0 ? max(group.days[elapsed - 1], 0) * daysKept[elapsed - 1] : 0
-            values += whole + group.days.enumerated().map { $0 < elapsed ? max($1, 0) * daysKept[$0] : last }
+        /// Each group's multiplier over some days, in the order the groups are in.
+        func sharing(_ days: Range<Int>, _ power: Double) -> [Double] {
+            let amounts = groups.map { group in max(days.reduce(0) { $0 + group.days[$1] }, 0) }
+            return Self.sharing(amounts, total: amounts.reduce(0, +) * kept(in: days), power: power)
+        }
+        let shares = Self.sharing.map { power in
+            (weeks: weeks.map { sharing($0.clamped(to: 0..<elapsed), power) }, days: (0..<dayCount).map { sharing($0..<$0 + 1, power) })
+        }
+        for (place, group) in groups.enumerated() {
+            for (index, share) in shares.enumerated() {
+                let whole = Self.weekly(group.days, elapsed: elapsed, kept: share.weeks.map { $0[place] })
+                if index == 0 { for step in whole.indices { month[step] += whole[step] } }
+                // The last day known runs on, so today's edge isn't already bending toward an empty tomorrow.
+                let last = elapsed > 0 ? max(group.days[elapsed - 1], 0) * share.days[elapsed - 1][place] : 0
+                values += whole + group.days.enumerated().map { $0 < elapsed ? max($1, 0) * share.days[$0][place] : last }
+            }
         }
         let floor = max(evenDay, dayAhead)
         let busiest = (0..<elapsed).map { max(spent(on: $0), 0) }.max() ?? 0
@@ -335,6 +362,8 @@ struct RiverHeight {
     /// Where the middle of the river is drawn.
     var center: Double { middle + lift }
     var isTall: Bool { scaleGoal > 1 }
+    /// How far small streams have opened up, from 0 at the normal height to 1 at three times it.
+    var openness: Double { min(max((scale - 1) / 2, 0), 1) }
     /// How far it can move before its edge is in view.
     private func room(at scale: Double) -> Double { max(half * scale - half, 0) }
 

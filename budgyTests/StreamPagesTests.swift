@@ -81,6 +81,24 @@ struct StreamPagesTests {
         #expect(width(3) > width(10.5), "A $1,500 week is wider than a $940 one")
     }
 
+    @Test("Budget: small groups get room beside a big one, without changing what the day adds up to")
+    func riverSharing() {
+        // The day that prompted this: $51 of dining out hid everything else.
+        let amounts = [51.0, 9, 8, 3, 0]
+        let groups = amounts.enumerated().map { BudgetRiver.Group(id: "\($0)", color: .ink, budget: 100, days: [Double](repeating: $1, count: 7)) }
+        let shape = BudgetRiver(id: "m", start: .now, dayCount: 7, elapsed: 7, groups: groups).shape
+        for zoom in [0.0, 0.5, 1] {
+            for openness in [0.0, 0.5, 1] {
+                let widths = amounts.indices.map { shape.rate($0, at: 3.5, zoom: zoom, openness: openness) }
+                #expect(abs(widths.reduce(0, +) - 71) < 0.001)
+                #expect(widths == widths.sorted(by: >), "Bigger is still bigger")
+                #expect(widths[0] < 36 && widths[3] > 7, "Half the day at most, and $3 can be seen")
+                #expect(widths[4] == 0)
+            }
+        }
+        #expect(shape.rate(3, at: 3.5, zoom: 1, openness: 1) > 10, "Taller opens the smallest further")
+    }
+
     @Test("Budget: a month with no groups still draws")
     func riverEmpty() {
         let river = BudgetRiver(id: "0", start: day(12, 1), dayCount: 31, elapsed: 14, groups: [])

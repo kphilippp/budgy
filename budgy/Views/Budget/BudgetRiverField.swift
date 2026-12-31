@@ -10,6 +10,8 @@ struct BudgetRiverField: View {
     @State private var isOnScreen = true
     /// With Reduce Motion nothing runs by itself, so each touch asks for its own redraw.
     @State private var redraws = 0
+    /// Two fingers are down. Nothing else moves until they lift.
+    @State private var isPinching = false
 
     static let height = 264.0
 
@@ -35,7 +37,7 @@ struct BudgetRiverField: View {
             .transition(.identity)
             .contentShape(.rect)
             .onTapGesture { tap(at: $0.x) }
-            .gesture(RiverPinch(onBegan: { isUpright, point in
+            .background(RiverPinch(isDown: $isPinching, onBegan: { isUpright, point in
                 if isUpright { simulation.height.beginPinch(at: point.y) } else { simulation.lens?.beginPinch(at: point.x) }
             }, onChange: { isUpright, scale, point in
                 if isUpright { simulation.height.pinch(scale: scale, at: point.y) } else { simulation.lens?.pinch(scale: scale, at: point.x) }
@@ -44,18 +46,22 @@ struct BudgetRiverField: View {
                 if isUpright { simulation.height.endPinch() } else { simulation.lens?.endPinch(speed: speed) }
                 changed()
             }))
-            .gesture(RiverRise(isEnabled: isTall, canMove: { simulation.height.canMove($0) }, onBegan: { simulation.height.beginDrag() }, onChange: { moved in
+            .gesture(RiverRise(isEnabled: isTall && !isPinching, canMove: { simulation.height.canMove($0) }, onBegan: { simulation.height.beginDrag() }, onChange: { moved in
+                guard !isPinching else { return }
                 simulation.height.drag(by: moved)
                 changed()
             }, onEnd: { speed in
+                guard !isPinching else { return }
                 simulation.height.endDrag(speed: speed)
                 changed()
             }))
-            .gesture(SidewaysPan(isEnabled: isDaily, onChange: { moved in
+            .gesture(SidewaysPan(isEnabled: isDaily && !isPinching, onChange: { moved in
+                guard !isPinching else { return }
                 if simulation.lens?.isHeld == false { simulation.lens?.beginDrag() }
                 simulation.lens?.drag(by: moved.width)
                 changed()
             }, onSpeed: { simulation.lastSpeed = $0 }, onEnd: { moved in
+                guard !isPinching else { return }
                 simulation.lens?.endDrag(speed: moved == nil ? 0 : simulation.lastSpeed)
                 changed()
             }))
@@ -199,7 +205,7 @@ final class BudgetRiverSimulation {
     private struct Layout {
         var lens: RiverLens, shape: BudgetRiver.Shape
         var elapsed: Double
-        var zoom = 0.0, middle = 0.0, points = 0.0, tallest = 0.0
+        var zoom = 0.0, openness = 0.0, middle = 0.0, points = 0.0, tallest = 0.0
         var first = 0.0, last = 0.0, today = 0.0
         /// Half the distance between the banks, and half the river still to come.
         var bank = 0.0, ahead = 0.0
@@ -207,7 +213,7 @@ final class BudgetRiverSimulation {
         /// Across the river at one place: how wide each group is.
         func widths(at x: Double) -> [Double] {
             let day = min(lens.day(at: x), elapsed)
-            let widths = (0..<shape.groupCount).map { max(shape.rate($0, at: day, zoom: zoom), 0) * points }
+            let widths = (0..<shape.groupCount).map { max(shape.rate($0, at: day, zoom: zoom, openness: openness), 0) * points }
             let total = widths.reduce(0, +), fit = total > tallest ? tallest / total : 1
             return widths.map { $0 * fit }
         }
@@ -217,6 +223,7 @@ final class BudgetRiverSimulation {
         guard let lens, let shape else { return nil }
         var layout = Layout(lens: lens, shape: shape, elapsed: Double(river.elapsed))
         layout.zoom = min(max(lens.detail, 0), 1)
+        layout.openness = height.openness
         layout.middle = height.center
         layout.tallest = Self.tallest * height.scale
         layout.first = max(lens.x(0), 0)
@@ -372,7 +379,12 @@ final class BudgetRiverSimulation {
 
 /// Two fingers on the river: moving apart sideways stretches it into days, moving apart up and down makes it thicker.
 /// Each pinch does one or the other. The page holds still while they're down.
-private struct RiverPinch: UIGestureRecognizerRepresentable {
+///
+/// Sits behind the river and listens to the whole window, because the river is short and one of the fingers often lands
+/// outside it. SwiftUI's own way of adding a recognizer hears only the river, and can't reach the page to hold it.
+private struct RiverPinch: UIViewRepresentable {
+    /// From the second finger landing until the pinch is over.
+    @Binding var isDown: Bool
     /// Whether the fingers are moving up and down, and where the middle of them is.
     var onBegan: (Bool, CGPoint) -> Void
     /// How much wider the fingers are than when they began.
@@ -380,74 +392,127 @@ private struct RiverPinch: UIGestureRecognizerRepresentable {
     /// How fast they were moving, as a share of the size each second.
     var onEnd: (Bool, Double) -> Void
 
-    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
-        var point = CGPoint.zero
-        /// The pinch being followed, once it's clear which way it's going.
-        var isUpright: Bool?
+    func makeUIView(context: Context) -> Area { Area() }
 
-        func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { other.view is UIScrollView }
+    func updateUIView(_ area: Area, context: Context) {
+        area.onDown = { if isDown != $0 { isDown = $0 } }
+        area.onBegan = onBegan
+        area.onChange = onChange
+        area.onEnd = onEnd
     }
 
-    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
+    static func dismantleUIView(_ area: Area, coordinator: ()) { area.detach() }
+
+    /// Marks where the river is.
+    final class Area: UIView, UIGestureRecognizerDelegate {
+        var onDown: (Bool) -> Void = { _ in }
+        var onBegan: (Bool, CGPoint) -> Void = { _, _ in }
+        var onChange: (Bool, Double, CGPoint) -> Void = { _, _, _ in }
+        var onEnd: (Bool, Double) -> Void = { _, _ in }
+
+        private let pinch = Recognizer()
+        private var point = CGPoint.zero
+        /// The pinch being followed, once it's clear which way it's going.
+        private var isUpright: Bool?
+
+        init() {
+            super.init(frame: .zero)
+            isUserInteractionEnabled = false
+            pinch.area = self
+            pinch.delegate = self
+            pinch.addTarget(self, action: #selector(pinched))
+        }
+
+        @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+        /// The page the river is on.
+        var page: UIScrollView? {
+            var above = superview
+            while let next = above, !(next is UIScrollView) { above = next.superview }
+            return above as? UIScrollView
+        }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            detach()
+            window?.addGestureRecognizer(pinch)
+        }
+
+        func detach() { pinch.view?.removeGestureRecognizer(pinch) }
+
+        func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+
+        @objc private func pinched() {
+            // With one finger left, the middle would jump to it.
+            if pinch.numberOfTouches > 1 { point = pinch.location(in: self) }
+            switch pinch.state {
+            case .began, .changed:
+                guard let upright = pinch.direction.isUpright else { return }
+                if isUpright == nil {
+                    isUpright = upright
+                    onBegan(upright, point)
+                }
+                onChange(upright, pinch.scale, point)
+            case .ended, .cancelled, .failed:
+                guard let upright = isUpright else { return }
+                isUpright = nil
+                onEnd(upright, pinch.state == .ended && pinch.scale > 0 ? pinch.velocity / pinch.scale : 0)
+            default: break
+            }
+        }
+    }
 
     /// Watches both fingers from the moment the second one lands, before a pinch has officially begun.
     final class Recognizer: UIPinchGestureRecognizer {
+        weak var area: Area?
         private(set) var direction = PinchDirection()
-        private weak var page: UIScrollView?
+        /// What else was following these fingers: the page's scrolling, and any row one of them landed on. Off until the pinch is over.
+        private var others: [UIGestureRecognizer] = []
+        private var fingers: Set<UITouch> = []
+        private var isOnRiver = false
 
         override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
             super.touchesBegan(touches, with: event)
-            guard numberOfTouches == 2 else { return }
+            guard let area, let scroll = area.page else { state = .failed; return }
+            // One finger on the river is enough. A sheet over the page doesn't count.
+            if touches.contains(where: { area.bounds.contains($0.location(in: area)) && $0.view?.isDescendant(of: scroll) == true }) { isOnRiver = true }
+            fingers.formUnion(touches)
+            guard numberOfTouches == 2, others.isEmpty else { return }
+            guard isOnRiver else { state = .failed; return }
             measure()
-            var above = view
-            while let next = above, !(next is UIScrollView) { above = next.superview }
-            page = above as? UIScrollView
-            page?.panGestureRecognizer.isEnabled = false
+            others = fingers.flatMap { $0.gestureRecognizers ?? [] }.filter { $0 !== self && $0.isEnabled && !($0.view is UIWindow) }
+            if !others.contains(scroll.panGestureRecognizer) { others.append(scroll.panGestureRecognizer) }
+            hold()
+            area.onDown(true)
         }
 
         override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
             // Before the pinch hears of it, so it already knows which way it's going.
             measure()
+            hold()
             super.touchesMoved(touches, with: event)
         }
 
         override func reset() {
             super.reset()
             direction = PinchDirection()
-            page?.panGestureRecognizer.isEnabled = true
-            page = nil
+            isOnRiver = false
+            fingers = []
+            guard !others.isEmpty else { return }
+            for other in others { other.isEnabled = true }
+            others = []
+            area?.onDown(false)
+        }
+
+        /// Turning one off drops the finger it was following. SwiftUI may turn it back on, so this is repeated.
+        private func hold() {
+            for other in others where other.isEnabled { other.isEnabled = false }
         }
 
         private func measure() {
             guard numberOfTouches > 1 else { return }
             let a = location(ofTouch: 0, in: nil), b = location(ofTouch: 1, in: nil)
             _ = direction.move(across: abs(a.x - b.x), down: abs(a.y - b.y))
-        }
-    }
-
-    func makeUIGestureRecognizer(context: Context) -> Recognizer {
-        let pinch = Recognizer()
-        pinch.delegate = context.coordinator
-        return pinch
-    }
-
-    func handleUIGestureRecognizerAction(_ pinch: Recognizer, context: Context) {
-        let coordinator = context.coordinator
-        // With one finger left, the middle would jump to it.
-        if pinch.numberOfTouches > 1 { coordinator.point = context.converter.localLocation }
-        switch pinch.state {
-        case .began, .changed:
-            guard let isUpright = pinch.direction.isUpright else { return }
-            if coordinator.isUpright == nil {
-                coordinator.isUpright = isUpright
-                onBegan(isUpright, coordinator.point)
-            }
-            onChange(isUpright, pinch.scale, coordinator.point)
-        case .ended, .cancelled, .failed:
-            guard let isUpright = coordinator.isUpright else { return }
-            coordinator.isUpright = nil
-            onEnd(isUpright, pinch.state == .ended && pinch.scale > 0 ? pinch.velocity / pinch.scale : 0)
-        default: break
         }
     }
 }

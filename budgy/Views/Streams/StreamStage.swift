@@ -151,7 +151,7 @@ struct StageLinkStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.subheadline.weight(.semibold))
-            .foregroundStyle(isOnStream ? Color.white : .inkSecondary)
+            .foregroundStyle(isOnStream ? Color.onStream : .inkSecondary)
             .frame(maxWidth: .infinity, minHeight: 44)
             .contentShape(.rect)
             .opacity(configuration.isPressed ? 0.6 : 1)

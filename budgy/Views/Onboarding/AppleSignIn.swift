@@ -51,10 +51,10 @@ struct AppleSignInButton: View {
 
             if phase != .idle {
                 HStack(spacing: 10) {
-                    ProgressView().tint(isOnStream ? .white : .inkSecondary)
+                    ProgressView().tint(isOnStream ? .onStream : .inkSecondary)
                     Text(phase.message)
                         .font(.subheadline.weight(.medium))
-                        .foregroundStyle(isOnStream ? .white : .inkSecondary)
+                        .foregroundStyle(isOnStream ? .onStream : .inkSecondary)
                         .contentTransition(.opacity)
                 }
                 .transition(.opacity)

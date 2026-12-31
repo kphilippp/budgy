@@ -14,7 +14,7 @@ struct PaySourceList: View {
                 Button { pick(source) } label: {
                     HStack(spacing: 12) {
                         Image(systemName: isOn ? "checkmark.circle.fill" : "circle")
-                            .font(.title3).foregroundStyle(isOn ? Color.streamSpending : .inkTertiary)
+                            .font(.title3).foregroundStyle(isOn ? Color.control : .inkTertiary)
                             .contentTransition(.symbolEffect(.replace))
                         LedgerRow(name: source.name, note: note(source), value: source.usual.currencyWhole, valueNote: source.deposits.count > 1 ? "usually" : "once",
                                   showsDivider: source.id != sources.last?.id)

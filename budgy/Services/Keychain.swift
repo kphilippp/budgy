@@ -40,7 +40,7 @@ enum SettingsKeys {
     static let lastSync = "lastPlaidSync"
     static let demoBankEnabled = "demoBankEnabled"
     static let appearance = "appearance"
-    static let colorStyle = "colorStyle"
+    static let theme = "colorTheme"
     static let rothLimit = "rothAnnualLimit"
     static let onboarded = "hasCompletedOnboarding"
     /// The last card payment whose note was closed on Today.

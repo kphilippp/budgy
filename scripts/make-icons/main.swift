@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 
 let catalog = URL(filePath: CommandLine.arguments[1])
 
-func draw(_ logo: ColorStyle.Logo, to url: URL) throws {
+func draw(_ logo: LogoStyle.Logo, to url: URL) throws {
     let space = CGColorSpace(name: CGColorSpace.sRGB)!, size = CGSize(width: 1024, height: 1024)
     let context = CGContext(data: nil, width: 1024, height: 1024, bitsPerComponent: 8, bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
     context.translateBy(x: 0, y: 1024)
@@ -23,7 +23,7 @@ func draw(_ logo: ColorStyle.Logo, to url: URL) throws {
     guard CGImageDestinationFinalize(file) else { throw CocoaError(.fileWriteUnknown) }
 }
 
-for style in ColorStyle.allCases {
+for style in LogoStyle.allCases {
     let name = style.iconName ?? "AppIcon", folder = catalog.appending(path: "\(name).appiconset")
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     try draw(style.logo, to: folder.appending(path: "\(name).png"))
@@ -38,4 +38,4 @@ for style in ColorStyle.allCases {
     try "{\n  \"images\" : [\n\(images)\n  ],\n  \"info\" : { \"author\" : \"xcode\", \"version\" : 1 }\n}\n"
         .write(to: folder.appending(path: "Contents.json"), atomically: true, encoding: .utf8)
 }
-print("Drew \(ColorStyle.allCases.count) icons")
+print("Drew \(LogoStyle.allCases.count) icons")

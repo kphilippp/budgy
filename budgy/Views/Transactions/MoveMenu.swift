@@ -345,7 +345,7 @@ private struct MoveFan: View {
         let group = session.groups.indices.contains(index) ? session.groups[index] : nil, isPicked = index == target
         return Image(systemName: group?.systemImage ?? "ellipsis")
             .font(.fixedFigtree(15, weight: .semibold))
-            .foregroundStyle(.white)
+            .foregroundStyle(.onStream)
             .frame(width: MoveRing.size, height: MoveRing.size)
             .background(group.map { .stream(named: $0.colorName) } ?? Color.streamMore, in: .circle)
             .overlay { Circle().strokeBorder(Color.ink, lineWidth: 1.5).padding(-3).opacity(isPicked ? 1 : 0) }

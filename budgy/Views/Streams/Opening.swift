@@ -18,16 +18,19 @@ struct OpeningView: View {
     /// Waits behind the lock screen.
     var canStart: Bool
     @State private var progress = 0.0
+    @State private var isThemed = false
 
     var body: some View {
         ZStack {
-            Color.canvas.opacity(1 - progress)
+            // The launch screen is the same in every theme, so the theme's page fades in over it.
+            Color.canvas.overlay(Color(.launchCanvas).opacity(isThemed ? 0 : 1)).opacity(1 - progress)
             BudgyMark(progress: progress, landing: opening.landing)
                 .opacity(opening.landing == nil || reduceMotion ? 1 - progress : 1)
         }
         .ignoresSafeArea()
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+        .onAppear { withAnimation(Motion.quick) { isThemed = true } }
         .onChange(of: canStart, initial: true) { _, canStart in
             guard canStart else { return }
             // Long enough to recognize, short enough never to wait for.

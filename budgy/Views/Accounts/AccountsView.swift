@@ -250,7 +250,7 @@ private struct NetWorthSection: View {
         PageSection(title: "Net worth over time") {
             Chart(points) { point in
                 LineMark(x: .value("Date", point.date), y: .value("Net worth", point.value))
-                    .foregroundStyle(Color.streamSpending)
+                    .foregroundStyle(Color.control)
                     .interpolationMethod(.monotone)
                     .lineStyle(StrokeStyle(lineWidth: 2.5, lineCap: .round))
             }

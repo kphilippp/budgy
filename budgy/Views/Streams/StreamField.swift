@@ -364,7 +364,7 @@ final class StreamSimulation {
         // How full it is: in the water once it's deep enough, resting on top of it until then.
         let isDeep = frame.height * level > 34
         let text = context.resolve(Text(tank.level.formatted(.percent.precision(.fractionLength(0)).rounded(rule: .down)))
-            .font(.fixedFigtree(16, weight: .bold)).monospacedDigit().foregroundStyle(isDeep ? .white : Color.ink))
+            .font(.fixedFigtree(16, weight: .bold)).monospacedDigit().foregroundStyle(isDeep ? .onStream : Color.ink))
         let center = CGPoint(x: frame.midX, y: isDeep ? frame.maxY - 17 : surface - 17)
         if !isDeep {
             let size = text.measure(in: CGSize(width: 1_000, height: 100))
@@ -391,7 +391,7 @@ final class StreamSimulation {
     /// White lines run in fixed lanes. A lane never changes place; it fades in as its stream gets wide
     /// enough. A split carries its parent's lanes straight on, so no line ever breaks at the join.
     private func drawLines(_ stream: Stream, in context: GraphicsContext) {
-        let strength = stream.target.isPale ? 0.7 : 0.4
+        let strength = stream.target.isPale || StyleStore.shared.palette.hasDarkLabels ? 0.7 : 0.4
         if let branch = stream.target.branch, let parent = streams[branch.parent], branch.width > 0 {
             for index in 0..<Self.laneCount(parent) {
                 let fraction = StreamMath.lane(index)
@@ -480,14 +480,14 @@ final class StreamSimulation {
         var context = base
         context.opacity = labelOpacity(stream)
         guard context.opacity > 0.01 else { return }
-        let onPale = Color(red: 0.08, green: 0.13, blue: 0.11)
-        let ink: Color = ribbon.labelsBelow ? .ink : ribbon.isPale ? (ribbon.flows ? onPale : .ink) : .white
+        let onPale = Color(light: ThemePalette.darkLabel, dark: ThemePalette.darkLabel)
+        let ink: Color = ribbon.labelsBelow ? .ink : ribbon.isPale ? (ribbon.flows ? onPale : .ink) : .onStream
         let width = ribbon.labelsAtTop ? stream.w0 : ribbon.tank?.width ?? stream.w1
         let center = ribbon.labelsAtTop ? stream.x0 + stream.w0 / 2 : stream.x1 + stream.w1 / 2
         let nameWidth = (ribbon.labelsAtTop ? ribbon.w0 : ribbon.tank?.width ?? ribbon.w1) - 4
 
         if let value = ribbon.topValue {
-            let text = context.resolve(Text(value).font(.fixedFigtree(13, weight: .bold)).monospacedDigit().foregroundStyle(ribbon.isPale ? (ribbon.flows ? onPale : .ink) : .white))
+            let text = context.resolve(Text(value).font(.fixedFigtree(13, weight: .bold)).monospacedDigit().foregroundStyle(ribbon.isPale ? (ribbon.flows ? onPale : .ink) : .onStream))
             if text.measure(in: CGSize(width: 1_000, height: 100)).width + 6 < stream.w0 {
                 let along = 0.24
                 context.draw(text, at: CGPoint(x: (stream.x0 + stream.w0 / 2) * (1 - along) + center * along, y: stream.y0 + 32))

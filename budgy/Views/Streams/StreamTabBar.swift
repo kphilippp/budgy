@@ -61,7 +61,7 @@ private struct TabButton: View {
                                 .font(.caption2.weight(.bold))
                                 .monospacedDigit()
                                 .fixedSize()
-                                .foregroundStyle(.white)
+                                .foregroundStyle(.onStream)
                                 .padding(.horizontal, 5)
                                 .frame(minWidth: 17, minHeight: 17)
                                 .background(Color.streamBills, in: .capsule)

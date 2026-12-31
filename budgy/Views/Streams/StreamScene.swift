@@ -23,7 +23,7 @@ struct Ribbon: Identifiable, Equatable {
     var labelY = 0.0
     /// Moving white lines. Off for streams with nothing in them.
     var flows = true
-    /// Labels are white unless the stream is pale.
+    /// Labels are `onStream` unless the stream is pale.
     var isPale = false
     /// The part of this stream that ran past its plan, 0 to 1.
     var overFraction = 0.0

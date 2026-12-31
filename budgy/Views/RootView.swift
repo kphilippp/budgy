@@ -113,7 +113,7 @@ struct RootView: View {
         .font(.body)
         // Green ink instead of pure black/white; `.secondary` and `.tertiary` derive from it.
         .foregroundStyle(.ink)
-        .tint(.streamSpending)
+        .tint(.control)
         .preferredColorScheme(appearance.colorScheme)
         #if DEBUG
         // `-BudgyTab budget` (any AppTab) opens that tab, for screenshots and design review.
@@ -143,7 +143,7 @@ struct RootView: View {
             if UserDefaults.standard.object(forKey: "BudgyTour") != nil { tour.start(hasCard: true, at: UserDefaults.standard.integer(forKey: "BudgyTour")) }
             if let raw = UserDefaults.standard.string(forKey: "BudgyOpen") { screen = ReviewScreen(rawValue: raw) }
         }
-        .fullScreenCover(item: $screen) { $0.page.movesTransactions().environment(navigation).environment(opening).environment(tour).font(.body).foregroundStyle(.ink).tint(.streamSpending).preferredColorScheme(appearance.colorScheme) }
+        .fullScreenCover(item: $screen) { $0.page.movesTransactions().environment(navigation).environment(opening).environment(tour).font(.body).foregroundStyle(.ink).tint(.control).preferredColorScheme(appearance.colorScheme) }
         #endif
     }
 
@@ -160,7 +160,7 @@ struct RootView: View {
 
 #if DEBUG
 private enum ReviewScreen: String, Identifiable {
-    case bills, bill, found, transactions, purchase, group, months, days, debt, settings, ask, paycheck, colors, costs, credit
+    case bills, bill, found, transactions, purchase, group, months, days, debt, settings, ask, paycheck, themes, icons, costs, credit
     var id: String { rawValue }
 
     @ViewBuilder var page: some View {
@@ -181,7 +181,8 @@ private enum ReviewScreen: String, Identifiable {
         case .months: SpendingByMonthView()
         case .days: NextDaysView()
         case .paycheck: PaycheckPicker()
-        case .colors: ColorStylePicker()
+        case .themes: ThemePicker()
+        case .icons: IconPicker()
         case .costs: RunningCostsView()
         case .credit: CreditView()
         case .debt: DebtPayoffView(cards: engine.includedAccounts.filter { $0.kind == .creditCard })

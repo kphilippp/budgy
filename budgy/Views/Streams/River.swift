@@ -70,7 +70,7 @@ extension GraphicsContext {
             fill(shape, with: .color(river.colors[band]))
             var inside = self
             inside.clip(to: shape)
-            let strength = river.colors[band] == .streamFree ? 0.7 : 0.4
+            let strength = river.colors[band] == .streamFree || StyleStore.shared.palette.hasDarkLabels ? 0.7 : 0.4
             for lane in 0..<Int((width / spacing).rounded(.up)) {
                 let on = Double(13 + (lane * 7 + band * 3) % 4 * 7), length = on + Double(56 + (lane * 5 + band) % 5 * 14)
                 let moved = time * Double(32 + (lane + band) % 4 * 9) + Double(lane * 37 + band * 19) - origin

@@ -164,7 +164,8 @@ struct SavingsTransferReminderCard: View {
             }
             // Prominent buttons always use the accent: it's tuned so white labels stay legible.
             .buttonStyle(.glassProminent)
-            .foregroundStyle(.white)
+            .tint(.streamSpending)
+            .foregroundStyle(.onStream)
         }
         .card()
         .accessibilityElement(children: .contain)
@@ -266,7 +267,8 @@ struct FundGoalsCard: View {
                 Text("I moved it").frame(maxWidth: .infinity)
             }
             .buttonStyle(.glassProminent)
-            .foregroundStyle(.white)
+            .tint(.streamSpending)
+            .foregroundStyle(.onStream)
         }
         .card()
     }

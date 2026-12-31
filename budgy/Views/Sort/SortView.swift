@@ -172,7 +172,7 @@ private struct SortPage: View {
                 .lineLimit(1)
                 .contentTransition(.identity)
                 .frame(maxWidth: .infinity, minHeight: 48)
-                .foregroundStyle(isChoosing ? Color.ink : .white)
+                .foregroundStyle(isChoosing ? Color.ink : .onStream)
                 .background(isChoosing ? Color.surface : lane.color, in: .rect(cornerRadius: 14))
         }
         .buttonStyle(.pressable)
@@ -188,7 +188,7 @@ private struct SortPage: View {
         VStack(alignment: .leading, spacing: 4) {
             Toggle("Always sort \(current.displayName) this way", isOn: $rememberMerchant)
                 .font(.subheadline)
-                .tint(.streamSpending)
+                .tint(.control)
                 .frame(minHeight: 44)
             if data.queue.count > 1 {
                 Text("Up next").font(.headline.weight(.bold)).accessibilityAddTraits(.isHeader).padding(.top, 8)

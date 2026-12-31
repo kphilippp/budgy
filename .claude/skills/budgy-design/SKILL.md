@@ -106,12 +106,14 @@ landscape the whole page scrolls. Lists use `StreamList`; the columns choice is 
   `.inkSecondary`, `.inkTertiary`.
 - Streams: `.streamBills`, `.streamSpending` (also the accent), `.streamSaving`, `.streamFree` (pale,
   dark labels), `.streamMore`, and `Color.stream(named:)` for groups and goals. All but `streamFree`
-  carry white labels in both modes.
-- Meaning: `.positive`, `.caution`, `.negative`. These and the group colors never change.
-- **Color styles.** Settings > Colors and icon offers 18 (`ColorStyle.swift`), each with a matching icon. A style turns the
-  surfaces, ink and four main streams to its own hues at the *same lightness*, so contrast holds. Never assume `.streamSpending`
-  is green or name a stream by its color in copy; use `.accentInk` for links. Never store these colors: read them in `body`.
-  After changing a logo color, run `scripts/make-icons.sh`. `-colorStyle harbor` opens the app in a style.
+  carry `.onStream` labels.
+- Meaning: `.positive`, `.caution`, `.negative`. These never change.
+- **Themes.** Settings > Theme (`ColorTheme.swift`) changes surfaces, ink, streams and all twelve group colors. A theme is a
+  short recipe; `ThemePalette` works out dark mode and nudges any stream until its labels read. Bright and pastel themes carry
+  dark labels, so text on a stream is always `.onStream`, never `.white`. Use `.accentInk` for links, `.control` for switches and
+  tints. Never name a stream by its color in copy, and never store these colors: read them in `body`. `-colorTheme miami`
+  opens the app in a theme. New themes must look nothing like the others: the user asked for drastic, not a turned hue.
+- **App icon** is a separate choice (`LogoStyle.swift`, 18 color ways). After changing a logo color, run `scripts/make-icons.sh`.
 - `BudgyColor.named(_:)` hues are pastel in dark mode: never put white text on them. Stored color names
   never change.
 - No gradients, no shadows, no glass behind content. Liquid Glass is for toolbars and buttons only.
@@ -203,7 +205,7 @@ xcrun simctl launch booted com.kevinphilip.budgy -BudgyDemo YES -BudgyNoPayday Y
 `-BudgyNoPayday YES` keeps the payday flow closed, `-BudgyTab` is `home|budget|sort|goals|accounts`,
 `-appearance` is `dark|light`, `-hasCompletedOnboarding NO` shows onboarding (`-BudgyOnboardingStep card` opens one step),
 `-BudgyTour 0` starts the walkthrough at that stop, `-BudgyCard YES` fills in the demo card's dates and a payment.
-`-BudgyOpen bills|bill|found|transactions|purchase|group|months|days|debt|settings|ask|paycheck|colors|costs|credit` opens a screen
+`-BudgyOpen bills|bill|found|transactions|purchase|group|months|days|debt|settings|ask|paycheck|themes|icons|costs|credit` opens a screen
 directly, `-BudgyAsk "Can I spend $400?|What bills are due?"` asks each question in Ask Budgy,
 and `-BudgyGoals YES` adds two goals to an account with none.
 

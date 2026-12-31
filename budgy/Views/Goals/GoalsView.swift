@@ -347,7 +347,8 @@ struct GoalDetailView: View {
                         HStack {
                             Button("Add Money", systemImage: "plus") { adjustment = .add }
                                 .buttonStyle(.glassProminent)
-                                .foregroundStyle(.white)
+                                .tint(.streamSpending)
+                                .foregroundStyle(.onStream)
                             Button("Withdraw", systemImage: "minus") { adjustment = .withdraw }
                                 .buttonStyle(.glass)
                         }

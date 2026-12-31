@@ -148,7 +148,7 @@ private struct PurchasePage: View {
             }
             if !isNew, kind == .expense, !name.isEmpty {
                 ControlRow(title: group.map { "Always use \($0.name)" } ?? "Always leave it unsorted", note: "For every \(name) purchase") {
-                    Toggle("Always sort \(name) this way", isOn: $rememberCategory).labelsHidden().tint(.streamSpending)
+                    Toggle("Always sort \(name) this way", isOn: $rememberCategory).labelsHidden().tint(.control)
                 }
             }
             if kind == .expense || kind == .transfer {
@@ -156,7 +156,7 @@ private struct PurchasePage: View {
                     Toggle("Don't count this", isOn: Binding(get: { kind == .transfer }, set: { isOut in
                         withAnimation(Motion.animation(Motion.standard, reduceMotion: reduceMotion)) { kind = isOut ? .transfer : .expense }
                     }))
-                    .labelsHidden().tint(.streamSpending)
+                    .labelsHidden().tint(.control)
                 }
             }
             TextField("Add a note", text: $notes, axis: .vertical)

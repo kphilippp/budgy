@@ -112,9 +112,9 @@ private struct PhoneSettings: View {
 
     var body: some View {
         LedgerHeading(title: "This phone")
-        ControlRow(title: "Lock with Face ID") { Toggle("Lock with Face ID", isOn: $faceID).labelsHidden().tint(.streamSpending) }
+        ControlRow(title: "Lock with Face ID") { Toggle("Lock with Face ID", isOn: $faceID).labelsHidden().tint(.control) }
         ControlRow(title: "Bill and payday reminders") {
-            Toggle("Bill and payday reminders", isOn: $notifications).labelsHidden().tint(.streamSpending)
+            Toggle("Bill and payday reminders", isOn: $notifications).labelsHidden().tint(.control)
                 .onChange(of: notifications) { _, isOn in
                     Task {
                         if isOn { notifications = await NotificationService.shared.requestAuthorization() }
@@ -126,7 +126,8 @@ private struct PhoneSettings: View {
             Picker("Appearance", selection: $appearance) { ForEach(AppAppearance.allCases) { Text($0 == .system ? "Same as phone" : $0.title).tag($0) } }
                 .labelsHidden().fixedSize().tint(.inkSecondary).padding(.trailing, -12)
         }
-        SettingLink(name: "Colors and icon", value: StyleStore.shared.style.title, showsDivider: false) { ColorStylePicker() }
+        SettingLink(name: "Theme", value: StyleStore.shared.theme.title) { ThemePicker() }
+        SettingLink(name: "App icon", showsDivider: false) { IconPicker() }
     }
 }
 

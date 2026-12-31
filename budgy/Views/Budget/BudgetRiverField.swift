@@ -327,7 +327,7 @@ final class BudgetRiverSimulation {
                 guard room > 0.01 else { continue }
                 context.opacity = opacity * room
                 let y = (low + high) / 2
-                let text = context.resolve(Text(known.reduce(0) { $0 + group.days[$1] }.currencyWhole).font(.fixedFigtree(12, weight: .bold)).monospacedDigit().foregroundStyle(Color.canvas))
+                let text = context.resolve(Text(known.reduce(0) { $0 + group.days[$1] }.currencyWhole).font(.fixedFigtree(12, weight: .bold)).monospacedDigit().foregroundStyle(Color.onStream))
                 let size = text.measure(in: CGSize(width: 200, height: 40))
                 guard size.width + 8 <= to - from else { continue }
                 // Clears the moving lines, and a bank, from behind the figures.

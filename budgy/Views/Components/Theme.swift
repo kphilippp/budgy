@@ -36,34 +36,18 @@ enum BudgyColor {
     /// Names you can pick for categories and goals. Stored by name, so these strings never change.
     static let palette = ["blue", "green", "orange", "pink", "purple", "teal", "indigo", "red", "yellow", "mint", "cyan", "brown"]
 
-    static func named(_ name: String) -> Color {
-        switch name {
-        case "blue": .lake
-        case "green": .moss
-        case "orange": .ochre
-        case "pink": .rosehip
-        case "purple": .heather
-        case "teal": .eucalyptus
-        case "indigo": .dusk
-        case "red": .clay
-        case "yellow": .wheat
-        case "mint": .sage
-        case "cyan": .glacier
-        case "brown": .bark
-        case "gray": .stone
-        default: .spruce
-        }
-    }
+    /// For icons and small marks on the page. Streams use `Color.stream(named:)`.
+    static func named(_ name: String) -> Color { StyleStore.shared.palette.icons[name] ?? .accentInk }
 
     static func forAccount(_ kind: AccountKind) -> Color {
         switch kind {
-        case .checking: .lake
-        case .savings: .moss
-        case .creditCard: .ochre
-        case .retirement401k: .dusk
-        case .rothIRA: .sage
-        case .brokerage: .heather
-        case .other: .stone
+        case .checking: named("blue")
+        case .savings: named("green")
+        case .creditCard: named("orange")
+        case .retirement401k: named("indigo")
+        case .rothIRA: named("mint")
+        case .brokerage: named("purple")
+        case .other: named("gray")
         }
     }
 }

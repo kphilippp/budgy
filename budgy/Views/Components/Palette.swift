@@ -2,8 +2,8 @@ import SwiftUI
 import UIKit
 
 // Budgy's palette: plain paper, deep green ink, and one deep color per stream.
-// Every color resolves separately for light and dark mode. Surfaces, ink and the main streams come from the
-// color style chosen in Settings (StyleStore.swift); the rest never change. Rules: .claude/skills/budgy-design/SKILL.md
+// Every color resolves separately for light and dark mode. All but the semantic colors come from the theme
+// chosen in Settings (ColorTheme.swift, StyleStore.swift). Rules: .claude/skills/budgy-design/SKILL.md
 
 extension UIColor {
     convenience init(hex: UInt32, alpha: Double = 1) {
@@ -43,10 +43,12 @@ extension Color {
     static var inkSecondary: Color { StyleStore.shared.palette.inkSecondary }
     static var inkTertiary: Color { StyleStore.shared.palette.inkTertiary }
 
-    /// Links and small marks on the page, in the style's main color.
+    /// Switches, checkmarks and toolbar icons: the spending color, dark or light enough to see on the page.
+    static var control: Color { StyleStore.shared.palette.control }
+    /// Links and small marks on the page, in the theme's main color.
     static var accentInk: Color { StyleStore.shared.palette.accentInk }
 
-    // MARK: Organic hues (categories, goals, accounts, semantics)
+    // MARK: Organic hues (Original's icons, and the semantics)
 
     static let spruce = Color(light: 0x2E6E5E, dark: 0x4E9F88)
     static let moss = Color(light: 0x46784E, dark: 0x8DBF8F)
@@ -63,7 +65,7 @@ extension Color {
     static let eucalyptus = Color(light: 0x2F7A73, dark: 0x7CC2BA)
     static let stone = Color(light: 0x66706C, dark: 0x9CA6A2)
 
-    // MARK: Streams (deep enough in both modes to carry white labels)
+    // MARK: Streams (all but `streamFree` carry `onStream` labels)
 
     static var streamBills: Color { StyleStore.shared.palette.bills }
     static var streamSpending: Color { StyleStore.shared.palette.spending }
@@ -72,24 +74,11 @@ extension Color {
     static var streamFree: Color { StyleStore.shared.palette.free }
     static var streamMore: Color { StyleStore.shared.palette.more }
 
+    /// Labels on every stream but `streamFree`: white, or dark in the bright and pastel themes.
+    static var onStream: Color { StyleStore.shared.palette.onStream }
+
     /// The stream for a group or goal, by its stored color name.
-    static func stream(named name: String) -> Color {
-        switch name {
-        case "green": Color(light: 0x2F7A52, dark: 0x3B9163)
-        case "teal": Color(light: 0x1F6F7A, dark: 0x2B8794)
-        case "blue": Color(light: 0x2C5F8A, dark: 0x3F79AD)
-        case "indigo": Color(light: 0x4A5F9A, dark: 0x5F78BB)
-        case "purple": Color(light: 0x6B5A9A, dark: 0x8370B8)
-        case "pink": Color(light: 0x8A3F5C, dark: 0xA8557A)
-        case "red": Color(light: 0x9A4A3A, dark: 0xB26150)
-        case "orange": Color(light: 0x8A5A1C, dark: 0xA06F2C)
-        case "yellow": Color(light: 0x6F6A1C, dark: 0x857F35)
-        case "mint": Color(light: 0x3F6B5F, dark: 0x528576)
-        case "cyan": Color(light: 0x2A6B86, dark: 0x38849F)
-        case "brown": Color(light: 0x7A5A48, dark: 0x93705C)
-        default: streamMore
-        }
-    }
+    static func stream(named name: String) -> Color { StyleStore.shared.palette.streams[name] ?? streamMore }
 
     // MARK: Semantics
 
@@ -111,6 +100,8 @@ extension ShapeStyle where Self == Color {
     static var inkSecondary: Color { Color.inkSecondary }
     static var inkTertiary: Color { Color.inkTertiary }
     static var accentInk: Color { Color.accentInk }
+    static var control: Color { Color.control }
+    static var onStream: Color { Color.onStream }
     static var spruce: Color { Color.spruce }
     static var moss: Color { Color.moss }
     static var ochre: Color { Color.ochre }

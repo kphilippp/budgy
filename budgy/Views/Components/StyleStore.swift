@@ -1,54 +1,119 @@
 import SwiftUI
 import UIKit
 
-/// The color style in use. Reading any color from a view's body makes that view follow a change.
+/// The color theme in use. Reading any color from a view's body makes that view follow a change.
 @Observable
 final class StyleStore {
     static let shared = StyleStore()
 
-    private(set) var style: ColorStyle
-    private(set) var palette: StylePalette
+    private(set) var theme: ColorTheme
+    private(set) var palette: ThemePalette
 
     private init() {
-        let saved = UserDefaults.standard.string(forKey: SettingsKeys.colorStyle).flatMap(ColorStyle.init) ?? .spruce
-        style = saved
-        palette = StylePalette(saved)
+        let saved = UserDefaults.standard.string(forKey: SettingsKeys.theme).flatMap(ColorTheme.init) ?? .original
+        theme = saved
+        palette = .of(saved)
     }
 
-    func choose(_ new: ColorStyle) {
-        guard new != style else { return }
-        style = new
-        palette = StylePalette(new)
-        UserDefaults.standard.set(new.rawValue, forKey: SettingsKeys.colorStyle)
+    func choose(_ new: ColorTheme) {
+        guard new != theme else { return }
+        theme = new
+        palette = .of(new)
+        UserDefaults.standard.set(new.rawValue, forKey: SettingsKeys.theme)
     }
 }
 
-/// Every color that changes with the style: Budgy's own colors, turned to the style's place on the color wheel.
-struct StylePalette {
+/// Every color that changes with the theme.
+struct ThemePalette {
     let canvas, surface, surfaceRaised, hairline: Color
-    let ink, inkSecondary, inkTertiary, accentInk: Color
+    let ink, inkSecondary, inkTertiary, accentInk, control: Color
     let bills, spending, saving, free, more: Color
+    /// Labels on every stream except `free`, which is pale in all themes.
+    let onStream: Color
+    let hasDarkLabels: Bool
+    /// Streams by stored color name, and the same colors made readable on the page for icons.
+    let streams, icons: [String: Color]
 
-    init(_ style: ColorStyle) {
-        let tones = style.tones, page = OKLCH(style.logo.background).hue, accent = OKLCH(style.logo.bottom).hue
-        /// `chroma` nil keeps the original's strength, so neutrals stay neutral.
-        func color(_ light: UInt32, _ dark: UInt32, _ hue: Double, chroma: Double? = nil) -> Color {
-            guard tones != nil else { return Color(light: light, dark: dark) }
-            return Color(light: OKLCH(light).turned(to: hue, chroma: chroma).hex, dark: OKLCH(dark).turned(to: hue, chroma: chroma).hex)
+    static let darkLabel: UInt32 = 0x14211C
+    private static let all = Dictionary(uniqueKeysWithValues: ColorTheme.allCases.map { ($0, $0.recipe.map { ThemePalette($0) } ?? ThemePalette()) })
+
+    /// Worked out once: the theme list draws all of them.
+    static func of(_ theme: ColorTheme) -> ThemePalette { all[theme] ?? ThemePalette() }
+
+    private init(_ recipe: ColorTheme.Recipe) {
+        let light = OKLCH(recipe.page.light), dark = OKLCH(recipe.page.dark)
+        let label = (light: recipe.hasDarkLabels ? Self.darkLabel : 0xFFFFFF, dark: recipe.hasDarkLabels || recipe.flipsAtNight ? Self.darkLabel : 0xFFFFFF)
+
+        /// The page's own hue at another lightness.
+        func tint(_ lightness: Double, _ darkness: Double, strength: Double = 1) -> Color {
+            Color(light: OKLCH(lightness: lightness, chroma: min(light.chroma * strength, 0.05), hue: light.hue).hex,
+                  dark: OKLCH(lightness: darkness, chroma: min(dark.chroma * strength, 0.05), hue: dark.hue).hex)
         }
-        canvas = color(0xFFFFFF, 0x0F1714, page)
-        surface = color(0xF6F9F7, 0x18231E, page)
-        surfaceRaised = color(0xFFFFFF, 0x1E2B25, page)
-        hairline = color(0xE1E8E4, 0x26332D, page)
-        ink = color(0x15211C, 0xEDF3EF, page)
-        inkSecondary = color(0x5A6862, 0x9CAAA3, page)
-        inkTertiary = color(0x7C8983, 0x74827B, page)
-        accentInk = color(0x2E6E5E, 0x4E9F88, tones?.spending.hue ?? 0, chroma: tones?.spending.chroma)
-        bills = color(0x7A3E2E, 0xA4573F, tones?.bills.hue ?? 0, chroma: tones?.bills.chroma)
-        spending = color(0x0F5A48, 0x1B7A62, tones?.spending.hue ?? 0, chroma: tones?.spending.chroma)
-        saving = color(0x2C4A86, 0x4167B5, tones?.saving.hue ?? 0, chroma: tones?.saving.chroma)
-        free = color(0xA8D5C4, 0xA8D5C4, accent, chroma: 0.07)
-        more = color(0x66756E, 0x4D5C55, page)
+        func stream(_ hex: UInt32) -> (light: UInt32, dark: UInt32) {
+            var night = OKLCH(hex)
+            // Deep streams would sink into a dark page.
+            if recipe.flipsAtNight { night.lightness = 1.1 - night.lightness } else if !recipe.hasDarkLabels { night.lightness = max(night.lightness + 0.04, 0.42 + (night.lightness - 0.2) * 0.4) }
+            return (OKLCH(hex).readable(against: label.light, 4.6).hex, night.readable(against: label.dark, 4.6).hex)
+        }
+        func onPage(_ hex: UInt32, _ ratio: Double) -> Color {
+            let tones = stream(hex)
+            return Color(light: OKLCH(tones.light).readable(against: surfaceHex.light, ratio).hex, dark: OKLCH(tones.dark).readable(against: surfaceHex.dark, ratio).hex)
+        }
+        func color(_ hex: UInt32) -> Color { Color(light: stream(hex).light, dark: stream(hex).dark) }
+
+        let surfaceHex = (light: OKLCH(lightness: light.lightness - 0.022, chroma: light.chroma * 1.3, hue: light.hue).hex,
+                          dark: OKLCH(lightness: dark.lightness + 0.05, chroma: dark.chroma, hue: dark.hue).hex)
+        canvas = Color(light: recipe.page.light, dark: recipe.page.dark)
+        surface = Color(light: surfaceHex.light, dark: surfaceHex.dark)
+        surfaceRaised = tint(min(light.lightness + 0.02, 1), dark.lightness + 0.08)
+        hairline = tint(light.lightness - 0.075, dark.lightness + 0.12, strength: 1.5)
+        ink = tint(0.23, 0.96, strength: 1.5)
+        inkSecondary = tint(0.46, 0.75, strength: 1.5)
+        inkTertiary = tint(0.58, 0.61, strength: 1.5)
+        accentInk = onPage(recipe.spending, 4.6)
+        control = onPage(recipe.spending, 3)
+        bills = color(recipe.bills)
+        spending = color(recipe.spending)
+        saving = color(recipe.saving)
+        more = color(recipe.more)
+        free = Color(light: recipe.free, dark: recipe.free)
+        onStream = Color(light: label.light, dark: label.dark)
+        hasDarkLabels = recipe.hasDarkLabels
+        let named = Array(zip(BudgyColor.palette, recipe.groups)) + [("gray", recipe.more)]
+        streams = Dictionary(uniqueKeysWithValues: named.map { ($0, color($1)) })
+        icons = Dictionary(uniqueKeysWithValues: named.map { ($0, onPage($1, 4.6)) })
+    }
+
+    /// The colors Budgy was designed with, by hand.
+    private init() {
+        canvas = Color(light: 0xFFFFFF, dark: 0x0F1714)
+        surface = Color(light: 0xF6F9F7, dark: 0x18231E)
+        surfaceRaised = Color(light: 0xFFFFFF, dark: 0x1E2B25)
+        hairline = Color(light: 0xE1E8E4, dark: 0x26332D)
+        ink = Color(light: 0x15211C, dark: 0xEDF3EF)
+        inkSecondary = Color(light: 0x5A6862, dark: 0x9CAAA3)
+        inkTertiary = Color(light: 0x7C8983, dark: 0x74827B)
+        accentInk = Color(light: 0x2E6E5E, dark: 0x4E9F88)
+        bills = Color(light: 0x7A3E2E, dark: 0xA4573F)
+        spending = Color(light: 0x0F5A48, dark: 0x1B7A62)
+        control = spending
+        saving = Color(light: 0x2C4A86, dark: 0x4167B5)
+        free = Color(light: 0xA8D5C4, dark: 0xA8D5C4)
+        more = Color(light: 0x66756E, dark: 0x4D5C55)
+        onStream = .white
+        hasDarkLabels = false
+        streams = [
+            "green": Color(light: 0x2F7A52, dark: 0x3B9163), "teal": Color(light: 0x1F6F7A, dark: 0x2B8794),
+            "blue": Color(light: 0x2C5F8A, dark: 0x3F79AD), "indigo": Color(light: 0x4A5F9A, dark: 0x5F78BB),
+            "purple": Color(light: 0x6B5A9A, dark: 0x8370B8), "pink": Color(light: 0x8A3F5C, dark: 0xA8557A),
+            "red": Color(light: 0x9A4A3A, dark: 0xB26150), "orange": Color(light: 0x8A5A1C, dark: 0xA06F2C),
+            "yellow": Color(light: 0x6F6A1C, dark: 0x857F35), "mint": Color(light: 0x3F6B5F, dark: 0x528576),
+            "cyan": Color(light: 0x2A6B86, dark: 0x38849F), "brown": Color(light: 0x7A5A48, dark: 0x93705C)
+        ]
+        icons = [
+            "blue": .lake, "green": .moss, "orange": .ochre, "pink": .rosehip, "purple": .heather, "teal": .eucalyptus, "indigo": .dusk,
+            "red": .clay, "yellow": .wheat, "mint": .sage, "cyan": .glacier, "brown": .bark, "gray": .stone
+        ]
     }
 }
 
@@ -78,6 +143,21 @@ struct OKLCH {
     }
 
     func turned(to hue: Double, chroma: Double? = nil) -> OKLCH { OKLCH(lightness: lightness, chroma: chroma ?? self.chroma, hue: hue) }
+
+    /// How bright it looks, from 0 to 1.
+    private var luminance: Double { zip(OKLCH(hex).linear, [0.2126, 0.7152, 0.0722]).reduce(0) { $0 + min(max($1.0, 0), 1) * $1.1 } }
+
+    /// The same color, made darker or lighter only until it stands out from `other` by `ratio`.
+    func readable(against other: UInt32, _ ratio: Double) -> OKLCH {
+        let behind = OKLCH(other).luminance, step = behind > 0.18 ? -0.005 : 0.005
+        var color = self
+        func contrast() -> Double {
+            let own = color.luminance
+            return (max(own, behind) + 0.05) / (min(own, behind) + 0.05)
+        }
+        while contrast() < ratio, (0.02...0.99).contains(color.lightness) { color.lightness += step }
+        return color
+    }
 
     /// The closest color a screen can show: strength gives way, never lightness or hue.
     var hex: UInt32 {

@@ -1,18 +1,14 @@
 import SwiftUI
 
-/// The color styles you can choose in Settings. Each one recolors the app and has a matching Home Screen icon.
+/// The Home Screen icons you can choose in Settings: one logo in eighteen color ways. The app's own colors are `ColorTheme`.
 /// `scripts/make-icons.sh` draws the icon files from this same list, so run it after changing a logo color.
-nonisolated enum ColorStyle: String, CaseIterable, Identifiable, Sendable {
+nonisolated enum LogoStyle: String, CaseIterable, Identifiable, Sendable {
     case spruce, harbor, dusk, lantern, slate, rosewood
     case cobalt, marigold, terracotta, olive, orchid, ink
     case cherry, walnut, lagoon, violet, lime, ember
 
     /// The icon: its background and its two bars.
     struct Logo { var background, top, bottom: UInt32 }
-    /// A place on the color wheel (0 to 360) and how strong the color is (OKLCH).
-    struct Tone { var hue, chroma: Double }
-    /// The app's streams. Lightness never changes between styles, so labels stay readable in all of them.
-    struct Tones { var spending, bills, saving: Tone }
 
     var id: String { rawValue }
     var title: String { rawValue.prefix(1).uppercased() + rawValue.dropFirst() }
@@ -39,33 +35,6 @@ nonisolated enum ColorStyle: String, CaseIterable, Identifiable, Sendable {
         case .violet: Logo(background: 0x281239, top: 0xF8F0FD, bottom: 0xA85DFD)
         case .lime: Logo(background: 0x0E321F, top: 0xF1F8F3, bottom: 0xA4E135)
         case .ember: Logo(background: 0x33182C, top: 0xFEEFE8, bottom: 0xFD7924)
-        }
-    }
-
-    /// Nil keeps the colors Budgy was designed with.
-    var tones: Tones? {
-        func tones(_ spending: (Double, Double), _ bills: (Double, Double), _ saving: (Double, Double)) -> Tones {
-            Tones(spending: Tone(hue: spending.0, chroma: spending.1), bills: Tone(hue: bills.0, chroma: bills.1), saving: Tone(hue: saving.0, chroma: saving.1))
-        }
-        return switch self {
-        case .spruce: nil
-        case .harbor: tones((255, 0.09), (35, 0.09), (208, 0.08))
-        case .dusk: tones((295, 0.13), (35, 0.12), (250, 0.09))
-        case .lantern: tones((200, 0.06), (33, 0.10), (82, 0.085))
-        case .slate: tones((262, 0.035), (35, 0.08), (280, 0.13))
-        case .rosewood: tones((0, 0.10), (52, 0.085), (275, 0.09))
-        case .cobalt: tones((262, 0.16), (35, 0.09), (198, 0.075))
-        case .marigold: tones((157, 0.09), (33, 0.10), (84, 0.085))
-        case .terracotta: tones((38, 0.11), (345, 0.09), (205, 0.065))
-        case .olive: tones((128, 0.085), (35, 0.09), (240, 0.075))
-        case .orchid: tones((318, 0.15), (35, 0.09), (270, 0.11))
-        case .ink: tones((250, 0.05), (35, 0.09), (264, 0.19))
-        case .cherry: tones((18, 0.14), (62, 0.08), (265, 0.10))
-        case .walnut: tones((62, 0.06), (12, 0.09), (205, 0.06))
-        case .lagoon: tones((200, 0.075), (35, 0.09), (264, 0.11))
-        case .violet: tones((298, 0.17), (10, 0.10), (250, 0.09))
-        case .lime: tones((142, 0.11), (45, 0.09), (220, 0.07))
-        case .ember: tones((47, 0.12), (5, 0.11), (310, 0.08))
         }
     }
 }

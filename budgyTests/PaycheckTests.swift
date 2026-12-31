@@ -96,8 +96,20 @@ struct InsightTests {
             data.charge("Cafe", 400, day(month, 25), category: dining)
         }
         data.charge("Cafe", 190, day(12, 8), category: dining)
-        let over = try #require(try data.engine().insights().first { $0.kind == .overUsual })
-        #expect(over.title == "Dining is $90 over your usual")
+        let engine = try data.engine(), pace = try #require(engine.groupPaces().first { $0.category.id == dining.id })
+        #expect(pace.soFar == 190 && pace.usual == 100)
+        #expect(!engine.insights().contains { $0.title.contains("Dining") }, "The group itself already shows it's over")
+    }
+
+    @Test("Recent transactions finish the last day they show")
+    func recent() throws {
+        let data = try Fixture()
+        data.charge("Today", 5, day(12, 14))
+        for amount in 1...4 { data.charge("Busy \(amount)", Double(amount), day(12, 13)) }
+        data.charge("Older", 9, day(12, 10))
+        let all = try data.engine().includedTransactions
+        #expect(TransactionDays.latest(3, of: all).map(\.name).sorted() == ["Busy 1", "Busy 2", "Busy 3", "Busy 4", "Today"])
+        #expect(TransactionDays.latest(10, of: all).count == 6)
     }
 
     @Test("Twice in a day is flagged, fares and coffee aren't")

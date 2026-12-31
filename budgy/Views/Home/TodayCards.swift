@@ -323,29 +323,22 @@ struct SampleDataBanner: View {
 
 // MARK: - Recent
 
-struct RecentTransactionsCard: View {
+/// The latest purchases, listed the way Transactions lists them.
+struct RecentTransactions: View {
     var transactions: [Transaction]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline) {
                 SectionHeader(title: "Recent")
                 NavigationLink("See all") { TransactionsPage() }
                     .font(.subheadline.weight(.medium))
             }
-            VStack(spacing: 0) {
-                if transactions.isEmpty {
-                    Text("Transactions appear here as your bank sends them.")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .padding(.vertical, 8)
-                }
-                ForEach(transactions) { transaction in
-                    TransactionLink(transaction: transaction, showsDivider: transaction.id != transactions.last?.id)
-                }
-            }
-            .padding(.vertical, -8)
-            .card(padding: 14)
+            // The header brings its own small inset; the rows below don't.
+            .padding(.leading, -4)
+            if transactions.isEmpty { ListNote("Purchases show up here as your bank sends them.") }
+            TransactionDays(transactions: transactions)
         }
+        .padding(.horizontal, 8)
     }
 }

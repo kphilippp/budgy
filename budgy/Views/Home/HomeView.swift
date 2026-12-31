@@ -87,7 +87,7 @@ private struct TodayData {
         plan = engine.streamPlan()
         insights = engine.insights()
         needsPaycheck = engine.needsPaycheckChoice
-        recent = Array(engine.includedTransactions.sorted { $0.date > $1.date }.prefix(5))
+        recent = TransactionDays.latest(5, of: engine.includedTransactions, calendar: engine.calendar)
         nextBill = plan.bills.compactMap { bill in
             if case .due(let date) = bill.status { NextBill(name: bill.name, amount: bill.left, date: date) } else { nil }
         }.min { $0.date < $1.date }
@@ -195,7 +195,7 @@ private struct TodayPage: View {
         if !today.insights.isEmpty {
             InsightCards(insights: today.insights)
         }
-        RecentTransactionsCard(transactions: today.recent)
+        RecentTransactions(transactions: today.recent)
     }
 
     private func rows(_ streams: TodayStreams) -> [StreamRow] {

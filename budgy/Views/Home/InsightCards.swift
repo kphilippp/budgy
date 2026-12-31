@@ -74,9 +74,8 @@ struct InsightCards: View {
 
     private func color(_ insight: Insight) -> Color {
         switch insight.kind {
-        case .chargedAfterCancel, .chargedTwice, .overUsual: .negative
+        case .chargedAfterCancel, .chargedTwice: .negative
         case .shortCheck, .priceUp, .cardNearLimit, .fees: .caution
-        case .underUsual: .positive
         case .renewing, .habit, .maybeEnded: .accentInk
         }
     }
@@ -85,7 +84,6 @@ struct InsightCards: View {
         switch insight.target {
         case .transaction(let transaction): TransactionEditor(transaction: transaction)
         case .charges(let name): TransactionsPage(search: name)
-        case .group(let category): GroupDetailView(category: category)
         case .recurring(let item): BillDetailView(item: item)
         case .credit: CreditView()
         }

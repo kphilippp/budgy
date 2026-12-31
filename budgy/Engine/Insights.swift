@@ -4,13 +4,12 @@ import Foundation
 struct Insight: Identifiable {
     enum Kind: Int {
         // In the order they matter.
-        case chargedAfterCancel, chargedTwice, shortCheck, overUsual, priceUp, cardNearLimit, fees, renewing, habit, maybeEnded, underUsual
+        case chargedAfterCancel, chargedTwice, shortCheck, priceUp, cardNearLimit, fees, renewing, habit, maybeEnded
     }
 
     enum Target {
         case transaction(Transaction)
         case charges(String)
-        case group(Category)
         case recurring(RecurringItem)
         case credit
     }
@@ -42,8 +41,9 @@ extension FinanceEngine {
     private func short(_ date: Date) -> String { date.formatted(.dateTime.month(.abbreviated).day()) }
 
     /// What needs a look in your last few months, most important first.
+    /// Going over in a group isn't here: Today and Budget already show it on the group itself.
     func insights(limit: Int = 6) -> [Insight] {
-        let found = subscriptionFindings() + chargedTwice() + [shortCheck(), cardNearLimit(), fees(), habit()].compactMap(\.self) + paceFindings()
+        let found = subscriptionFindings() + chargedTwice() + [shortCheck(), cardNearLimit(), fees(), habit()].compactMap(\.self)
         return Array(found.sorted { ($0.kind.rawValue, -$0.weight, $0.id) < ($1.kind.rawValue, -$1.weight, $1.id) }.prefix(limit))
     }
 
@@ -72,24 +72,6 @@ extension FinanceEngine {
             let earlier = totals.dropFirst().map { max($0[category.id] ?? 0, 0) }
             return GroupPace(category: category, soFar: max(totals[0][category.id] ?? 0, 0), usual: earlier.reduce(0, +) / Double(earlier.count), months: earlier.count)
         }
-    }
-
-    private func paceFindings() -> [Insight] {
-        // The first few days of a month say nothing yet.
-        guard now.timeIntervalSince(budgetMonth().start) / 86_400 >= 5 else { return [] }
-        let paces = groupPaces().filter { $0.usual > 0 && abs($0.difference) >= max(40, $0.usual * 0.25) }
-        func insight(_ pace: GroupPace) -> Insight {
-            let isOver = pace.difference > 0
-            let earlier = pace.months > 1 ? "By this point in a month you've usually spent \(pace.usual.currencyWhole)." : "By this point last month it was \(pace.usual.currencyWhole)."
-            return Insight(
-                kind: isOver ? .overUsual : .underUsual, id: "pace-\(pace.category.id)",
-                title: "\(pace.category.name) is \(abs(pace.difference).currencyWhole) \(isOver ? "over" : "under") your usual",
-                detail: "\(pace.soFar.currencyWhole) so far. \(earlier)", action: "See \(pace.category.name)", target: .group(pace.category), weight: abs(pace.difference)
-            )
-        }
-        let over = paces.filter { $0.difference > 0 }.sorted { $0.difference > $1.difference }.prefix(2)
-        let under = paces.filter { $0.difference < 0 }.sorted { $0.difference < $1.difference }.prefix(1)
-        return (over + under).map(insight)
     }
 
     // MARK: Subscriptions

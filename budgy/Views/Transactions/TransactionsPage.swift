@@ -83,6 +83,43 @@ struct TransactionRow: View {
     }
 }
 
+/// Transactions under a heading for each day, with what the day came to. The same everywhere they're listed.
+struct TransactionDays: View {
+    var transactions: [Transaction]
+
+    var body: some View {
+        ForEach(days(transactions), id: \.day) { day in
+            LedgerHeading(title: title(day.day), trailing: abs(day.spent) < 0.5 ? "" : day.spent < 0 ? "+\((-day.spent).currencyWhole)" : day.spent.currencyWhole, size: .subheadline)
+            ForEach(day.items) { transaction in
+                TransactionLink(transaction: transaction, showsDate: false, showsDivider: transaction.id != day.items.last?.id)
+            }
+        }
+    }
+
+    /// The latest few, newest first, always finishing the last day so its total matches what's listed.
+    static func latest(_ count: Int, of transactions: [Transaction], calendar: Calendar = .current) -> [Transaction] {
+        let sorted = transactions.sorted { $0.date > $1.date }
+        guard sorted.count > count, count > 0 else { return sorted }
+        let last = sorted[count - 1].date
+        return sorted.prefix(count) + sorted.dropFirst(count).prefix { calendar.isDate($0.date, inSameDayAs: last) }
+    }
+
+    private func days(_ transactions: [Transaction]) -> [(day: Date, items: [Transaction], spent: Double)] {
+        let groups = Dictionary(grouping: transactions) { Calendar.current.startOfDay(for: $0.date) }
+        return groups.keys.sorted(by: >).map { day in
+            let items = groups[day] ?? []
+            return (day, items, items.reduce(0) { $0 + $1.countedAmount })
+        }
+    }
+
+    private func title(_ day: Date) -> String {
+        if Calendar.current.isDateInToday(day) { return "Today" }
+        if Calendar.current.isDateInYesterday(day) { return "Yesterday" }
+        let isThisYear = Calendar.current.isDate(day, equalTo: .now, toGranularity: .year)
+        return day.formatted(isThisYear ? .dateTime.weekday(.wide).month(.abbreviated).day() : .dateTime.month(.abbreviated).day().year())
+    }
+}
+
 /// Transactions: this month's spending as streams you can tap to filter, then every purchase by day.
 struct TransactionsPage: View {
     /// Opens already looking for this place.
@@ -163,12 +200,7 @@ private struct TransactionsContent: View {
         } content: {
             LazyVStack(alignment: .leading, spacing: 0) {
                 if shown.isEmpty { ListNote(data.all.isEmpty ? "Purchases show up here as your bank sends them." : "Nothing matches.") }
-                ForEach(days(shown), id: \.day) { day in
-                    LedgerHeading(title: title(day.day), trailing: abs(day.spent) < 0.5 ? "" : day.spent < 0 ? "+\((-day.spent).currencyWhole)" : day.spent.currencyWhole, size: .subheadline)
-                    ForEach(day.items) { transaction in
-                        TransactionLink(transaction: transaction, showsDate: false, showsDivider: transaction.id != day.items.last?.id)
-                    }
-                }
+                TransactionDays(transactions: shown)
             }
             .padding(.horizontal, 8)
         }
@@ -220,21 +252,6 @@ private struct TransactionsContent: View {
         return transaction.displayName.localizedCaseInsensitiveContains(words) || transaction.groupName.localizedCaseInsensitiveContains(words)
             || transaction.notes.localizedCaseInsensitiveContains(words)
             || (Double(digits) != nil && String(format: "%.2f", abs(transaction.amount)).hasPrefix(digits))
-    }
-
-    private func days(_ transactions: [Transaction]) -> [(day: Date, items: [Transaction], spent: Double)] {
-        let groups = Dictionary(grouping: transactions) { Calendar.current.startOfDay(for: $0.date) }
-        return groups.keys.sorted(by: >).map { day in
-            let items = groups[day] ?? []
-            return (day, items, items.reduce(0) { $0 + $1.countedAmount })
-        }
-    }
-
-    private func title(_ day: Date) -> String {
-        if Calendar.current.isDateInToday(day) { return "Today" }
-        if Calendar.current.isDateInYesterday(day) { return "Yesterday" }
-        let isThisYear = Calendar.current.isDate(day, equalTo: .now, toGranularity: .year)
-        return day.formatted(isThisYear ? .dateTime.weekday(.wide).month(.abbreviated).day() : .dateTime.month(.abbreviated).day().year())
     }
 }
 

@@ -12,6 +12,8 @@ struct Ribbon: Identifiable, Equatable {
 
     var id: String
     var x0 = 0.0, w0 = 0.0, y0 = 0.0
+    /// From its top edge to its end.
+    var length: Double { y1 + tail - y0 }
     var x1 = 0.0, w1 = 0.0, y1 = 0.0
     /// Straight run below the curve.
     var tail = 0.0

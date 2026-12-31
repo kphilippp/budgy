@@ -89,6 +89,41 @@ struct StreamField: View {
     }
 }
 
+/// How far a new stream has poured. When it has splits the water doesn't stop at its end: it runs on into them, in one motion.
+struct StreamPour {
+    /// Where the water ends up, in lengths of the stream. Past 1 is in the splits.
+    var reach = 1.0
+    private(set) var front = 0.0
+    private var speed = 0.0
+
+    init(reach: Double = 1) { self.reach = reach }
+
+    /// Streams that arrive together share this, so they come down side by side.
+    static func reach(of new: [Ribbon], in scene: StreamScene) -> Double {
+        new.reduce(1) { most, split in
+            guard let branch = split.branch, let parent = scene.ribbons.first(where: { $0.id == branch.parent }), parent.length > 0 else { return most }
+            return max(most, 1 + split.length / parent.length)
+        }
+    }
+
+    mutating func step(_ dt: Double) {
+        // Further to go, and slow enough to see one lead to the other.
+        StreamMath.spring(&front, &speed, to: reach, stiffness: StreamMath.stiffness / pow(reach, 1.3), dt: dt)
+    }
+
+    mutating func finish() { front = reach; speed = 0 }
+
+    /// How much of the stream itself is there. One with splits lets the water through at full speed; the others ease to a stop.
+    func shown(runsOn: Bool) -> Double {
+        let slows = 0.6
+        guard reach > 1, !runsOn, front > slows else { return min(front, 1) }
+        return 1 - (1 - slows) * pow(max(1 - (front - slows) / (reach - slows), 0), (reach - slows) / (1 - slows))
+    }
+
+    /// How much of a split is there, once the water is past the end of its parent.
+    func past(_ length: Double, into split: Double) -> Double { split > 0 ? min(max((front - 1) * length / split, 0), 1) : 1 }
+}
+
 /// The moving state behind a stream field. A class, so a frame can advance it without redrawing any views.
 final class StreamSimulation {
     private struct Stream {
@@ -97,8 +132,11 @@ final class StreamSimulation {
         var shape: [Double]
         var speed = [Double](repeating: 0, count: 9)
         var color: SIMD4<Double>
+        /// How much of it is there, 0 to 1.
         var poured = 0.0
-        var pourSpeed = 0.0
+        var pour: StreamPour
+        /// A split that arrives with its parent: it's the same water running on, so it has no pour of its own.
+        var followsParent = false
         /// How visible its words are, 0 to 1.
         var label = 1.0
         var startsAt: Double
@@ -148,6 +186,7 @@ final class StreamSimulation {
             if time - started > Self.drainTime { streams[id] = nil }
         }
 
+        let reach = StreamPour.reach(of: scene.ribbons.filter { streams[$0.id] == nil }, in: scene)
         var newcomers = 0
         for (order, ribbon) in scene.ribbons.enumerated() {
             let resolved = ribbon.color.resolve(in: environment)
@@ -157,9 +196,12 @@ final class StreamSimulation {
             guard var stream = streams[ribbon.id], stream.drainsFrom == nil, animated else {
                 // New streams pour in where they belong, after the old ones have begun to drain.
                 let delay = isFirst ? 0.1 : 0.13
-                var stream = Stream(target: ribbon, shape: goal, color: color, startsAt: time + delay + Double(newcomers) * 0.03, order: order)
+                var stream = Stream(target: ribbon, shape: goal, color: color, pour: StreamPour(reach: ribbon.branch == nil ? reach : 1), startsAt: time + delay + Double(newcomers) * 0.03, order: order)
                 stream.label = ribbon.showsLabel ? 1 : 0
-                if animated { stream.shape[8] = 0 } else { stream.poured = 1 }
+                if let branch = ribbon.branch, let parent = streams[branch.parent] {
+                    stream.followsParent = parent.pour.reach > 1 && parent.pour.front < 1
+                }
+                if animated { stream.shape[8] = 0 } else { stream.poured = 1; stream.pour.finish() }
                 newcomers += 1
                 streams[ribbon.id] = stream
                 continue
@@ -178,8 +220,13 @@ final class StreamSimulation {
             }
             stream.label += ((ribbon.showsLabel ? 1 : 0) - stream.label) * (1 - exp(-12 * dt))
             stream.color += (color - stream.color) * (1 - exp(-10 * dt))
-            if time >= stream.startsAt {
-                StreamMath.spring(&stream.poured, &stream.pourSpeed, to: 1, stiffness: Self.stiffness, dt: dt)
+            let parent = ribbon.branch.flatMap { streams[$0.parent] }
+            if stream.followsParent, let parent {
+                stream.poured = max(parent.pour.past(parent.target.length, into: ribbon.length), stream.poured)
+            } else if time >= stream.startsAt, (parent?.poured ?? 1) > 0.97 {
+                // A split never shows before there's a stream for it to leave.
+                stream.pour.step(dt)
+                stream.poured = stream.pour.shown(runsOn: scene.ribbons.contains { $0.branch?.parent == ribbon.id })
             }
             streams[ribbon.id] = stream
         }

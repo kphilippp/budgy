@@ -140,7 +140,7 @@ private struct StreamRowView: View {
         case .group(let category): NavigationLink { GroupDetailView(category: category) } label: { label }.buttonStyle(.pressable)
         case .goal(let goal): NavigationLink { GoalDetailView(goal: goal) } label: { label }.buttonStyle(.pressable)
         case .account(let account): NavigationLink { AccountDetailView(account: account) } label: { label }.buttonStyle(.pressable)
-        case .transaction(let transaction): NavigationLink { TransactionEditor(transaction: transaction) } label: { label }.buttonStyle(.pressable)
+        case .transaction(let transaction): HoldToMove(transaction: transaction) { label }
         case .action(let action): Button(action: action) { label }.buttonStyle(.pressable)
         case .review: NavigationLink { FoundView() } label: { label }.buttonStyle(.pressable)
         case .tab(let tab): Button { navigation.selectedTab = tab } label: { label }.buttonStyle(.pressable)

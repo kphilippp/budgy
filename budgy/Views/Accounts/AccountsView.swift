@@ -315,11 +315,7 @@ struct AccountDetailView: View {
                 if !recent.isEmpty {
                     Section("Transactions") {
                         ForEach(recent.prefix(50)) { transaction in
-                            NavigationLink {
-                                TransactionEditor(transaction: transaction)
-                            } label: {
-                                TransactionRow(transaction: transaction)
-                            }
+                            TransactionLink(transaction: transaction)
                         }
                     }
                 }

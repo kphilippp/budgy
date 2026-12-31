@@ -192,16 +192,29 @@ struct MoveRing {
 
 /// A transaction you can tap to open, or hold to move to another group.
 struct TransactionLink: View {
+    var transaction: Transaction
+    var showsDate = true
+    var showsDivider = false
+
+    var body: some View {
+        HoldToMove(transaction: transaction, showsDate: showsDate) {
+            TransactionRow(transaction: transaction, showsDate: showsDate, showsDivider: showsDivider)
+        }
+    }
+}
+
+/// The same tap and hold for a transaction drawn any other way.
+struct HoldToMove<Row: View>: View {
     @Environment(\.modelContext) private var context
     @Environment(MoveMenu.self) private var menu: MoveMenu?
     var transaction: Transaction
     var showsDate = true
-    var showsDivider = false
+    @ViewBuilder var row: Row
     @State private var size = CGSize.zero
 
     var body: some View {
         NavigationLink { TransactionEditor(transaction: transaction) } label: {
-            TransactionRow(transaction: transaction, showsDate: showsDate, showsDivider: showsDivider)
+            row
                 // Inside the link, so holding comes before tapping. Letting go early still opens it.
                 .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
                 .gesture(Hold(isEnabled: menu != nil && transaction.canMove) { point, inRow in

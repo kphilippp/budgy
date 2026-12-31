@@ -97,6 +97,8 @@ struct RootView: View {
                     .transition(.opacity)
             }
         }
+        // Out here so the last one is still felt as the walkthrough closes.
+        .sensoryFeedback(.impact(flexibility: .rigid, intensity: 0.8), trigger: tour.clicks)
         .environment(opening)
         .environment(tour)
         .movesTransactions()

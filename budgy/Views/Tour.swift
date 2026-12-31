@@ -4,7 +4,16 @@ import SwiftUI
 @Observable
 final class Tour {
     /// Something a page can point at.
-    enum Part: Hashable { case page, top, stage, list, facts, links, toolbar }
+    enum Part: Hashable {
+        case top, stage, list, add, facts, links, toolbar
+        /// The page's button in the tab bar.
+        case tab
+        /// The part of the screen that scrolls, and everything in it.
+        case viewport, content
+    }
+
+    /// Something to try on the page itself. Taps go through to what's lit.
+    enum Action { case openStream, addBill }
 
     struct Spot: Hashable {
         var tab: AppTab
@@ -19,6 +28,13 @@ final class Tour {
         var text: String
         /// Said instead when the first part isn't there yet.
         var emptyText: String?
+        var action: Action?
+    }
+
+    private struct Place: Equatable {
+        /// On screen, or within the page's scrolling content if it scrolls.
+        var frame: CGRect
+        var scrolls: Bool
     }
 
     private(set) var stops: [Stop] = []
@@ -26,9 +42,15 @@ final class Tour {
     private(set) var isActive = false
     /// Goes up with each start, so pages go back to their first screen.
     private(set) var starts = 0
-    /// Where everything is on screen. Only watched while the walkthrough is on.
-    private(set) var frames: [Spot: CGRect] = [:]
-    @ObservationIgnored private var latest: [Spot: CGRect] = [:]
+    /// The page being opened. Its tab lights up first, so it's clear the page is changing.
+    private(set) var opening: AppTab?
+    /// What was just tried on this stop: the stream opened, or the bill added.
+    private(set) var result: String?
+    /// Goes up with every step, for the click.
+    private(set) var clicks = 0
+    /// Where everything is. Only watched while the walkthrough is on.
+    private var places: [Spot: Place] = [:]
+    @ObservationIgnored private var latest: [Spot: Place] = [:]
     /// Who reported each one last. A page that's leaving can't clear what the page under it says.
     @ObservationIgnored private var owners: [Spot: ObjectIdentifier] = [:]
 
@@ -38,33 +60,86 @@ final class Tour {
     func start(hasCard: Bool, at index: Int = 0) {
         stops = Self.stops(hasCard: hasCard)
         self.index = min(max(index, 0), stops.count - 1)
-        frames = latest
+        places = latest
+        opening = nil
+        result = nil
         starts += 1
         isActive = true
     }
 
-    func next() { if isLast { end() } else { index += 1 } }
-    func back() { index = max(index - 1, 0) }
-    func end() { isActive = false }
+    func next() { if isLast { end() } else { go(to: index + 1) } }
+    func back() { if index > 0 { go(to: index - 1) } }
 
-    func report(_ frame: CGRect?, at spot: Spot, from owner: ObjectIdentifier) {
-        if frame == nil, owners[spot] != owner { return }
-        owners[spot] = frame == nil ? nil : owner
-        latest[spot] = frame
-        if isActive { frames[spot] = frame }
+    func end() {
+        isActive = false
+        opening = nil
+        clicks += 1
     }
 
-    /// What to light for a stop, and which part that is.
-    func target(of stop: Stop) -> (part: Part, frame: CGRect)? {
-        for part in stop.parts {
-            guard var frame = frames[Spot(tab: stop.tab, part: part)], frame.height > 1 else { continue }
-            // Lists run on behind the facts at the bottom.
-            if part != .facts, let facts = frames[Spot(tab: stop.tab, part: .facts)], facts.minY > frame.minY + 60 {
-                frame.size.height = min(frame.height, facts.minY - frame.minY - 12)
+    private func go(to new: Int) {
+        opening = stops[new].tab == stops[index].tab ? nil : stops[new].tab
+        index = new
+        result = nil
+        clicks += 1
+    }
+
+    /// The new page is showing, so point at what's on it.
+    func arrive() {
+        guard opening != nil else { return }
+        opening = nil
+        clicks += 1
+    }
+
+    func didTry(_ action: Action, _ result: String) {
+        if opening == nil, stop?.action == action { self.result = result }
+    }
+
+    func report(_ frame: CGRect?, at spot: Spot, from owner: ObjectIdentifier, scrolls: Bool = false) {
+        if frame == nil, owners[spot] != owner { return }
+        owners[spot] = frame == nil ? nil : owner
+        let place = frame.map { Place(frame: $0, scrolls: scrolls) }
+        latest[spot] = place
+        if isActive, places[spot] != place { places[spot] = place }
+    }
+
+    private func place(_ part: Part, in tab: AppTab) -> Place? {
+        places[Spot(tab: tab, part: part)].flatMap { $0.frame.height > 1 ? $0 : nil }
+    }
+
+    private func firstPart(of stop: Stop) -> Part? { stop.parts.first { place($0, in: stop.tab) != nil } }
+
+    func tabFrame(_ tab: AppTab) -> CGRect? { place(.tab, in: tab)?.frame }
+
+    /// How far down a page has to be for the current stop. Nil when the walkthrough isn't on that page.
+    func offset(in tab: AppTab) -> Double? {
+        guard let stop, stop.tab == tab, let viewport = place(.viewport, in: tab)?.frame, let content = place(.content, in: tab)?.frame else { return nil }
+        var y = 0.0
+        if let part = firstPart(of: stop), let place = place(part, in: tab), place.scrolls {
+            switch part {
+            case .links: y = place.frame.midY - viewport.height / 2
+            // High enough for the words to go below, so the list above it stays in view.
+            case .add: y = place.frame.maxY - viewport.height * 0.4
+            case .facts: y = place.frame.maxY - viewport.height
+            // Only when large text has pushed them off the bottom.
+            case .stage where place.frame.maxY > viewport.height: y = place.frame.minY - 12
+            case .list where stop.parts.first == .list: y = place.frame.minY
+            default: break
             }
-            return (part, frame)
         }
-        return nil
+        return min(max(y, 0), max(content.height - viewport.height, 0)).rounded()
+    }
+
+    /// What to light for a stop, and which part that is. This is where it will be once the page has scrolled there,
+    /// so the light moves once instead of chasing the page.
+    func target(of stop: Stop) -> (part: Part, frame: CGRect)? {
+        guard let part = firstPart(of: stop), let place = place(part, in: stop.tab) else { return nil }
+        var frame = place.frame
+        if place.scrolls, let viewport = self.place(.viewport, in: stop.tab)?.frame {
+            frame = frame.offsetBy(dx: viewport.minX, dy: viewport.minY - (offset(in: stop.tab) ?? 0))
+            // Lists run on behind the facts at the bottom.
+            if frame.maxY > viewport.maxY - 12 { frame.size.height = max(viewport.maxY - 12 - frame.minY, 0) }
+        }
+        return (part, frame)
     }
 
     static func stops(hasCard: Bool) -> [Stop] {
@@ -72,9 +147,11 @@ final class Tour {
             Stop(tab: .home, parts: [.top], title: "Safe to spend",
                  text: "What you can spend until payday, after savings, bills and cards. If you only check one number, check this one. Tap it to see the math."),
             Stop(tab: .home, parts: [.stage, .list], title: "Where your money goes",
-                 text: "Your month's pay splits into bills, spending and saving. Tap a stream to open it."),
+                 text: "Your month's pay splits into bills, spending and saving. Try it: tap the Bills stream to open it.", action: .openStream),
             Stop(tab: .home, parts: [.list], title: "What's inside",
-                 text: "Each line belongs to the open stream. Tap one for the details. Open Bills to add yours, so that money is held back."),
+                 text: "These lines are what's in the open stream. Later on, tap any of them for the details."),
+            Stop(tab: .home, parts: [.add], title: "Add a bill",
+                 text: "Budgy holds the money for your bills so you don't spend it. Tap one you pay, like rent or your phone, then put in the amount and the date. No bills? Tap Not now.", action: .addBill),
             Stop(tab: .home, parts: [.facts], title: "What's coming", text: "Your next bill, your next payday, and what's in checking."),
             Stop(tab: .budget, parts: [.stage, .list], title: "A budget for each group",
                  text: "Each stream fills as you spend. If it's past the dashed line, you're spending faster than an even pace.",
@@ -105,6 +182,8 @@ final class Tour {
 extension EnvironmentValues {
     /// The tab a page belongs to, so the walkthrough knows which one it's looking at.
     @Entry var tourTab: AppTab?
+    /// Inside the part of the page that scrolls.
+    @Entry fileprivate var tourScrolls = false
 }
 
 extension View {
@@ -112,12 +191,18 @@ extension View {
     func tourSpot(_ part: Tour.Part) -> some View { modifier(TourSpotModifier(part: part)) }
     /// Scrolls to what the walkthrough is talking about.
     func followsTour() -> some View { modifier(TourScrolling()) }
+    /// Goes on everything inside that scroll view.
+    func tourContent() -> some View {
+        tourSpot(.content).coordinateSpace(.named(TourSpotModifier.space)).environment(\.tourScrolls, true)
+    }
 }
 
 private struct TourSpotModifier: ViewModifier {
     @Environment(Tour.self) private var tour: Tour?
     @Environment(\.tourTab) private var tab
+    @Environment(\.tourScrolls) private var scrolls
     @State private var last = Last()
+    static let space = "tourContent"
     var part: Tour.Part
 
     /// The newest frame, kept for when the page comes back without having moved.
@@ -125,8 +210,7 @@ private struct TourSpotModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .id(part)
-            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
+            .onGeometryChange(for: CGRect.self) { [scrolls] in $0.frame(in: scrolls ? .named(Self.space) : .global) } action: { frame in
                 last.frame = frame
                 report(frame)
             }
@@ -135,7 +219,7 @@ private struct TourSpotModifier: ViewModifier {
     }
 
     private func report(_ frame: CGRect?) {
-        if let tab { tour?.report(frame, at: .init(tab: tab, part: part), from: ObjectIdentifier(last)) }
+        if let tab { tour?.report(frame, at: .init(tab: tab, part: part), from: ObjectIdentifier(last), scrolls: scrolls) }
     }
 }
 
@@ -144,22 +228,17 @@ private struct TourScrolling: ViewModifier {
     @Environment(\.tourTab) private var tab
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var stop: Tour.Stop? { tour?.stop.flatMap { $0.tab == tab ? $0 : nil } }
+    @State private var position = ScrollPosition()
 
     func body(content: Content) -> some View {
-        ScrollViewReader { proxy in
-            content.onChange(of: stop, initial: true) { _, stop in
-                guard let stop, let tour, let part = tour.target(of: stop)?.part ?? stop.parts.first else { return }
-                withAnimation(Motion.animation(Motion.gentle, reduceMotion: reduceMotion)) {
-                    switch part {
-                    case .links: proxy.scrollTo(part, anchor: .center)
-                    case .facts: proxy.scrollTo(part, anchor: .bottom)
-                    case .list where stop.parts.first == .list: proxy.scrollTo(part, anchor: .top)
-                    default: proxy.scrollTo(Tour.Part.page, anchor: .top)
-                    }
-                }
+        content
+            .scrollPosition($position)
+            .scrollDisabled(tour?.isActive ?? false)
+            .tourSpot(.viewport)
+            .onChange(of: tab.flatMap { tour?.offset(in: $0) }, initial: true) { _, y in
+                guard let y else { return }
+                withAnimation(Motion.animation(Motion.gentle, reduceMotion: reduceMotion)) { position.scrollTo(y: y) }
             }
-        }
     }
 }
 
@@ -177,25 +256,32 @@ struct TourOverlay: View {
             let size = CGSize(width: proxy.size.width + insets.leading + insets.trailing, height: proxy.size.height + insets.top + insets.bottom)
             if let stop = tour.stop {
                 let target = tour.target(of: stop)
-                // The system draws the buttons at the top and doesn't say where, but they're always in this corner.
-                let hole = stop.parts.first == .toolbar
-                    ? CGRect(x: size.width - 180, y: insets.top - 4, width: 168, height: 52)
-                    : target.map { Self.hole(around: $0.frame, part: $0.part, in: size) }
+                let hole = lit(stop, target: target, size: size, insets: insets)
+                let shown = hole ?? CGRect(x: size.width / 2, y: size.height / 2, width: 0, height: 0)
+                let isHandsOn = stop.action != nil && tour.opening == nil
                 ZStack(alignment: .top) {
-                    Dim(hole: hole ?? CGRect(x: size.width / 2, y: size.height / 2, width: 0, height: 0))
+                    Dim(hole: shown)
                         .fill(Color.black.opacity(0.66), style: FillStyle(eoFill: true))
                         .overlay {
                             // In the dark, dimming alone barely shows.
-                            Dim(hole: hole ?? CGRect(x: size.width / 2, y: size.height / 2, width: 0, height: 0), isEdge: true).stroke(Color.inkSecondary.opacity(hole == nil ? 0 : 0.7), lineWidth: 1)
+                            Dim(hole: shown, isEdge: true).stroke(Color.inkSecondary.opacity(hole == nil ? 0 : 0.7), lineWidth: 1)
                         }
-                        .contentShape(.rect)
-                        .onTapGesture { move { tour.next() } }
+                        // Something to try has to be reachable, and a near miss shouldn't move on.
+                        .contentShape(Dim(hole: isHandsOn ? shown : .zero), eoFill: true)
+                        .onTapGesture { if !isHandsOn, tour.opening == nil { move { tour.next() } } }
                         .accessibilityHidden(true)
-                    card(stop, isEmpty: target?.part != stop.parts.first)
-                        .frame(maxWidth: 480)
-                        .padding(.horizontal, 20)
-                        .frame(height: room(hole, size: size, insets: insets).height, alignment: isBelow(hole, size: size) ? .top : .bottom)
-                        .offset(y: room(hole, size: size, insets: insets).minY)
+                    Group {
+                        if let tab = tour.opening {
+                            pageName(tab).transition(.opacity)
+                        } else {
+                            card(stop, isEmpty: target?.part != stop.parts.first).frame(maxWidth: 480).transition(.opacity)
+                        }
+                    }
+                    .padding(.horizontal, 20)
+                    .frame(height: room(hole, size: size, insets: insets).height, alignment: isBelow(hole, size: size) ? .top : .bottom)
+                    .offset(y: room(hole, size: size, insets: insets).minY)
+                    // One for each place, so the words fade out here and in there instead of crossing the screen.
+                    .id(tour.opening == nil ? "\(stop.tab) \(isBelow(hole, size: size))" : "opening")
                 }
                 .frame(width: size.width, height: size.height, alignment: .top)
                 .animation(Motion.animation(Motion.gentle, reduceMotion: reduceMotion), value: hole)
@@ -203,19 +289,53 @@ struct TourOverlay: View {
             }
         }
         .accessibilityElement(children: .contain)
-        .accessibilityAddTraits(.isModal)
+        .accessibilityAddTraits(tour.stop?.action == nil ? .isModal : [])
         .accessibilityAction(.escape) { finish() }
-        .onChange(of: tour.starts, initial: true) { AppTab.allCases.forEach(navigation.restart) }
-        .onChange(of: tour.stop, initial: true) { _, stop in
-            guard let stop else { return }
-            navigation.selectedTab = stop.tab
-            isTitleFocused = true
+        .onChange(of: tour.starts, initial: true) {
+            AppTab.allCases.forEach(navigation.restart)
+            if let stop = tour.stop { navigation.selectedTab = stop.tab }
         }
+        .onChange(of: tour.opening == nil ? tour.index : nil, initial: true) { _, index in
+            if index != nil { isTitleFocused = true }
+        }
+        .task(id: tour.opening) { await open(tour.opening) }
+    }
+
+    /// Light the tab, open its page, then move up to what's on it.
+    private func open(_ tab: AppTab?) async {
+        guard let tab else { return }
+        do {
+            try await Task.sleep(for: .seconds(0.6))
+            navigation.selectedTab = tab
+            try await Task.sleep(for: .seconds(0.75))
+            move { tour.arrive() }
+        } catch {}
+    }
+
+    private func lit(_ stop: Tour.Stop, target: (part: Tour.Part, frame: CGRect)?, size: CGSize, insets: EdgeInsets) -> CGRect? {
+        if let tab = tour.opening { return tour.tabFrame(tab)?.insetBy(dx: 2, dy: -3) }
+        // The system draws the buttons at the top and doesn't say where, but they're always in this corner.
+        if stop.parts.first == .toolbar { return CGRect(x: size.width - 180, y: insets.top - 4, width: 168, height: 52) }
+        return target.map { Self.hole(around: $0.frame, part: $0.part, in: size) }
+    }
+
+    /// Said while the page changes.
+    private func pageName(_ tab: AppTab) -> some View {
+        VStack(spacing: 2) {
+            Text("Next page").font(.footnote).foregroundStyle(.inkSecondary)
+            Text(tab.title).font(.title3.weight(.bold))
+        }
+        .padding(.horizontal, 24)
+        .padding(.vertical, 12)
+        .background(Color.canvas, in: .rect(cornerRadius: 22))
+        .overlay { RoundedRectangle(cornerRadius: 22).stroke(Color.hairline) }
+        .foregroundStyle(.ink)
+        .accessibilityElement(children: .combine)
     }
 
     /// The lit area, with a little room around it, never off the screen or so tall there's no place for words.
     static func hole(around frame: CGRect, part: Tour.Part, in size: CGSize) -> CGRect {
-        var hole = frame.insetBy(dx: part == .links ? -6 : 0, dy: -8)
+        var hole = frame.insetBy(dx: part == .add ? -14 : part == .links ? -6 : 0, dy: part == .add ? -12 : -8)
         hole.size.height = min(hole.height, size.height * 0.42)
         return hole.intersection(CGRect(origin: .zero, size: size).insetBy(dx: 8, dy: 0))
     }
@@ -239,7 +359,7 @@ struct TourOverlay: View {
                 ScrollView { words(stop, isEmpty: isEmpty) }
             }
             HStack(spacing: 4) {
-                Button("Skip", action: finish)
+                Button("Skip tour", action: finish)
                     .foregroundStyle(.inkSecondary)
                     .frame(minWidth: 44, minHeight: 44)
                     .contentShape(.rect)
@@ -252,7 +372,8 @@ struct TourOverlay: View {
                         .contentShape(.rect)
                 }
                 Button { move { tour.next() } } label: {
-                    Text(tour.isLast ? "Done" : "Next")
+                    Text(tour.isLast ? "Done" : stop.action == .addBill && tour.result == nil ? "Not now" : "Next")
+                        .fixedSize()
                         .foregroundStyle(.canvas)
                         .padding(.horizontal, 22)
                         .frame(minHeight: 44)
@@ -273,10 +394,18 @@ struct TourOverlay: View {
         VStack(alignment: .leading, spacing: 5) {
             Text("\(tour.index + 1) of \(tour.stops.count) · \(stop.tab.title)").font(.footnote).foregroundStyle(.inkSecondary).monospacedDigit()
             Text(stop.title).font(.title3.weight(.bold)).accessibilityAddTraits(.isHeader).accessibilityFocused($isTitleFocused)
-            Text(isEmpty ? stop.emptyText ?? stop.text : stop.text).font(.callout).foregroundStyle(.inkSecondary)
+            Text(text(stop, isEmpty: isEmpty)).font(.callout).foregroundStyle(.inkSecondary)
         }
         .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func text(_ stop: Tour.Stop, isEmpty: Bool) -> String {
+        switch (stop.action, tour.result) {
+        case (.openStream, let name?): "That's \(name), split into what's in it. Try the others too, or tap Next to see the list."
+        case (.addBill, let name?): "\(name) is in, and Budgy is holding the money for it. Add another, or tap Next."
+        default: isEmpty ? stop.emptyText ?? stop.text : stop.text
+        }
     }
 
     private func move(_ change: () -> Void) {

@@ -27,6 +27,8 @@ struct StreamTabBar: View {
                 TabButton(tab: tab, isSelected: selection == tab, badge: tab == .sort ? unsortedCount : 0) {
                     if selection == tab { onReselect(tab) } else { selection = tab }
                 }
+                .tourSpot(.tab)
+                .environment(\.tourTab, tab)
             }
         }
         .padding(.top, 7)

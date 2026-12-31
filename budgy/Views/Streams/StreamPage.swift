@@ -40,7 +40,7 @@ struct StreamPage<Top: View, Stage: View, ListHeader: View, Content: View>: View
                     .tourSpot(.list)
                     if !pins, !facts.isEmpty { FactStrip(facts: facts).tourSpot(.facts) }
                 }
-                .id(Tour.Part.page)
+                .tourContent()
             }
             .followsTour()
             .refreshable { await sync.sync(context: context) }

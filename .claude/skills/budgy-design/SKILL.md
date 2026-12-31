@@ -68,7 +68,8 @@ Platform: iOS 27.2+, SwiftUI. Check every screen in light **and** dark.
   the edges to move money between neighbors. Accounts, everything you have pouring into one bar, then
   into yours and owed.
 - **Walkthrough:** stops live in `Tour.stops` (`Views/Tour.swift`). Mark anything new it should light with `.tourSpot(_:)`,
-  and give a stop `emptyText` when its page can be empty.
+  and give a stop `emptyText` when its page can be empty. The light goes to where a thing *will* be after scrolling, so
+  it moves once. A stop on another page lights that page's tab first. `action` makes a stop hands-on: taps reach what's lit.
 - **Flows (setup, payday):** one `StreamStage` for the whole flow, never a new field per step. Keep a
   stream's id when it means the same thing on the next step, so it bends instead of draining. White
   button on a stream, ink button on the page. Changing the logo means changing `BudgyMark` and both
@@ -176,7 +177,8 @@ card dismissed by its own button), call `Haptics.success()` in the action instea
 | Money moved, goal funded, bill matched, payday finished | success |
 | Swipe crosses a commit line, include/exclude, picking from a set | selection |
 | Card committed after a swipe | impact medium · Undo: impact light |
-| Every tap, scroll, keystroke | nothing |
+| Each step of the walkthrough | rigid impact, 0.8 |
+| Every other tap, scroll, keystroke | nothing |
 
 ## 9. Copy
 

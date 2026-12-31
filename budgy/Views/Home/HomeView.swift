@@ -119,6 +119,7 @@ private struct TodayPage: View {
     @Environment(\.modelContext) private var context
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("streamColumns") private var columns = false
+    @Environment(Tour.self) private var tour
 
     var today: TodayData
     private var engine: FinanceEngine { today.engine }
@@ -151,18 +152,32 @@ private struct TodayPage: View {
         } content: {
             list(streams)
         }
+        .onChange(of: selection) { _, branch in tour.didTry(.openStream, branch.title) }
+        .onChange(of: isAddingInTour, initial: true) { _, isAdding in
+            if isAdding { show(.bills) }
+        }
+        // Bills Budgy finds by itself can land at any moment, and those wait to be checked.
+        .onChange(of: engine.recurring.filter { $0.isActive && !$0.needsReview }.map(\.id)) { old, new in
+            if let id = new.first(where: { !old.contains($0) }), let item = engine.recurring.first(where: { $0.id == id }) { tour.didTry(.addBill, item.name) }
+        }
         .sheet(item: $newBill) { RecurringEditor(item: nil, defaultKind: .bill, suggestedName: $0.name) }
         .sheet(isPresented: $showNewGroup) { CategoryEditor(category: nil) }
     }
 
     private func tap(_ id: Ribbon.ID, streams: TodayStreams) {
         if let branch = TodayStreams.Branch(rawValue: id) {
-            guard branch != selection else { return }
-            page = 0
-            withAnimation(Motion.animation(Motion.standard, reduceMotion: reduceMotion)) { selection = branch }
+            show(branch)
         } else if id.hasSuffix("/\(TodayStreams.moreID)") {
             page += 1
         }
+    }
+
+    private var isAddingInTour: Bool { tour.stop?.action == .addBill }
+
+    private func show(_ branch: TodayStreams.Branch) {
+        guard branch != selection else { return }
+        page = 0
+        withAnimation(Motion.animation(Motion.standard, reduceMotion: reduceMotion)) { selection = branch }
     }
 
     // MARK: List
@@ -170,7 +185,8 @@ private struct TodayPage: View {
     @ViewBuilder private func list(_ streams: TodayStreams) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             StreamList(rows: rows(streams), columns: columns)
-            ListFooter(streams: streams, addBill: { newBill = NewBill(name: $0) }, addGroup: { showNewGroup = true })
+            ListFooter(streams: streams, isInTour: isAddingInTour, addBill: { newBill = NewBill(name: $0) }, addGroup: { showNewGroup = true })
+                .tourSpot(.add)
         }
         .padding(.horizontal, 8)
         .id(streams.selection)
@@ -500,17 +516,21 @@ private struct AttentionSheet: View {
 /// How to add to the open stream, and what to do when it's empty.
 private struct ListFooter: View {
     var streams: TodayStreams
+    /// The walkthrough is asking for a bill: offer the common ones, and nothing that leaves the page.
+    var isInTour: Bool
     var addBill: (String) -> Void
     var addGroup: () -> Void
 
     var body: some View {
         switch streams.selection {
         case .bills:
-            if streams.plan.bills.isEmpty {
+            if streams.plan.bills.isEmpty || isInTour {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text("Add the bills you pay each month and Budgy sets the money aside before you can spend it.")
-                        .font(.subheadline)
-                        .foregroundStyle(.inkSecondary)
+                    if !isInTour {
+                        Text("Add the bills you pay each month and Budgy sets the money aside before you can spend it.")
+                            .font(.subheadline)
+                            .foregroundStyle(.inkSecondary)
+                    }
                     ScrollView(.horizontal) {
                         HStack(spacing: 8) {
                             ForEach(["Rent", "Phone", "Electric", "Internet", "Insurance"], id: \.self) { name in
@@ -527,9 +547,11 @@ private struct ListFooter: View {
             HStack {
                 AddRowButton("Add a bill") { addBill("") }
                 Spacer()
-                NavigationLink("Manage all") { BillsPage() }
-                    .font(.subheadline.weight(.semibold))
-                    .frame(minHeight: 44)
+                if !isInTour {
+                    NavigationLink("Manage all") { BillsPage() }
+                        .font(.subheadline.weight(.semibold))
+                        .frame(minHeight: 44)
+                }
             }
         case .spending:
             if streams.plan.spending.isEmpty { ListNote("Purchases land here as your bank sends them.") }

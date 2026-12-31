@@ -41,11 +41,7 @@ struct RecurringEditor: View {
                 Group {
                     Section {
                         TextField("Name", text: $name).font(.title3)
-                        LabeledContent("Amount") {
-                            TextField("Amount", value: $amount, format: .currency(code: "USD"))
-                                .keyboardType(.decimalPad)
-                                .multilineTextAlignment(.trailing)
-                        }
+                        LabeledContent("Amount") { CurrencyField("Amount", value: $amount) }
                         Picker("Type", selection: $kind) {
                             ForEach(RecurringKind.allCases) { Label($0.displayName, systemImage: $0.systemImage).tag($0) }
                         }

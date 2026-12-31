@@ -199,6 +199,50 @@ struct TourTests {
         #expect(!tour.isActive)
     }
 
+    @Test("A new page is announced before anything on it is pointed at")
+    func changingPages() throws {
+        let tour = Tour()
+        tour.start(hasCard: false)
+        let budget = try #require(tour.stops.firstIndex { $0.tab == .budget })
+        for _ in 1..<budget { tour.next() }
+        #expect(tour.opening == nil)
+        tour.next()
+        #expect(tour.opening == .budget)
+        let clicks = tour.clicks
+        tour.arrive()
+        #expect(tour.opening == nil && tour.clicks == clicks + 1)
+        tour.back()
+        #expect(tour.opening == .home)
+    }
+
+    @Test("What's lit is where the page will be, wherever it's scrolled now")
+    func scrolling() throws {
+        let tour = Tour(), page = NSObject(), id = ObjectIdentifier(page)
+        tour.report(CGRect(x: 0, y: 150, width: 400, height: 500), at: .init(tab: .home, part: .viewport), from: id)
+        tour.report(CGRect(x: 0, y: 0, width: 400, height: 1200), at: .init(tab: .home, part: .content), from: id, scrolls: true)
+        tour.report(CGRect(x: 0, y: 300, width: 400, height: 900), at: .init(tab: .home, part: .list), from: id, scrolls: true)
+        tour.start(hasCard: false)
+        let index = try #require(tour.stops.firstIndex { $0.parts.first == .list })
+        for _ in 0..<index { tour.next() }
+        #expect(tour.offset(in: .home) == 300 && tour.offset(in: .budget) == nil)
+        #expect(tour.target(of: tour.stops[index])?.frame == CGRect(x: 0, y: 150, width: 400, height: 488))
+    }
+
+    @Test("Trying something counts only on the stop that asks for it")
+    func trying() throws {
+        let tour = Tour()
+        tour.start(hasCard: false)
+        tour.didTry(.openStream, "Bills")
+        #expect(tour.result == nil)
+        tour.next()
+        tour.didTry(.addBill, "Rent")
+        #expect(tour.result == nil)
+        tour.didTry(.openStream, "Bills")
+        #expect(tour.result == "Bills")
+        tour.next()
+        #expect(tour.result == nil)
+    }
+
     @Test("Lights the first part that's on the page, and a closed page can't clear the one under it")
     func targets() throws {
         let tour = Tour(), root = NSObject(), pushed = NSObject()

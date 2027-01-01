@@ -88,7 +88,8 @@ Platform: iOS 27.2+, SwiftUI. Check every screen in light **and** dark.
   so the rest keeps up. Show the result live in the list, save once on release, and put everything back
   if the system cancels the touch. Every drag also needs buttons that do the same thing.
 - **Doesn't fit:** when the plan is over income, the income bar stops short and a dashed clay outline
-  marks the gap. An overspent group gets a clay edge on its stream and a clay bar in the list.
+  marks the gap. An overspent group is never marked on its stream (the user found
+  that useless). The list says it: "$333 over", and its bar keeps the group's color up to the budget and turns clay past it (`overBy`).
 - **Empty:** a zero stream is a quiet `.hairline` ribbon with no moving lines. With no splits the field
   gets shorter. Say what to do next in the list below.
 - Streams pause off screen. Read `isPaused` in `body`, never inside a `GeometryReader`, and give the
@@ -109,6 +110,9 @@ landscape the whole page scrolls. Lists use `StreamList`; the columns choice is 
 icon, name and amount over its bar. Names are the same size in one column and two (the user asked): a long one
 wraps between words, it never shrinks to fit. From `.xxLarge` text up, lists keep to one column (`fitsColumns`). Both pages list them biggest first
 (`StreamPlan.spendingBySize`), so they never rearrange between pages.
+
+**Credit on Today** (`TodayCredit`): one tile with the total and the score, then each card by name, fullest first, with a mark at 30%.
+More than four cards show three and a line about the rest. A card with no limit is always named, never silently left out of the total.
 
 **Today → Budget** (`BudgetFlow`, `FlowWater`): the first time each time the app is opened, Spending pours
 into Budget's river over 1.6 seconds. It builds speed, then holds it, and never runs backward. Every other switch is instant. It's one body of water that leaves

@@ -45,7 +45,7 @@ struct StreamRow: Identifiable {
     var isOver = false
     var check: Check?
     var destination: Destination?
-    /// How far past its budget, for where that's the number to show.
+    /// How far past its budget. Two columns show this instead of the amount, and the bar marks where the budget ran out.
     var overBy: Double?
 }
 
@@ -224,7 +224,7 @@ struct StreamRowView: View {
         .padding(.vertical, isCompact ? 6.5 : 9)
         .contentShape(.rect)
         .accessibilityElement(children: .combine)
-        .accessibilityValue(isCompact ? row.detail : "")
+        .accessibilityValue(!isCompact ? "" : row.overBy == nil ? row.detail : row.value >= 1 ? "\(row.value.currencyWhole) spent" : "")
     }
 
     private var name: some View {
@@ -266,8 +266,9 @@ struct StreamRowView: View {
     /// The same size in one column or two.
     private var value: some View {
         // In two columns there's no note beside it, so a group that's over says by how much here.
-        let over = isCompact ? row.overBy : nil, goal = over ?? row.value, hasTurned = (moment?.count ?? 1) > 0.5
-        let amount = moment.map { $0.from.value + (goal - $0.from.value) * $0.count } ?? goal
+        let over = isCompact ? row.overBy : nil, was = isCompact ? moment?.from.overBy : nil, goal = over ?? row.value
+        let hasTurned = was != nil || (moment?.count ?? 1) > 0.5
+        let amount = moment.map { (was ?? $0.from.value) + (goal - (was ?? $0.from.value)) * $0.count } ?? goal
         let word = Text(" over").font(.caption.weight(.semibold))
         return Text(over != nil && hasTurned ? "\(Text(amount.currencyWhole))\(word)" : "\(moment == nil ? row.valueText ?? amount.currencyWhole : amount.currencyWhole)")
             .font(.subheadline.weight(.bold))
@@ -294,15 +295,30 @@ struct StreamRowView: View {
             .minimumScaleFactor(0.8)
     }
 
+    /// How much of the bar is past the budget, never too little to see. `fraction` is what was spent over what was planned.
+    static func past(_ fraction: Double, width: Double) -> Double {
+        fraction > 1 && width > 0 ? min(max(width * (1 - 1 / fraction), 5), width - 5) : 0
+    }
+
     private var bar: some View {
         Capsule()
             .fill(Color.hairline)
             .frame(height: 4)
             .overlay {
                 GeometryReader { proxy in
-                    Capsule()
-                        .fill(row.isOver ? Color.negative : row.color)
-                        .frame(width: proxy.size.width * min(max(moment.map { $0.from.fraction + (row.fraction - $0.from.fraction) * $0.count } ?? row.fraction, 0), 1))
+                    let width = proxy.size.width, past = row.overBy != nil ? Self.past(row.fraction, width: width) : 0
+                    if past > 0 {
+                        // Its budget in its own color, then what went past it.
+                        HStack(spacing: 2) {
+                            row.color
+                            Color.negative.frame(width: past)
+                        }
+                        .clipShape(.capsule)
+                    } else {
+                        Capsule()
+                            .fill(row.isOver ? Color.negative : row.color)
+                            .frame(width: width * min(max(moment.map { $0.from.fraction + (row.fraction - $0.from.fraction) * $0.count } ?? row.fraction, 0), 1))
+                    }
                 }
             }
             .accessibilityHidden(true)

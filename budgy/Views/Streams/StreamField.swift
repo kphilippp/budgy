@@ -507,13 +507,6 @@ final class StreamSimulation {
         }
         context.fill(shape, with: .color(color))
 
-        if stream.target.overFraction > 0 {
-            // The part past the plan gets its own capped edge.
-            let width = stream.w1 * min(stream.target.overFraction, 1)
-            let band = CGRect(x: stream.x1 + stream.w1 - width, y: stream.y1 + stream.tail - 5, width: width, height: 5)
-            context.fill(Path(band.insetBy(dx: 0, dy: -1.5)), with: .color(.canvas))
-            context.fill(Path(band), with: .color(.negative))
-        }
         guard stream.target.flows else { return }
         context.clip(to: shape)
         drawLines(stream, in: context)
@@ -540,14 +533,6 @@ final class StreamSimulation {
         }
         var context = base
         context.clip(to: shape)
-        if stream.target.overFraction > 0 {
-            var band = context
-            band.opacity = labelOpacity(stream)
-            let width = stream.w1 * min(stream.target.overFraction, 1)
-            let edge = CGRect(x: stream.x1 + stream.w1 - width, y: stream.y1 + stream.tail - 5, width: width, height: 5)
-            band.fill(Path(edge.insetBy(dx: 0, dy: -1.5)), with: .color(.canvas))
-            band.fill(Path(edge), with: .color(.negative))
-        }
         context.opacity = lines
         drawLines(stream, in: context)
     }
@@ -739,8 +724,6 @@ final class StreamSimulation {
         guard ribbon.flows, !ribbon.labelsBelow, ribbon.fill >= 1, words.width > 0 else { return }
         var context = base
         context.clip(to: ribbon.opensInPlace ? outline(banks(stream)) : outline(trimmed(stream)))
-        // Leaves the edge that says it's over.
-        if ribbon.overFraction > 0 { context.clip(to: Path(CGRect(x: -20, y: 0, width: 10_000, height: ribbon.bottom - 7))) }
         let reach = CGSize(width: words.width / 2 + 26, height: words.height / 2 + 20), color = Self.color(stream.color)
         context.translateBy(x: center.x, y: center.y)
         context.scaleBy(x: reach.width / 100, y: reach.height / 100)

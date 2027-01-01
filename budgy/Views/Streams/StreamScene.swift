@@ -27,8 +27,6 @@ struct Ribbon: Identifiable, Equatable {
     var flows = true
     /// Labels are `onStream` unless the stream is pale.
     var isPale = false
-    /// The part of this stream that ran past its plan, 0 to 1.
-    var overFraction = 0.0
     var accessibilityLabel = ""
     var isSelected = false
 

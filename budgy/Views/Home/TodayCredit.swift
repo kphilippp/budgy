@@ -1,32 +1,66 @@
 import SwiftData
 import SwiftUI
 
-/// How much of each card is used, and your score, side by side under the groups. Both open Credit.
+/// How much of each card is used, by name, with the score beside the total. Tap either for the Credit page.
 struct TodayCredit: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     var plans: [CardPlan]
     @Query(sort: \CreditScore.date) private var scores: [CreditScore]
     @State private var isOpen = false
     @State private var isAddingScore = false
+    @State private var editing: Account?
 
     var body: some View {
-        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
-        layout {
-            if !plans.isEmpty { Button { isOpen = true } label: { used } }
-            score.frame(maxWidth: plans.isEmpty || typeSize.isAccessibilitySize ? .infinity : 136)
+        let summary = CardSummary(plans: plans)
+        VStack(alignment: .leading, spacing: 0) {
+            let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
+            layout {
+                if !plans.isEmpty {
+                    Button { isOpen = true } label: { total }
+                    if !typeSize.isAccessibilitySize { Color.hairline.frame(width: 1, height: 46) }
+                }
+                score.frame(maxWidth: plans.isEmpty || typeSize.isAccessibilitySize ? .infinity : 128)
+            }
+            if !summary.shown.isEmpty {
+                Button { isOpen = true } label: {
+                    VStack(alignment: .leading, spacing: 9) {
+                        ForEach(summary.shown) { CardUse(name: summary.name(of: $0), used: $0.used) }
+                        if let rest = summary.restText { Text(rest).font(.footnote).foregroundStyle(.inkSecondary) }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.top, 4)
+                    .padding(.bottom, 12)
+                    .contentShape(.rect)
+                }
+            }
+            if let missing = summary.missingText {
+                Button { editing = summary.missing.first?.card } label: {
+                    HStack(spacing: 8) {
+                        Text(missing).foregroundStyle(.inkSecondary).lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                        Text("Add").fontWeight(.bold)
+                        Spacer(minLength: 0)
+                    }
+                    .font(.footnote)
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 44)
+                    .contentShape(.rect)
+                }
+                .padding(.top, summary.shown.isEmpty ? 0 : -10)
+            }
         }
         .buttonStyle(.pressable)
+        .background(Color.surface, in: .rect(cornerRadius: 12))
         .padding(.horizontal, 4)
         .navigationDestination(isPresented: $isOpen) { CreditView() }
         .sheet(isPresented: $isAddingScore) { ScoreEditor() }
+        .sheet(item: $editing) { AccountEditor(account: $0) }
     }
 
-    @ViewBuilder private var used: some View {
-        let streams = CreditStreams(plans: plans, page: 0)
-        let total = streams.cards.reduce(0) { $0 + $1.used * $1.limit }, limits = streams.cards.reduce(0) { $0 + $1.limit }
-        NumberTileLabel(title: "Credit", value: streams.overall.map { "\(CardPlan.percent($0)) used" } ?? "Add a limit",
-                        detail: streams.overall == nil ? "to see how much you use" : "\(total.currencyWhole) of \(limits.currencyWhole)", size: .title3)
-            .overlay(alignment: .trailing) { CardLevels(used: streams.cards.map(\.used)).padding(.trailing, 14) }
+    private var total: some View {
+        let streams = CreditStreams(plans: plans)
+        let used = streams.cards.reduce(0) { $0 + $1.used * $1.limit }, limits = streams.cards.reduce(0) { $0 + $1.limit }
+        return NumberTileLabel(title: "Credit", value: streams.overall.map { "\(CardPlan.percent($0)) used" } ?? "Add a limit",
+                               detail: streams.overall == nil ? "to see how much you use" : "\(used.currencyWhole) of \(limits.currencyWhole)", size: .title3)
     }
 
     private var score: some View {
@@ -42,39 +76,82 @@ struct TodayCredit: View {
     }
 }
 
-/// Each card as a small glass, as full as it's used. Past the dashed line, 30%, it starts to hurt a score.
-private struct CardLevels: View {
-    /// 0 to 1, one for each card.
-    var used: [Double]
-    private let height = 48.0
+/// Which cards Today lists: the fullest first, and a line about any that don't fit or have no limit yet.
+struct CardSummary {
+    var shown: [CardPlan]
+    var rest: [CardPlan]
+    /// Left out of the total until Budgy knows their limit.
+    var missing: [CardPlan]
+    private var names: [String]
 
-    var body: some View {
-        // The fullest ones, when there are more than fit.
-        let shown = used.count > 5 ? Array(used.sorted(by: >).prefix(5)) : used
-        HStack(spacing: 5) {
-            ForEach(shown.indices, id: \.self) { index in
-                let color: Color = shown[index] >= 0.295 ? .streamBills : .streamSpending
-                color.opacity(0.2)
-                    .overlay(alignment: .bottom) { color.frame(height: height * min(max(shown[index], 0), 1)) }
-                    .clipShape(.rect(cornerRadius: 3))
-                    .frame(width: shown.count > 3 ? 13 : 18, height: height)
-            }
-        }
-        .overlay(alignment: .bottom) {
-            if !shown.isEmpty {
-                DashedLine().stroke(Color.ink, style: StrokeStyle(lineWidth: 1.4, dash: [3, 2.5]))
-                    .frame(height: 1).padding(.horizontal, -3).offset(y: -height * 0.3)
-            }
-        }
-        .accessibilityHidden(true)
+    init(plans: [CardPlan]) {
+        let known = plans.filter { $0.limit > 0 }.sorted { $0.used > $1.used }
+        // One more than three takes no more room than a line about it.
+        let count = known.count > 4 ? 3 : known.count
+        shown = Array(known.prefix(count))
+        rest = Array(known.dropFirst(count))
+        missing = plans.filter { $0.limit <= 0 }
+        names = plans.map(\.card.name)
     }
 
-    private struct DashedLine: Shape {
-        func path(in rect: CGRect) -> Path {
-            Path { path in
-                path.move(to: CGPoint(x: rect.minX, y: rect.midY))
-                path.addLine(to: CGPoint(x: rect.maxX, y: rect.midY))
+    /// Two cards with the same name are told apart by their last digits.
+    func name(of plan: CardPlan) -> String {
+        names.count { $0 == plan.card.name } > 1 && !plan.card.mask.isEmpty ? "••\(plan.card.mask) \(plan.card.name)" : plan.card.name
+    }
+
+    var restText: String? {
+        guard !rest.isEmpty else { return nil }
+        let high = rest.count { $0.used >= CardUse.high }
+        return "\(rest.count) more, " + (high == 0 ? "all under 30%" : high == rest.count ? "all over 30%" : "\(high) over 30%")
+    }
+
+    var missingText: String? {
+        guard let first = missing.first else { return nil }
+        return missing.count == 1 ? "\(name(of: first)) needs a limit" : "\(missing.count) cards need a limit"
+    }
+}
+
+/// One card's name, how full it is, and a mark at 30%, where it starts to hurt a score.
+private struct CardUse: View {
+    /// Shows as 30%.
+    static let high = 0.295
+
+    @Environment(\.dynamicTypeSize) private var typeSize
+    var name: String
+    /// 0 to 1.
+    var used: Double
+
+    var body: some View {
+        let isHigh = used >= Self.high
+        let percent = Text(CardPlan.percent(used)).fontWeight(.bold).monospacedDigit().foregroundStyle(isHigh ? Color.negative : .ink)
+        Group {
+            if typeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack { Text(name).fontWeight(.semibold); Spacer(minLength: 8); percent }
+                    bar(isHigh)
+                }
+            } else {
+                HStack(spacing: 10) {
+                    Text(name).fontWeight(.semibold).lineLimit(1).frame(width: 118, alignment: .leading)
+                    bar(isHigh)
+                    percent.frame(minWidth: 42, alignment: .trailing)
+                }
             }
         }
+        .font(.subheadline)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(name), \(CardPlan.percent(used)) used")
+    }
+
+    private func bar(_ isHigh: Bool) -> some View {
+        Color.hairline
+            .overlay {
+                GeometryReader { proxy in
+                    (isHigh ? Color.streamBills : .streamSpending).frame(width: proxy.size.width * min(max(used, 0), 1))
+                    Color.ink.frame(width: 1.5).offset(x: proxy.size.width * 0.3)
+                }
+            }
+            .frame(height: 10)
+            .clipShape(.rect(cornerRadius: 3))
     }
 }

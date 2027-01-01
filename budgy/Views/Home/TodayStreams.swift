@@ -25,7 +25,6 @@ struct TodayStreams {
         /// Nil when a few letters say it better.
         var symbol: String?
         var isPale = false
-        var overFraction = 0.0
     }
 
     static let moreID = "more"
@@ -80,8 +79,7 @@ struct TodayStreams {
             let sorted = streams.filter { amount($0) > 0.5 }.sorted { amount($0) > amount($1) }
             let (shown, rest) = StreamMath.page(sorted, limit: limit, page: page)
             var parts = shown.map {
-                Part(id: $0.id, name: $0.name, amount: amount($0), color: color($0), symbol: $0.systemImage,
-                     overFraction: $0.isOver && $0.planned > 0 ? ($0.actual - $0.planned) / $0.actual : 0)
+                Part(id: $0.id, name: $0.name, amount: amount($0), color: color($0), symbol: $0.systemImage)
             }
             if !rest.isEmpty {
                 parts.append(Part(id: Self.moreID, name: "+\(rest.count)", amount: rest.reduce(0) { $0 + amount($1) }, color: .streamMore))
@@ -158,7 +156,7 @@ struct TodayStreams {
                     color: part.color,
                     branch: Ribbon.Branch(parent: open.rawValue, start: shares[index].start, width: shares[index].width),
                     title: part.name.split(separator: " ").first.map(String.init) ?? part.name, value: part.amount.currencyWhole, labelY: 137,
-                    isPale: part.isPale, overFraction: part.overFraction,
+                    isPale: part.isPale,
                     accessibilityLabel: part.id == Self.moreID ? "\(part.name.dropFirst()) more, show the next ones" : "\(part.name), \(part.amount.currencyWhole)",
                     opensInPlace: true, symbol: part.symbol
                 ))

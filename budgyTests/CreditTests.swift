@@ -299,3 +299,47 @@ struct CreditScoreTests {
     @Test("Score ranges", arguments: [(850, "Exceptional"), (799, "Very good"), (739, "Good"), (669, "Fair"), (579, "Poor")])
     func bands(score: Int, band: String) { #expect(CreditHistory.band(score) == band) }
 }
+
+@Suite("Credit on Today")
+struct CardSummaryTests {
+    private func plan(_ name: String, used: Double, limit: Double = 1_000, mask: String = "") -> CardPlan {
+        let card = Account(name: name, kind: .creditCard, balance: used * limit)
+        card.creditLimit = limit
+        card.mask = mask
+        return CardPlan(card: card, owed: limit > 0 ? used * limit : 100)
+    }
+
+    @Test("Fullest first, and every card shows when there are four or fewer")
+    func order() {
+        let summary = CardSummary(plans: [plan("A", used: 0.1), plan("B", used: 0.7), plan("C", used: 0.4), plan("D", used: 0)])
+        #expect(summary.shown.map(\.card.name) == ["B", "C", "A", "D"])
+        #expect(summary.restText == nil && summary.missingText == nil)
+    }
+
+    @Test("More than four show three, and the rest are summed up honestly")
+    func many() {
+        let low = CardSummary(plans: [0.9, 0.5, 0.2, 0.1, 0.05].map { plan("Card \($0)", used: $0) })
+        #expect(low.shown.count == 3 && low.restText == "2 more, all under 30%")
+        #expect(CardSummary(plans: [0.9, 0.8, 0.7, 0.6, 0.05].map { plan("Card \($0)", used: $0) }).restText == "2 more, 1 over 30%")
+    }
+
+    @Test("A card with no limit is named, not dropped")
+    func missing() {
+        #expect(CardSummary(plans: [plan("A", used: 0.1), plan("Amazon", used: 0, limit: 0)]).missingText == "Amazon needs a limit")
+        #expect(CardSummary(plans: [plan("A", used: 0, limit: 0), plan("B", used: 0, limit: 0)]).missingText == "2 cards need a limit")
+    }
+
+    @Test("Cards with the same name are told apart")
+    func sameName() {
+        let summary = CardSummary(plans: [plan("Visa", used: 0.2, mask: "1111"), plan("Visa", used: 0.1, mask: "2222"), plan("Savor", used: 0, mask: "3333")])
+        #expect(summary.shown.map { summary.name(of: $0) } == ["••1111 Visa", "••2222 Visa", "Savor"])
+    }
+
+    @Test("The bar's red part is the share that's over, and never too small to see")
+    func overBar() {
+        #expect(StreamRowView.past(0.8, width: 200) == 0)
+        #expect(StreamRowView.past(2, width: 200) == 100)
+        #expect(StreamRowView.past(1.001, width: 200) == 5)
+        #expect(StreamRowView.past(900, width: 200) == 195)
+    }
+}

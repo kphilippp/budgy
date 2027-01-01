@@ -215,10 +215,11 @@ struct RootView: View {
         #endif
     }
 
-    /// The tab bar's choice. From Today to Budget, the spending stream runs from one page to the other.
+    /// The tab bar's choice. Between Today and Budget, the streams run from one page to the other.
     private var tab: Binding<AppTab> {
         Binding { navigation.selectedTab } set: { tab in
-            if navigation.selectedTab == .home, tab == .budget, !reduceMotion, !tour.isActive, opening.isDone { flow.begin() } else { flow.cancel() }
+            let plays = !reduceMotion && !tour.isActive && opening.isDone
+            if !plays || !flow.change(from: navigation.selectedTab, to: tab) { flow.cancel() }
             navigation.selectedTab = tab
         }
     }

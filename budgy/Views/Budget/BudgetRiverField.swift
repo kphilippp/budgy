@@ -299,6 +299,11 @@ final class BudgetRiverSimulation {
         if let drawn { draw(drawn.river, in: context, size: drawn.size, scale: drawn.scale, arriving: arriving) }
     }
 
+    /// The river just as it was last drawn.
+    func drawAgain(in context: GraphicsContext) {
+        if let drawn { draw(drawn.river, in: context, size: drawn.size, scale: drawn.scale) }
+    }
+
     /// `arriving` is how far it has got while Today's stream runs into it. Otherwise it fills by itself.
     func draw(_ river: BudgetRiver, in base: GraphicsContext, size: CGSize, scale stretch: Double, arriving: RiverArrival? = nil) {
         drawn = (river, size, stretch)

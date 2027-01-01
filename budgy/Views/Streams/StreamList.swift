@@ -148,7 +148,7 @@ struct RowsOrColumns: Layout {
     }
 }
 
-/// A row on its way from Today to Budget: what it said, and how far its words and amount have got.
+/// A row on its way between Today and Budget: what it said, and how far its words and amount have got.
 struct RowMoment {
     var from: StreamRow
     var swap: Double
@@ -249,11 +249,15 @@ struct StreamRowView: View {
     /// The same size in one column or two.
     private var value: some View {
         // In two columns there's no note beside it, so a group that's over says by how much here.
-        let over = isCompact && !row.isOverQuiet ? row.overBy : nil, goal = over ?? row.value, hasTurned = (moment?.count ?? 1) > 0.5
-        let isRed = hasTurned ? over != nil || row.hasRedAmount : moment?.from.hasRedAmount == true
-        let amount = moment.map { $0.from.value + (goal - $0.from.value) * $0.count } ?? goal
+        func over(_ row: StreamRow) -> Double? { isCompact && !row.isOverQuiet ? row.overBy : nil }
+        let count = moment?.count ?? 1, shown = count > 0.5 ? row : moment?.from ?? row, goal = over(row) ?? row.value
+        let isRed = over(shown) != nil || shown.hasRedAmount
+        let amount = moment.map { start in
+            let before = over(start.from) ?? start.from.value
+            return before + (goal - before) * count
+        } ?? goal
         let word = Text(" over").font(.caption.weight(.semibold))
-        return Text(over != nil && hasTurned ? "\(Text(amount.currencyWhole))\(word)" : "\(moment == nil ? row.valueText ?? amount.currencyWhole : amount.currencyWhole)")
+        return Text(over(shown) != nil ? "\(Text(amount.currencyWhole))\(word)" : "\(moment == nil ? row.valueText ?? amount.currencyWhole : amount.currencyWhole)")
             .font(.subheadline.weight(.bold))
             .foregroundStyle(isRed ? Color.negative : .ink)
             .monospacedDigit()
@@ -265,7 +269,8 @@ struct StreamRowView: View {
             .offset(y: moment.map { (1 - $0.swap) * 9 } ?? 0)
             .overlay(alignment: .trailing) {
                 if let moment {
-                    detail(moment.from).fixedSize().opacity(1 - StreamMath.smooth(moment.swap * 1.5)).offset(y: moment.swap * -9)
+                    // One column sets the note at its smallest, so the one leaving starts at that size too.
+                    detail(moment.from).fixedSize().scaleEffect(isTile || typeSize.isAccessibilitySize ? 1 : 0.8, anchor: .trailing).opacity(1 - StreamMath.smooth(moment.swap * 1.5)).offset(y: moment.swap * -9)
                 }
             }
     }

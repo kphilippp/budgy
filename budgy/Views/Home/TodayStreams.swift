@@ -67,7 +67,7 @@ struct TodayStreams {
     /// Always the same: a stream that opens grows sideways and splits where it is.
     static let height = 160.0
     /// Where the big streams have finished bending. The open one stops here, and its splits carry on.
-    private static let landing = 82.0
+    static let landing = 82.0
     private static let bar = 28.0, splitLanding = 116.0
     /// How wide the others are while one is open: room for their amount and name, or only a name when there are four.
     private var slim: Double { branches.count > 3 ? 42 : 58 }

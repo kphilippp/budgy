@@ -127,3 +127,35 @@ struct BudgetFlowTests {
         #expect(plan.committed == plan.billsTotal + plan.savingTotal + 350 + plan.pastBudgets)
     }
 }
+
+@Suite("Quick change between Today and Budget")
+struct FlowWashTests {
+    private let moments = stride(from: 0.0, through: 1, by: 0.02).map { $0 }
+    private let lanes = [(0.0, 58.0), (62, 40), (107, 40), (151, 40), (196, 40), (284, 58)].map { StreamMath.Span(start: $0.0, width: $0.1) }
+
+    @Test("The river starts out of sight, only moves forward, and ends with every color and word there")
+    func river() throws {
+        let runs = moments.map { FlowWash(progress: $0).river(from: 24, to: 366, groupCount: 7) }
+        let first = try #require(runs.first), last = try #require(runs.last)
+        #expect(first.groups.allSatisfy { $0 < 24 } && first.ahead < 24)
+        for (now, next) in zip(runs, runs.dropFirst()) {
+            #expect(next.ahead >= now.ahead && zip(now.groups, next.groups).allSatisfy { $0 <= $1 })
+        }
+        #expect(last.settled > 366)
+        for front in last.groups + [last.ahead] { #expect(RiverArrival.nose(at: 366, front: front) > 0.999) }
+    }
+
+    @Test("Today pours from nothing to its full height without ever pulling back up")
+    func fall() throws {
+        let edges = moments.map { FlowWash(progress: $0).fall(over: lanes, width: 342, height: 160, landing: 81) }
+        #expect(try #require(edges.first).allSatisfy { $0.y <= 0 })
+        #expect(try #require(edges.last).allSatisfy { $0.y >= 160 })
+        for (now, next) in zip(edges, edges.dropFirst()) { #expect(zip(now, next).allSatisfy { $0.y <= $1.y + 0.01 }) }
+    }
+
+    @Test("It works with no streams at all, and one group")
+    func empty() {
+        #expect(!FlowWash(progress: 1).fall(over: [], width: 342, height: 160, landing: 81).isEmpty)
+        #expect(FlowWash(progress: 1).river(from: 0, to: 300, groupCount: 1).settled > 300)
+    }
+}

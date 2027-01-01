@@ -116,7 +116,7 @@ ends in an ellipsis, and never wraps or shrinks. From `.xxLarge` text up, lists 
 More than four cards show three and a line about the rest. A card with no limit is always named, never silently left out of the total.
 
 **Today → Budget** (`BudgetFlow`, `FlowWater`): the first time each time the app is opened, Spending pours
-into Budget's river over 1.6 seconds. It builds speed, then holds it, and never runs backward. Every other switch is instant. It's one body of water that leaves
+into Budget's river over 1.6 seconds. It builds speed, then holds it, and never runs backward. Every later switch between the two, either way, is a 0.6 second wash (`FlowWash`): the new page's streams run in and take the old picture with them, and tapping back partway turns it around. Other tabs switch at once, and so do these two with Reduce Motion on. The pour is one body of water that leaves
 gently, its lines drift at one speed, and it runs straight into each week's known width. Keep moves long
 and overlapping; never fade something in where it could flow in. Splits are one solid color from the
 line where they leave their parent, never a blend.
@@ -153,7 +153,7 @@ mid-motion. Every move and added amount has Undo. At accessibility text sizes th
 - **Liquid Glass mode** (Settings > Liquid Glass, `Glass.swift`, `-liquidGlass YES`) is a second look for the whole app. Never write
   `.background(Color.surface, in:)`, `.buttonStyle(.glass)` or `.glassEffect` in a page: use `.panel()`, `.glassPanel()` for lists, `.floatingGlass()`
   for bars over scrolling content, and `.buttonStyle(.action)` / `.actionProminent`, which draw both looks. Pages keep the same scroll view in both.
-  The Today to Budget pour is skipped in it. Check both looks.
+  The pour and the wash between Today and Budget are skipped in it. Check both looks.
 
 ## 4. Type
 

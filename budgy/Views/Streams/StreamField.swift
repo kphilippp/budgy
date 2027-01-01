@@ -379,6 +379,12 @@ final class StreamSimulation {
         for stream in splits { drawLabel(stream, in: context) }
     }
 
+    /// Where the streams end up side by side, from the left: the ones that split count as their splits.
+    var lanes: [StreamMath.Span] {
+        let shown = drawOrder.compactMap { streams[$0] }.filter { $0.drainsFrom == nil }, parents = Set(shown.compactMap(\.target.branch?.parent))
+        return shown.filter { !parents.contains($0.target.id) }.map { .init(start: $0.x1, width: $0.w1) }.sorted { $0.start < $1.start }
+    }
+
     func drawName(of id: String, in context: GraphicsContext) {
         if let stream = streams[id] { drawLabel(stream, in: context) }
     }

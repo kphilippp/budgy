@@ -101,10 +101,8 @@ struct BudgetFlowTests {
         #expect(colors.allSatisfy { zip($0, $0.dropFirst()).allSatisfy { $0 >= $1 } }, "Each color stays behind the one above it")
     }
 
-    @Test("In two columns long names wrap between words, and neither column is squeezed")
+    @Test("In two columns the longer names get more room, and neither column is squeezed")
     func columns() {
-        #expect(StreamRowView.lines("Gas & Transportation") == ["Gas &", "Transportation"])
-        #expect(StreamRowView.lines("Entertainment") == ["Entertainment"])
         #expect(RowsOrColumns.share([100, 200], room: 340) == 0.42)
         #expect(RowsOrColumns.share([217, 180], room: 340) == 0.48)
         #expect(abs(RowsOrColumns.share([168, 215], room: 340) - 168 / 340) < 0.001)

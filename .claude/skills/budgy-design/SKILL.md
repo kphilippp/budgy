@@ -109,7 +109,7 @@ streams, the list heading and the list**. The user asked for this; never pin the
 landscape the whole page scrolls. Lists use `StreamList`; the columns choice is shared by every page
 (`@AppStorage("streamColumns")`). Groups on Today and Budget have their own choice (`SettingsKeys.groupColumns`, two columns at first):
 icon, name and amount over its bar. Names are the same size in one column and two (the user asked): a long one
-wraps between words, it never shrinks to fit. From `.xxLarge` text up, lists keep to one column (`fitsColumns`). Both pages list them biggest first
+ends in an ellipsis, and never wraps or shrinks. From `.xxLarge` text up, lists keep to one column (`fitsColumns`). Both pages list them biggest first
 (`StreamPlan.spendingBySize`), so they never rearrange between pages.
 
 **Credit on Today** (`TodayCredit`): one tile with the total and the score, then each card by name, fullest first, with a mark at 30%.

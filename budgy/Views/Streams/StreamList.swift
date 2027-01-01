@@ -127,7 +127,7 @@ struct RowsOrColumns: Layout {
         return (frames, rowY + (tileY + tallest - rowY) * progress)
     }
 
-    /// How much of the room the first column gets. When the longest names can't all have one line, they wrap,
+    /// How much of the room the first column gets. When the longest names can't all fit, they're cut short,
     /// and the columns stay close to even so neither is squeezed.
     static func share(_ needs: [Double], room: Double) -> Double {
         guard needs.count == 2, needs[0] + needs[1] > 0, room > 0 else { return 0.5 }
@@ -195,8 +195,6 @@ struct StreamRowView: View {
                     Spacer(minLength: 0)
                     value.layoutPriority(1)
                 }
-                // Keeps the bars of a pair level when only one name takes two lines.
-                .frame(maxHeight: .infinity, alignment: .top)
             } else if isTile || typeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: 1) {
                     name
@@ -239,31 +237,13 @@ struct StreamRowView: View {
                     .frame(width: typeSize.isAccessibilitySize ? 36 : 20)
                     .accessibilityHidden(true)
             }
-            Group {
-                if isCompact {
-                    // Every name is the same size. One too long for its column takes a second line, never breaking a word.
-                    ViewThatFits(in: .horizontal) {
-                        Text(row.name).lineLimit(1)
-                        VStack(alignment: .leading, spacing: 0) {
-                            ForEach(Self.lines(row.name), id: \.self) { Text($0).lineLimit(1).minimumScaleFactor(0.8) }
-                        }
-                    }
-                } else {
-                    Text(row.name)
-                        .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
-                        .minimumScaleFactor(isTile ? 0.85 : 1)
-                }
-            }
-            .font(.subheadline.weight(.semibold))
+            // In two columns a long name is cut short rather than taking a second line or shrinking.
+            Text(row.name)
+                .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
+                .truncationMode(.tail)
+                .minimumScaleFactor(isTile && !isCompact ? 0.85 : 1)
+                .font(.subheadline.weight(.semibold))
         }
-    }
-
-    /// Two lines as even as the words allow.
-    static func lines(_ name: String) -> [String] {
-        let words = name.split(separator: " ").map(String.init)
-        guard words.count > 1 else { return [name] }
-        let options = (1..<words.count).map { [words[..<$0].joined(separator: " "), words[$0...].joined(separator: " ")] }
-        return options.min { $0.map(\.count).max() ?? 0 < $1.map(\.count).max() ?? 0 } ?? [name]
     }
 
     /// The same size in one column or two.

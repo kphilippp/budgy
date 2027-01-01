@@ -165,6 +165,22 @@ enum SetupStreams {
         return scene
     }
 
+    /// What comes out of checking before the rest is safe to spend. No amounts: the real number is the last step's.
+    static func safe(_ space: StageSpace) -> StreamScene {
+        let y = space.top + bar, bend = max(min(space.floor - 40, y + 230), y + 50)
+        let parts = [(bills, "Bills and cards", 1.0, Color.streamBills), (spending, "Safe to spend", 1.3, .streamSpending), (saving, "Savings", 0.8, .streamSaving)]
+        let tops = StreamMath.proportional(parts.map(\.2), start: space.left, width: space.inner)
+        let ends = StreamMath.proportional(parts.map(\.2), start: space.left, width: space.inner, gap: 8)
+        return StreamScene(
+            source: StreamSource(x: space.left, width: space.inner, y: space.top, height: bar, title: "In checking"),
+            ribbons: parts.enumerated().map { index, part in
+                Ribbon(id: part.0, x0: tops[index].start, w0: tops[index].width, y0: y, x1: ends[index].start, w1: ends[index].width, y1: bend, tail: max(space.floor - bend, 40),
+                       color: part.3, title: part.1, labelY: bend + 8)
+            },
+            height: space.bottom
+        )
+    }
+
     /// Checking, with what's owed on cards already out of it.
     static func card(cash: Double, owed: Double, _ space: StageSpace) -> StreamScene {
         let held = min(max(owed, 0), max(cash, 0)), y = space.top + bar

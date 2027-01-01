@@ -260,7 +260,7 @@ struct MoneyText: View {
 /// The page: plain white, or deep green-black in dark mode. The streams are the only decoration.
 struct BudgyBackground: View {
     var body: some View {
-        Color.canvas
+        Group { if Color.isGlass { GlassWash() } else { Color.canvas } }
             .ignoresSafeArea()
             .allowsHitTesting(false)
             .accessibilityHidden(true)
@@ -270,19 +270,20 @@ struct BudgyBackground: View {
 extension View {
     /// Puts a scrolling screen on the canvas.
     func budgyCanvas(mist: Bool = true) -> some View {
-        background { BudgyBackground() }
+        modifier(TabBarRoom()).background { BudgyBackground() }
     }
 
     /// Restyles a `List` or `Form` onto the canvas. Wrap its sections in a `Group` with
     /// `.budgyRows()` so rows sit on panels instead of system gray.
     func budgyList(mist: Bool = false) -> some View {
         scrollContentBackground(.hidden)
+            .modifier(TabBarRoom())
             .background { BudgyBackground() }
     }
 
     /// Row styling for `List`/`Form` content: panel-colored rows with hairline separators.
     func budgyRows() -> some View {
-        listRowBackground(Color.surface)
+        listRowBackground(Color.surface.opacity(Color.isGlass ? 0.55 : 1))
             .listRowSeparatorTint(Color.hairline)
     }
 

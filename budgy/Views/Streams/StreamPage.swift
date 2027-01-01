@@ -31,7 +31,7 @@ struct StreamPage<Top: View, Stage: View, ListHeader: View, Content: View>: View
         // Not enough room to pin anything: the whole page scrolls.
         let pins = !typeSize.isAccessibilitySize && verticalSize != .compact
         VStack(spacing: 0) {
-            if pins { VStack(spacing: 0) { top }.fixedSize(horizontal: false, vertical: true) }
+            if pins, !Color.isGlass { pinnedTop }
             ScrollView {
                 VStack(spacing: 0) {
                     if !pins { top }
@@ -47,12 +47,15 @@ struct StreamPage<Top: View, Stage: View, ListHeader: View, Content: View>: View
             }
             .followsTour()
             .refreshable { await sync.sync(context: context) }
+            .floatingBars(hidesEdges: pins) { if pins { pinnedTop.padding(.bottom, 6) } } bottom: { if pins, !facts.isEmpty { FactStrip(facts: facts).tourSpot(.facts) } }
             // Painted over rather than masked, so moving streams never have to be drawn twice.
-            .overlay(alignment: .top) { fade(from: .top, to: .bottom, height: 10) }
-            .overlay(alignment: .bottom) { if pins, !facts.isEmpty { fade(from: .bottom, to: .top, height: 28) } }
-            if pins, !facts.isEmpty { FactStrip(facts: facts).tourSpot(.facts) }
+            .overlay(alignment: .top) { if !Color.isGlass { fade(from: .top, to: .bottom, height: 10) } }
+            .overlay(alignment: .bottom) { if pins, !facts.isEmpty, !Color.isGlass { fade(from: .bottom, to: .top, height: 28) } }
+            if pins, !facts.isEmpty, !Color.isGlass { FactStrip(facts: facts).tourSpot(.facts) }
         }
     }
+
+    private var pinnedTop: some View { VStack(spacing: 0) { top }.fixedSize(horizontal: false, vertical: true) }
 
     private func fade(from start: UnitPoint, to end: UnitPoint, height: Double) -> some View {
         LinearGradient(colors: [.canvas, .canvas.opacity(0)], startPoint: start, endPoint: end)
@@ -205,7 +208,7 @@ struct NumberTileLabel: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .background(Color.surface, in: .rect(cornerRadius: 12))
+        .panel(cornerRadius: 12)
         .contentShape(.rect)
         .accessibilityElement(children: .combine)
     }
@@ -314,7 +317,7 @@ struct LinkRow<Destination: View>: View {
                 Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.inkTertiary)
             }
             .padding(14)
-            .background(Color.surface, in: .rect(cornerRadius: 12))
+            .panel(cornerRadius: 12)
             .contentShape(.rect)
         }
         .buttonStyle(.pressable)
@@ -349,8 +352,16 @@ struct FactStrip: View {
                 .accessibilityElement(children: .combine)
             }
         }
-        .padding(.horizontal, 24)
+        .padding(.horizontal, Color.isGlass ? 18 : 24)
         .padding(.vertical, 9)
-        .overlay(alignment: .top) { Divider().overlay(Color.hairline).padding(.horizontal, 24) }
+        .overlay(alignment: .top) { if !Color.isGlass { Divider().overlay(Color.hairline).padding(.horizontal, 24) } }
+        .modifier(FloatingStrip())
+    }
+}
+
+/// In Liquid Glass the facts are a strip of glass over the page.
+private struct FloatingStrip: ViewModifier {
+    func body(content: Content) -> some View {
+        if Color.isGlass { content.floatingGlass(in: .rect(cornerRadius: 24, style: .continuous)).padding(.horizontal, 12).padding(.bottom, 8) } else { content }
     }
 }

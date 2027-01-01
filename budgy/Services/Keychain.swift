@@ -43,6 +43,7 @@ enum SettingsKeys {
     /// Whether Today and Budget show groups in two columns.
     static let groupColumns = "groupColumns"
     static let theme = "colorTheme"
+    static let liquidGlass = "liquidGlass"
     static let rothLimit = "rothAnnualLimit"
     static let onboarded = "hasCompletedOnboarding"
     /// The last card payment whose note was closed on Today.

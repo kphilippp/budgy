@@ -8,11 +8,14 @@ final class StyleStore {
 
     private(set) var theme: ColorTheme
     private(set) var palette: ThemePalette
+    /// Liquid Glass mode. See Glass.swift.
+    var isGlass: Bool { didSet { UserDefaults.standard.set(isGlass, forKey: SettingsKeys.liquidGlass) } }
 
     private init() {
         let saved = UserDefaults.standard.string(forKey: SettingsKeys.theme).flatMap(ColorTheme.init) ?? .original
         theme = saved
         palette = .of(saved)
+        isGlass = UserDefaults.standard.bool(forKey: SettingsKeys.liquidGlass)
     }
 
     func choose(_ new: ColorTheme) {
@@ -28,6 +31,8 @@ struct ThemePalette {
     let canvas, surface, surfaceRaised, hairline: Color
     let ink, inkSecondary, inkTertiary, accentInk, control: Color
     let bills, spending, saving, free, more: Color
+    /// Bills and saving for small marks on the page. Spending's is `control`.
+    let billsMark, savingMark: Color
     /// Labels on every stream except `free`, which is pale in all themes.
     let onStream: Color
     let hasDarkLabels: Bool
@@ -72,6 +77,8 @@ struct ThemePalette {
         inkTertiary = tint(0.58, 0.61, strength: 1.5)
         accentInk = onPage(recipe.spending, 4.6)
         control = onPage(recipe.spending, 3)
+        billsMark = onPage(recipe.bills, 3)
+        savingMark = onPage(recipe.saving, 3)
         bills = color(recipe.bills)
         spending = color(recipe.spending)
         saving = color(recipe.saving)
@@ -98,6 +105,8 @@ struct ThemePalette {
         spending = Color(light: 0x0F5A48, dark: 0x1B7A62)
         control = spending
         saving = Color(light: 0x2C4A86, dark: 0x4167B5)
+        billsMark = bills
+        savingMark = saving
         free = Color(light: 0xA8D5C4, dark: 0xA8D5C4)
         more = Color(light: 0x66756E, dark: 0x4D5C55)
         onStream = .white

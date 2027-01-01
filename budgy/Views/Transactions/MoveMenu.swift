@@ -474,6 +474,14 @@ private struct MoveNotice: View {
 }
 
 /// What just happened, with a way back. Leaves on its own.
+private struct NoticePlate: ViewModifier {
+    func body(content: Content) -> some View {
+        if Color.isGlass { content.floatingGlass(in: .rect(cornerRadius: 22, style: .continuous)) } else {
+            content.background(Color.surfaceRaised, in: .rect(cornerRadius: 16)).overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(Color.hairline) }
+        }
+    }
+}
+
 struct NoticeBar: View {
     struct Extra {
         var title: String
@@ -498,8 +506,7 @@ struct NoticeBar: View {
         .padding(.leading, 16)
         .padding(.trailing, 6)
         .padding(.vertical, 4)
-        .background(Color.surfaceRaised, in: .rect(cornerRadius: 16))
-        .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(Color.hairline) }
+        .modifier(NoticePlate())
         .task(id: text) {
             AccessibilityNotification.Announcement(text).post()
             try? await Task.sleep(for: .seconds(isVoiceOverOn ? 20 : 6))

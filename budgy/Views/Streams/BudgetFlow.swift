@@ -57,7 +57,8 @@ final class BudgetFlow {
 
     /// Call just before the tab changes, while Today is still on screen.
     func begin() {
-        guard !isRunning, !hasPlayed, isTodayShowing, let today, let window = Self.window,
+        // It's painted in the flat page color, which would show as patches on Liquid Glass.
+        guard !Color.isGlass, !isRunning, !hasPlayed, isTodayShowing, let today, let window = Self.window,
               today.frame.maxY > today.page.lowerBound + 60, today.frame.minY < window.bounds.height * 0.7,
               let snapshot = window.snapshotView(afterScreenUpdates: false) else { return }
         // The streams and the groups are drawn live over this, so they're cut out of the picture. Covering them wouldn't do: they'd show through as it fades.

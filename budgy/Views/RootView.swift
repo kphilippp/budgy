@@ -56,6 +56,10 @@ struct RootView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
 
+    private var tabBar: some View {
+        StreamTabBar(selection: tab, unsortedCount: unsorted.count) { navigation.restart($0) }
+    }
+
     var body: some View {
         ZStack {
             if !accounts.hasCompletedOnboarding {
@@ -73,16 +77,16 @@ struct RootView: View {
                                 .id(navigation.restarts[tab, default: 0])
                                 .environment(\.tourTab, tab)
                                 .toolbarVisibility(.hidden, for: .tabBar)
+                                .environment(\.tabBarRoom, Color.isGlass && !isKeyboardUp ? StreamTabBar.floatingHeight : 0)
                         }
                     }
                 }
                 .overlay { if flow.isRunning { BudgetFlowView(flow: flow).ignoresSafeArea(edges: .top).transition(.identity) } }
                 // The keyboard needs the room more than the tabs do.
-                if !isKeyboardUp {
-                    StreamTabBar(selection: tab, unsortedCount: unsorted.count) { navigation.restart($0) }
-                }
+                if !isKeyboardUp, !Color.isGlass { tabBar }
             }
-            .background(Color.canvas)
+            .overlay(alignment: .bottom) { if !isKeyboardUp, Color.isGlass { tabBar } }
+            .background { BudgyBackground() }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in isKeyboardUp = true }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in isKeyboardUp = false }
             .environment(navigation)
@@ -289,8 +293,10 @@ private struct LockScreen: View {
     }
 }
 
-/// Adds the Advisor (sparkles) and Settings buttons to a screen's navigation bar.
+/// Ask Budgy, Settings, and what the page can add, at the top of every page.
 struct BudgyToolbar: ViewModifier {
+    var addTitle: String
+    var add: (() -> Void)?
     @State private var showAdvisor = false
     @State private var showSettings = false
 
@@ -298,23 +304,25 @@ struct BudgyToolbar: ViewModifier {
         content
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Ask Budgy", systemImage: "sparkles") { showAdvisor = true }
+                    HStack(spacing: 0) {
+                        BarButton("Ask Budgy", .ask) { showAdvisor = true }
+                        BarButton("Settings", .settings) { showSettings = true }
+                        if let add { BarButton(addTitle, .add, action: add) }
+                    }
                 }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Settings", systemImage: "gearshape") { showSettings = true }
-                }
+                .sharedBackgroundVisibility(Color.isGlass ? .automatic : .hidden)
             }
             .sheet(isPresented: $showAdvisor) {
-                AdvisorView()
+                AdvisorView().environment(\.tabBarRoom, 0)
             }
             .sheet(isPresented: $showSettings) {
-                SettingsView()
+                SettingsView().environment(\.tabBarRoom, 0)
             }
     }
 }
 
 extension View {
-    func budgyToolbar() -> some View { modifier(BudgyToolbar()) }
+    func budgyToolbar(_ addTitle: String = "", add: (() -> Void)? = nil) -> some View { modifier(BudgyToolbar(addTitle: addTitle, add: add)) }
 }
 
 /// Builds a `FinanceEngine` from live queries so screens update automatically.

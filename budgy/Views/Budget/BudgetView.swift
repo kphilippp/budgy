@@ -109,6 +109,7 @@ private struct BudgetPage: View {
                 if let openDay { purchases(on: openDay) } else if let open { purchases(in: open) } else { groups }
             }
             .padding(.horizontal, 8)
+            .glassPanel(4)
             .id(openDay.map { "day-\($0)" } ?? open?.id ?? "all")
             .transition(.opacity)
 

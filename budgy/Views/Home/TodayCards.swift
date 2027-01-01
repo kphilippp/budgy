@@ -163,7 +163,7 @@ struct SavingsTransferReminderCard: View {
                     .frame(maxWidth: .infinity)
             }
             // Prominent buttons always use the accent: it's tuned so white labels stay legible.
-            .buttonStyle(.glassProminent)
+            .buttonStyle(.actionProminent)
             .tint(.streamSpending)
             .foregroundStyle(.onStream)
         }
@@ -198,13 +198,13 @@ struct ExtraPayCard: View {
                         } label: {
                             Label(goal.name, systemImage: goal.systemImage)
                         }
-                        .buttonStyle(.glass)
+                        .buttonStyle(.action)
                         .tint(BudgyColor.named(goal.colorName))
                     }
                     Button("Keep for spending", systemImage: "cart") {
                         withAnimation(Motion.standard) { paycheck.extraPayHandled = true }
                     }
-                    .buttonStyle(.glass)
+                    .buttonStyle(.action)
                 }
                 .font(.subheadline.weight(.medium))
             }
@@ -266,7 +266,7 @@ struct FundGoalsCard: View {
             } label: {
                 Text("I moved it").frame(maxWidth: .infinity)
             }
-            .buttonStyle(.glassProminent)
+            .buttonStyle(.actionProminent)
             .tint(.streamSpending)
             .foregroundStyle(.onStream)
         }
@@ -314,7 +314,7 @@ struct SampleDataBanner: View {
                 withAnimation(Motion.standard) { SampleData.removeSampleData(context: context) }
                 SyncService.performHousekeeping(context: context)
             }
-            .buttonStyle(.glass)
+            .buttonStyle(.action)
             .font(.caption.weight(.semibold))
         }
         .card(padding: 14)
@@ -345,7 +345,8 @@ struct RecentTransactions: View {
         }
         .padding(.horizontal, 8)
         .padding(.bottom, 8)
-        .background(Color.canvas)
+        .background { if !Color.isGlass { Color.canvas } }
         .zoomSource("all", in: opening)
+        .glassPanel(4)
     }
 }

@@ -55,7 +55,7 @@ struct NoticeLabel: View {
         }
         .padding(.horizontal, 14)
         .frame(minHeight: 40)
-        .background(Color.surface, in: .rect(cornerRadius: 12))
+        .panel(cornerRadius: 12)
         .frame(minHeight: 44)
         .contentShape(.rect)
         .padding(.horizontal, 20)

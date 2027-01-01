@@ -242,7 +242,7 @@ private struct TransactionsContent: View {
         .font(.subheadline)
         .padding(.horizontal, 14)
         .frame(minHeight: 44)
-        .background(Color.surface, in: .rect(cornerRadius: 14))
+        .panel(cornerRadius: 14)
         .padding(.horizontal, 20)
         .padding(.top, 8)
     }

@@ -65,12 +65,13 @@ struct CardBackground: ViewModifier {
         content
             .padding(padding)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background { shape.fill(Color.surface) }
+            .panel(in: shape)
             .overlay {
-                shape.strokeBorder(
+                // Glass has an edge of its own.
+                if !Color.isGlass || contrast == .increased { shape.strokeBorder(
                     contrast == .increased ? Color.inkTertiary : Color.hairline,
                     lineWidth: contrast == .increased ? 1 : 1 / displayScale
-                )
+                ) }
             }
     }
 }

@@ -42,12 +42,7 @@ struct HomeView: View {
             .budgyCanvas()
             .navigationTitle("Today")
             .toolbarTitleDisplayMode(.inlineLarge)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Add Transaction", systemImage: "plus") { showAddTransaction = true }
-                }
-            }
-            .budgyToolbar()
+            .budgyToolbar("Add Transaction") { showAddTransaction = true }
             .sheet(isPresented: $showAddTransaction) {
                 TransactionEditor(transaction: nil)
             }
@@ -199,6 +194,7 @@ private struct TodayPage: View {
                 .tourSpot(.add)
         }
         .padding(.horizontal, 8)
+        .glassPanel(4)
         .id(streams.selection)
         .transition(.opacity)
 
@@ -373,7 +369,7 @@ private struct CardPaidNote: View {
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 8)
-            .background(Color.surface, in: .rect(cornerRadius: 12))
+            .panel(cornerRadius: 12)
             .padding(.horizontal, 20)
             .padding(.top, 6)
             .transition(.opacity)
@@ -435,7 +431,7 @@ private struct AttentionBar: View {
                     .padding(.horizontal, 14)
                     .padding(.vertical, 6)
                     .frame(minHeight: 40)
-                    .background(Color.surface, in: .rect(cornerRadius: 12))
+                    .panel(cornerRadius: 12)
                     .frame(minHeight: 44)
                     .contentShape(.rect)
                 }

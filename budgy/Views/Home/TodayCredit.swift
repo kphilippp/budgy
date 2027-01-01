@@ -49,7 +49,7 @@ struct TodayCredit: View {
             }
         }
         .buttonStyle(.pressable)
-        .background(Color.surface, in: .rect(cornerRadius: 12))
+        .panel(cornerRadius: 12)
         .padding(.horizontal, 4)
         .navigationDestination(isPresented: $isOpen) { CreditView() }
         .sheet(isPresented: $isAddingScore) { ScoreEditor() }

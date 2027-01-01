@@ -172,7 +172,7 @@ final class Tour {
                               text: "How much of each card you're using, what to pay before the statement closes, and what's due."))
         }
         stops.append(Stop(tab: .home, parts: [.toolbar], title: "Ask, or change anything",
-                          text: "The sparkles answer questions about your money. The gear opens Settings, where Help can show you around again. The plus adds a purchase by hand."))
+                          text: "The speech bubble answers questions about your money. The sliders open Settings, where Help can show you around again. The plus adds a purchase by hand."))
         return stops
     }
 }

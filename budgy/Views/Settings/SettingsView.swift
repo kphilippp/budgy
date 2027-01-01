@@ -127,6 +127,9 @@ private struct PhoneSettings: View {
                 .labelsHidden().fixedSize().tint(.inkSecondary).padding(.trailing, -12)
         }
         SettingLink(name: "Theme", value: StyleStore.shared.theme.title) { ThemePicker() }
+        ControlRow(title: "Liquid Glass", note: "Glass panels, buttons and bars over a soft wash of your theme") {
+            Toggle("Liquid Glass", isOn: Bindable(StyleStore.shared).isGlass).labelsHidden().tint(.control)
+        }
         SettingLink(name: "App icon", showsDivider: false) { IconPicker() }
     }
 }
@@ -487,7 +490,7 @@ private struct BanksPage: View {
                 Button("Reconnect") {
                     Task { await connect(investments: item.isInvestments, reconnecting: item.itemID) }
                 }
-                .buttonStyle(.glass)
+                .buttonStyle(.action)
                 .disabled(isWorking)
             }
         }

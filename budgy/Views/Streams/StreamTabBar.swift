@@ -20,6 +20,11 @@ struct StreamTabBar: View {
     var unsortedCount: Int
     /// Tapping the page you're on goes back to its first screen.
     var onReselect: (AppTab) -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var lens
+
+    /// How much of the page it floats over in Liquid Glass.
+    static let floatingHeight = 62.0
 
     var body: some View {
         HStack(spacing: 0) {
@@ -27,18 +32,33 @@ struct StreamTabBar: View {
                 TabButton(tab: tab, isSelected: selection == tab, badge: tab == .sort ? unsortedCount : 0) {
                     if selection == tab { onReselect(tab) } else { selection = tab }
                 }
+                .background {
+                    if Color.isGlass, selection == tab {
+                        Capsule().fill(Color.ink.opacity(0.09)).padding(.horizontal, 2).padding(.vertical, -2).matchedGeometryEffect(id: "lens", in: lens)
+                    }
+                }
                 .tourSpot(.tab)
                 .environment(\.tourTab, tab)
             }
         }
-        .padding(.top, 7)
-        .padding(.bottom, 2)
-        .background { Color.canvas.ignoresSafeArea() }
-        .overlay(alignment: .top) { Divider().overlay(Color.hairline) }
+        .animation(Motion.animation(Motion.momentum, reduceMotion: reduceMotion), value: selection)
+        .modifier(TabBarPlate())
         .dynamicTypeSize(...DynamicTypeSize.xLarge)
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isTabBar)
         .sensoryFeedback(.selection, trigger: selection)
+    }
+}
+
+/// The bar's own ground: the page, or a floating capsule of glass.
+private struct TabBarPlate: ViewModifier {
+    func body(content: Content) -> some View {
+        if Color.isGlass {
+            content.padding(.horizontal, 6).padding(.vertical, 7).floatingGlass(in: .capsule).padding(.horizontal, 12)
+        } else {
+            content.padding(.top, 7).padding(.bottom, 2).background { Color.canvas.ignoresSafeArea() }
+                .overlay(alignment: .top) { Divider().overlay(Color.hairline) }
+        }
     }
 }
 

@@ -718,7 +718,7 @@ private struct MenuPill: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 4)
         .frame(minHeight: 36)
-        .background(Color.surface, in: .rect(cornerRadius: 18))
+        .panel(cornerRadius: 18)
         .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(Color.hairline) }
         .contentShape(.rect(cornerRadius: 18))
     }

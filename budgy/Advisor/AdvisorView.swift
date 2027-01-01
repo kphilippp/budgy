@@ -35,7 +35,7 @@ struct AdvisorView: View {
             .navigationTitle(advisor.exchanges.isEmpty ? "" : "Ask Budgy")
             .navigationBarTitleDisplayMode(.inline)
             .toolbarBackground(Color.canvas, for: .navigationBar)
-            .toolbarBackground(advisor.exchanges.isEmpty ? .hidden : .visible, for: .navigationBar)
+            .toolbarBackground(advisor.exchanges.isEmpty || Color.isGlass ? .hidden : .visible, for: .navigationBar)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done", systemImage: "checkmark") { dismiss() } } }
         }
         .task {
@@ -96,10 +96,10 @@ struct AdvisorView: View {
             .disabled(isBlank || advisor.isResponding)
             .opacity(isBlank || advisor.isResponding ? 0.4 : 1)
         }
-        .background(Color.surface, in: .rect(cornerRadius: 24))
+        .panel(cornerRadius: 24)
         .padding(.horizontal, 20)
         .padding(.vertical, 8)
-        .background(Color.canvas)
+        .background { if !Color.isGlass { Color.canvas } }
     }
 
     private var isBlank: Bool { draft.trimmingCharacters(in: .whitespaces).isEmpty }

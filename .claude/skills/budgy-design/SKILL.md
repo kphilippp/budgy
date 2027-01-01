@@ -149,7 +149,11 @@ mid-motion. Every move and added amount has Undo. At accessibility text sizes th
 - **App icon** is a separate choice (`LogoStyle.swift`, 18 color ways). After changing a logo color, run `scripts/make-icons.sh`.
 - `BudgyColor.named(_:)` hues are pastel in dark mode: never put white text on them. Stored color names
   never change.
-- No gradients, no shadows, no glass behind content. Liquid Glass is for toolbars and buttons only.
+- Flat by default: no gradients, no shadows, no glass on pages. The icons at the top are ours (`BarIcon.swift`, `.budgyToolbar`), with no glass behind them.
+- **Liquid Glass mode** (Settings > Liquid Glass, `Glass.swift`, `-liquidGlass YES`) is a second look for the whole app. Never write
+  `.background(Color.surface, in:)`, `.buttonStyle(.glass)` or `.glassEffect` in a page: use `.panel()`, `.glassPanel()` for lists, `.floatingGlass()`
+  for bars over scrolling content, and `.buttonStyle(.action)` / `.actionProminent`, which draw both looks. Pages keep the same scroll view in both.
+  The Today to Budget pour is skipped in it. Check both looks.
 
 ## 4. Type
 

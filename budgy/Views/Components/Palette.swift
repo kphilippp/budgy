@@ -40,7 +40,11 @@ extension Color {
     // MARK: Ink
 
     static var ink: Color { StyleStore.shared.palette.ink }
-    static var inkSecondary: Color { StyleStore.shared.palette.inkSecondary }
+    static var inkSecondary: Color {
+        let plain = StyleStore.shared.palette.inkSecondary
+        // Glass and the wash behind it take away some contrast.
+        return isGlass ? plain.mix(with: ink, by: 0.35) : plain
+    }
     static var inkTertiary: Color { StyleStore.shared.palette.inkTertiary }
 
     /// Switches, checkmarks and toolbar icons: the spending color, dark or light enough to see on the page.

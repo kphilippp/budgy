@@ -13,12 +13,7 @@ struct GoalsView: View {
             .budgyCanvas()
             .navigationTitle("Goals")
             .toolbarTitleDisplayMode(.inlineLarge)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("New Goal", systemImage: "plus") { showNewGoal = true }
-                }
-            }
-            .budgyToolbar()
+            .budgyToolbar("New Goal") { showNewGoal = true }
             .sheet(isPresented: $showNewGoal) { GoalEditor(goal: nil) }
         }
     }
@@ -101,6 +96,8 @@ private struct GoalsPage: View {
                 }
             }
             .padding(.horizontal, 8)
+            .glassPanel(4)
+            .padding(.top, Color.isGlass ? 8 : 0)
         }
         .overlay(alignment: .bottom) { noticeBar }
         .navigationDestination(item: $detail) { GoalDetailView(goal: $0) }
@@ -380,11 +377,11 @@ struct GoalDetailView: View {
 
                         HStack {
                             Button("Add Money", systemImage: "plus") { adjustment = .add }
-                                .buttonStyle(.glassProminent)
+                                .buttonStyle(.actionProminent)
                                 .tint(.streamSpending)
                                 .foregroundStyle(.onStream)
                             Button("Withdraw", systemImage: "minus") { adjustment = .withdraw }
-                                .buttonStyle(.glass)
+                                .buttonStyle(.action)
                         }
                     }
                     .frame(maxWidth: .infinity)
@@ -431,7 +428,7 @@ struct GoalDetailView: View {
                                 try? context.save()
                                 SyncService.performHousekeeping(context: context)
                             }
-                            .buttonStyle(.glass)
+                            .buttonStyle(.action)
                         }
                     }
                     .card()

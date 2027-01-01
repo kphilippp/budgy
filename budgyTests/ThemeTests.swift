@@ -36,6 +36,20 @@ struct ThemeTests {
         }
     }
 
+    @Test("The top icons stand out, and words stay readable over the Liquid Glass wash", arguments: ColorTheme.allCases)
+    func glass(theme: ColorTheme) {
+        let palette = ThemePalette.of(theme)
+        for mode in [UIUserInterfaceStyle.light, .dark] {
+            func fixed(_ color: Color) -> Color { Color(uiColor: UIColor(color).resolvedColor(with: UITraitCollection(userInterfaceStyle: mode))) }
+            for mark in [palette.billsMark, palette.control, palette.savingMark] { #expect(contrast(mark, palette.canvas, mode) >= 2.4) }
+            for stream in [palette.bills, palette.spending, palette.saving] {
+                let wash = fixed(palette.canvas).mix(with: fixed(stream), by: GlassWash.strength(isDark: mode == .dark))
+                #expect(contrast(fixed(palette.ink), wash, mode) >= 7)
+                #expect(contrast(fixed(palette.inkSecondary).mix(with: fixed(palette.ink), by: 0.35), wash, mode) >= 4.5)
+            }
+        }
+    }
+
     @Test("Every theme has a color for every group", arguments: ColorTheme.allCases)
     func complete(theme: ColorTheme) {
         #expect(theme.recipe.map(\.groups.count) ?? 12 == BudgyColor.palette.count)

@@ -136,7 +136,7 @@ struct StageButtonStyle: ButtonStyle {
             .foregroundStyle(isOnStream || isQuiet ? Color.ink : .canvas)
             .padding(.horizontal, 20)
             .frame(maxWidth: .infinity, minHeight: height)
-            .background(isOnStream ? Color.canvas : isQuiet ? .surface : .ink, in: .capsule)
+            .modifier(StageButtonPlate(color: isOnStream ? .canvas : isQuiet ? .surface : .ink))
             .contentShape(.capsule)
             .scaleEffect(configuration.isPressed && !reduceMotion ? 0.97 : 1)
             .opacity(isEnabled || isQuiet ? (configuration.isPressed ? 0.85 : 1) : 0.45)
@@ -176,5 +176,14 @@ struct StageTitle: View {
             }
         }
         .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// What a page's main button sits on: a solid capsule, or glass tinted the same color.
+struct StageButtonPlate: ViewModifier {
+    var color: Color
+
+    func body(content: Content) -> some View {
+        if Color.isGlass { content.glassEffect(.regular.tint(color.opacity(0.9)).interactive(), in: .capsule) } else { content.background(color, in: .capsule) }
     }
 }

@@ -17,6 +17,14 @@ struct SortView: View {
     }
 }
 
+private struct ApprovePlate: ViewModifier {
+    var color: Color
+
+    func body(content: Content) -> some View {
+        if Color.isGlass { content.modifier(StageButtonPlate(color: color)) } else { content.background(color, in: .rect(cornerRadius: 15)) }
+    }
+}
+
 private struct SortPage: View {
     @Environment(\.modelContext) private var context
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -63,7 +71,7 @@ private struct SortPage: View {
     var body: some View {
         let pins = !typeSize.isAccessibilitySize
         VStack(spacing: 0) {
-            if pins, !waiting.isEmpty { header }
+            if pins, !waiting.isEmpty, !Color.isGlass { header }
             ScrollView {
                 VStack(spacing: 0) {
                     if !pins, !waiting.isEmpty { header }
@@ -75,19 +83,21 @@ private struct SortPage: View {
             }
             .followsTour()
             .refreshable { await sync.sync(context: context) }
-            .overlay(alignment: .top) { fade(from: .top, to: .bottom, height: 8) }
-            .overlay(alignment: .bottom) { if !waiting.isEmpty { fade(from: .bottom, to: .top, height: 24) } }
+            .floatingBars(hidesEdges: pins) { if pins, !waiting.isEmpty { header } } bottom: { if !waiting.isEmpty { approveButton } }
+            .overlay(alignment: .top) { if !Color.isGlass { fade(from: .top, to: .bottom, height: 8) } }
+            .overlay(alignment: .bottom) { if !waiting.isEmpty, !Color.isGlass { fade(from: .bottom, to: .top, height: 24) } }
             .overlay { if waiting.isEmpty { allSorted.transition(reduceMotion ? .opacity : .scale(scale: 0.94).combined(with: .opacity)) } }
-            .overlay(alignment: .bottom) { noticeBar }
-            if !waiting.isEmpty { approveButton.transition(.opacity) }
+            .overlay(alignment: .bottom) { noticeBar.padding(.bottom, Color.isGlass && !waiting.isEmpty ? 68 : 0) }
+            if !waiting.isEmpty, !Color.isGlass { approveButton.transition(.opacity) }
         }
         .overlay { SortFlights(flights: flights, spots: spots) { land($0) } }
         .toolbar {
             ToolbarSpacer(.fixed, placement: .topBarTrailing)
             ToolbarItem(placement: .topBarTrailing) {
-                Button("Undo", systemImage: "arrow.uturn.backward") { undo() }
+                BarButton("Undo", .undo) { undo() }
                     .disabled(steps.isEmpty || !checked.isEmpty)
             }
+            .sharedBackgroundVisibility(Color.isGlass ? .automatic : .hidden)
         }
         .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.6), trigger: feel.opened)
         .sensoryFeedback(.impact(flexibility: .solid, intensity: 0.8), trigger: feel.landed)
@@ -125,7 +135,7 @@ private struct SortPage: View {
                 .contentTransition(.numericText(value: Double(count)))
                 .foregroundStyle(count == 0 ? Color.inkSecondary : .canvas)
                 .frame(maxWidth: .infinity, minHeight: 50)
-                .background(count == 0 ? Color.surface : .ink, in: .rect(cornerRadius: 15))
+                .modifier(ApprovePlate(color: count == 0 ? .surface : .ink))
         }
         .buttonStyle(.pressable)
         .disabled(count == 0 || !checked.isEmpty)
@@ -324,7 +334,9 @@ private struct SortPileView<Row: View>: View {
         .clipped()
         .padding(.leading, 20)
         .padding(.trailing, 12)
-        .overlay(alignment: .bottom) { if !isLast { Divider().overlay(Color.hairline).padding(.leading, 20).padding(.trailing, 20) } }
+        .glassPanel(-12)
+        .padding(.vertical, Color.isGlass ? 10 : 0)
+        .overlay(alignment: .bottom) { if !isLast, !Color.isGlass { Divider().overlay(Color.hairline).padding(.leading, 20).padding(.trailing, 20) } }
         .onChange(of: isOpen) { if !isOpen { shown = Self.batch } }
     }
 

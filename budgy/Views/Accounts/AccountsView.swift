@@ -14,12 +14,7 @@ struct AccountsView: View {
             .budgyCanvas()
             .navigationTitle("Accounts")
             .toolbarTitleDisplayMode(.inlineLarge)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Add Account", systemImage: "plus") { showAddAccount = true }
-                }
-            }
-            .budgyToolbar()
+            .budgyToolbar("Add Account") { showAddAccount = true }
             .sheet(isPresented: $showAddAccount) { AccountEditor(account: nil) }
         }
     }
@@ -127,6 +122,7 @@ private struct AccountsPage: View {
                 AddRowButton("Add an account by hand", action: addAccount)
             }
             .padding(.horizontal, 8)
+            .glassPanel(4)
 
             if !data.leftOut.isEmpty { leftOut }
             if !data.cardPlans.isEmpty { creditSection.tourSpot(.links) }

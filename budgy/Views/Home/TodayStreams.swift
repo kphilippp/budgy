@@ -70,8 +70,8 @@ struct TodayStreams {
     /// Where the big streams have finished bending. The open one stops here, and its splits carry on.
     private static let landing = 82.0
     private static let bar = 28.0, splitLanding = 116.0
-    /// How wide the others are while one is open.
-    private static let slim = 26.0
+    /// How wide the others are while one is open: room for their amount and name, or only a name when there are four.
+    private var slim: Double { branches.count > 3 ? 42 : 58 }
 
     // MARK: Parts of the open stream
 
@@ -120,7 +120,7 @@ struct TodayStreams {
         let gap = 5.0, rest = Double(branches.count - 1)
         var x = left
         return branches.map { branch in
-            let span = StreamMath.Span(start: x, width: branch == open ? width - rest * (Self.slim + gap) : Self.slim)
+            let span = StreamMath.Span(start: x, width: branch == open ? width - rest * (slim + gap) : slim)
             x += span.width + gap
             return span
         }

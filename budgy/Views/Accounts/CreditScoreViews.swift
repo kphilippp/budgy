@@ -197,6 +197,7 @@ struct ScoreEditor: View {
     private func save() {
         guard let score else { return }
         CreditScore.record(score, on: date, in: context)
+        Haptics.success()
         dismiss()
     }
 }

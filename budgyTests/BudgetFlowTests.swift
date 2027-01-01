@@ -27,9 +27,19 @@ struct BudgetFlowTests {
     func grows() throws {
         let scene = try streams(.spending).scene(width: 402)
         let tops = scene.ribbons.filter { !$0.opensInPlace }
-        #expect(tops.filter(\.isSelected).allSatisfy { $0.w1 > 240 })
-        #expect(tops.filter { !$0.isSelected }.allSatisfy { $0.w1 >= 26 })
+        #expect(tops.filter(\.isSelected).allSatisfy { $0.w1 > 200 })
+        #expect(tops.filter { !$0.isSelected }.allSatisfy { $0.w1 >= 42 })
         #expect(try streams(nil).scene(width: 402).ribbons.allSatisfy { !$0.opensInPlace })
+    }
+
+    @Test("A stream comes apart from the bottom up, and ends fully open")
+    func comesApart() {
+        for progress in stride(from: 0.0, through: 1, by: 0.05) {
+            let open = stride(from: 0.0, through: 1, by: 0.1).map { StreamMath.zip(progress, up: $0) }
+            #expect(zip(open, open.dropFirst()).allSatisfy { $0 >= $1 })
+        }
+        #expect(StreamMath.zip(0, up: 0) == 0 && StreamMath.zip(1, up: 1) == 1)
+        #expect(StreamMath.zip(0.4, up: 0) > 0.9 && StreamMath.zip(0.4, up: 1) == 0)
     }
 
     /// A month with two busy weeks, a quiet one between them, and days still to come.
@@ -55,8 +65,18 @@ struct BudgetFlowTests {
         let end = water(FlowWater.end), arrival = try #require(end.arrival)
         #expect(arrival.settled > 378 && arrival.groups.allSatisfy { $0 > 378 + RiverArrival.nose })
         #expect(398 - end.lift < 228 && end.splits == 0)
-        #expect(FlowWater.moment(FlowWater.seconds) == FlowWater.end, "Three seconds is enough")
+        #expect(FlowWater.moment(FlowWater.seconds) == FlowWater.end, "It has time to finish")
         #expect(FlowWater.moment(FlowWater.seconds - 0.1) < FlowWater.end, "And all of it is used")
+    }
+
+    @Test("No color shows before there's water under it")
+    func colorsFollow() {
+        for time in stride(from: 0.0, through: 0.9, by: 0.01) {
+            let water = water(time)
+            guard let front = water.arrival?.groups.max() else { continue }
+            let reached = water.outline().filter { $0.y > 300 }.map(\.x)
+            #expect((reached.min() ?? .infinity) <= max(front, 24) + 20 && (reached.max() ?? 0) >= min(front, 378) - 1)
+        }
     }
 
     @Test("Once the river has filled, its width is the week's own and never changes again")
@@ -79,6 +99,15 @@ struct BudgetFlowTests {
         let colors = steps.compactMap { $0.arrival?.groups }
         #expect(zip(colors, colors.dropFirst()).allSatisfy { zip($0, $1).allSatisfy { $1 >= $0 } })
         #expect(colors.allSatisfy { zip($0, $0.dropFirst()).allSatisfy { $0 >= $1 } }, "Each color stays behind the one above it")
+    }
+
+    @Test("In two columns long names wrap between words, and neither column is squeezed")
+    func columns() {
+        #expect(StreamRowView.lines("Gas & Transportation") == ["Gas &", "Transportation"])
+        #expect(StreamRowView.lines("Entertainment") == ["Entertainment"])
+        #expect(RowsOrColumns.share([100, 200], room: 340) == 0.42)
+        #expect(RowsOrColumns.share([217, 180], room: 340) == 0.48)
+        #expect(abs(RowsOrColumns.share([168, 215], room: 340) - 168 / 340) < 0.001)
     }
 
     @Test("Today and Budget list groups in the same order, biggest first")

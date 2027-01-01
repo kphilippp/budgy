@@ -102,6 +102,8 @@ struct RootView: View {
         }
         // Out here so the last one is still felt as the walkthrough closes.
         .sensoryFeedback(.impact(flexibility: .rigid, intensity: 0.8), trigger: tour.clicks)
+        // The water reaching Budget.
+        .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.9), trigger: flow.arrivals)
         .environment(opening)
         .environment(tour)
         .environment(flow)
@@ -142,6 +144,22 @@ struct RootView: View {
                     let payment = Transaction(name: "CAPITAL ONE MOBILE PMT", merchant: "Capital One", amount: amount, date: day(-1), kind: .creditCardPayment)
                     context.insert(payment)
                     payment.account = account
+                }
+            }
+            // `-BudgySort YES` adds purchases Budgy has a guess for, to sort.
+            if UserDefaults.standard.bool(forKey: "BudgySort"), unsorted.count < 20, let groups = try? context.fetch(FetchDescriptor<Category>()) {
+                let guesses: [(String, String, [Double])] = [
+                    ("Groceries", "H Mart", [55.1, 23.9]), ("Groceries", "Corner Grocery", [18.75, 9.4, 12]), ("Dining Out", "Blue Bottle Coffee", [7.25, 6.5, 13.08, 7.25]),
+                    ("Dining Out", "Shake Shack", [18.9, 22.35]), ("Gas & Transportation", "City Parking", [4.85, 12, 6]), ("Shopping", "Amazon", [24.99, 12.49, 61.3, 8.99, 34.5, 17.25]),
+                    ("Shopping", "Uniqlo", [39.9]), ("Health", "Walgreens", [14.3, 12.16]), ("", "VENMO *J SMITH", [18.51, 40, 12, 25]), ("", "IKEA", [88.5, 24])
+                ]
+                for (group, place, amounts) in guesses {
+                    for (index, amount) in amounts.enumerated() {
+                        let charge = Transaction(name: place, merchant: place, amount: amount, date: Calendar.current.date(byAdding: .day, value: -index * 2 - 1, to: .now) ?? .now, kind: .expense)
+                        context.insert(charge)
+                        charge.category = groups.first { $0.name == group }
+                        charge.needsCategoryReview = true
+                    }
                 }
             }
             // `-BudgyTwice YES` charges the demo account twice for the same thing.

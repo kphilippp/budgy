@@ -35,7 +35,7 @@ Platform: iOS 27.2+, SwiftUI. Check every screen in light **and** dark.
 | Dragging sideways inside a scrolling page | `budgy/Views/Streams/SidewaysPan.swift` |
 | Ask Budgy: the conversation, and the picture drawn from the same numbers as the answer (`AdvisorTopic`, `AnswerPicture`) | `budgy/Advisor/` |
 | The logo opening: `BudgyMark`, `OpeningView`, `Opening` (its launch-screen twin is `LaunchMark` in the assets) | `budgy/Views/Streams/Opening.swift` |
-| How a page describes its streams (the pattern to copy) | `TodayStreams`, `SortStreams`, `GoalStreams`, `AccountStreams`, each beside its page |
+| How a page describes its streams (the pattern to copy) | `TodayStreams`, `GoalStreams`, `AccountStreams`, each beside its page |
 | Colors | `budgy/Views/Components/Palette.swift` |
 | Figtree text styles, `MoneyText`, `Motion`, `Radius`, `.budgyCanvas()`, `Haptics`, `.pressable` | `budgy/Views/Components/DesignSystem.swift` |
 | `.card()`, `SectionHeader`, `BudgetBar`, `ProgressBar` | `budgy/Views/Components/Theme.swift` |
@@ -62,13 +62,17 @@ Platform: iOS 27.2+, SwiftUI. Check every screen in light **and** dark.
 - **Too many to fit:** the biggest few get a stream and the rest share "N more"; tapping it shows the
   next set (`StreamMath.page`).
 - A split hangs from its parent with `branch`, so lines run through the join unbroken.
+- **Opening a stream:** its amount and name move up first, then the splits come apart from the bottom
+  (`StreamMath.zip`), their color rising with them. The streams beside it keep about 58 points, never a sliver.
+- **Words on a stream** sit on a soft fade of that stream's own color (`calm` in `StreamField`), clipped to
+  the stream. Never a box.
 - White lines keep fixed lanes and only fade in or out. Movement is a critically damped spring that is
   identical at 60 and 120 Hz. No bounce, ever.
 - **What each page's streams mean:** Today, income into bills, spending and saving. Budget, one
   river across the month, as wide as you were spending; the banks are an even day. Past them the river gets a red edge, never a red fill: the streams keep their colors and carry their own amounts. A wider stretch is always drawn wider, and inside the river small groups get extra room beside big ones (`BudgetRiver.sharing`), more so when it is stretched taller. Stretching makes it take up more of the page and pushes the list down until it fills what's on screen; from there the page holds still and only the river inside thickens. Nothing is ever cut off: `RiverHeight.thickness` draws thin stretches 1.6 times thicker and eases thick ones off near the edges, the same for the banks. Zoomed out, each week is one level width; days show only zoomed in. A pinch
   stretches it into days under the fingers and only settles when they lift or reach the end; tapping a week and the "Day by
-  day" button do the same. Opening a group leaves only its water between its own banks. Sort, one
-  purchase bending toward a group. Goals, monthly saving into tanks that fill (`tank`), with handles on
+  day" button do the same. Opening a group leaves only its water between its own banks. Sort has no
+  streams: see below. Goals, monthly saving into tanks that fill (`tank`), with handles on
   the edges to move money between neighbors. Accounts, everything you have pouring into one bar, then
   into yours and owed.
 - **Walkthrough:** stops live in `Tour.stops` (`Views/Tour.swift`). Mark anything new it should light with `.tourSpot(_:)`,
@@ -100,14 +104,20 @@ top, up to three facts stay pinned at the bottom, and **everything between them 
 streams, the list heading and the list**. The user asked for this; never pin the streams. At accessibility text sizes and in
 landscape the whole page scrolls. Lists use `StreamList`; the columns choice is shared by every page
 (`@AppStorage("streamColumns")`). Groups on Today and Budget have their own choice (`SettingsKeys.groupColumns`, two columns at first):
-one line of icon, name and amount over its bar. Both pages list them biggest first
+icon, name and amount over its bar. Names are the same size in one column and two (the user asked): a long one
+wraps between words, it never shrinks to fit. From `.xxLarge` text up, lists keep to one column (`fitsColumns`). Both pages list them biggest first
 (`StreamPlan.spendingBySize`), so they never rearrange between pages.
 
 **Today → Budget** (`BudgetFlow`, `FlowWater`): the first time each time the app is opened, Spending pours
-into Budget's river over 3 seconds. Every other switch is instant. It's one body of water that leaves
+into Budget's river over 1.6 seconds. It builds speed, then holds it, and never runs backward. Every other switch is instant. It's one body of water that leaves
 gently, its lines drift at one speed, and it runs straight into each week's known width. Keep moves long
 and overlapping; never fade something in where it could flow in. Splits are one solid color from the
 line where they leave their parent, never a blend.
+
+**Sort** (`SortView`, `SortPiles`): one row per group with every purchase named under it. Hold a purchase to
+move it, tap to do it by buttons; a small chip with its name curves into the new group. Approve one group or
+all of them, with Undo always there. A place is remembered on approval only when everything from it went to
+one group, and never for payment apps.
 
 ## 3. Color
 
@@ -179,7 +189,7 @@ and `\.colorSchemeContrast == .increased` (`.card()` already strengthens its edg
 | Any drag inside a scrolling page | `SidewaysPan`, never `DragGesture`, which blocks the scroll |
 | Hysteresis | `DragGesture(minimumDistance: 10)` |
 | Crossing the commit line | `.sensoryFeedback(.selection, trigger: zone)` while dragging |
-| Feedback on the surface | a wash of the destination's color that deepens with drag progress (see `SortCard`) |
+| Feedback on the surface | a wash of the destination's color that deepens with drag progress |
 
 ## 8. Haptics
 
@@ -191,6 +201,10 @@ card dismissed by its own button), call `Haptics.success()` in the action instea
 | Money moved, goal funded, bill matched, payday finished | success |
 | Swipe crosses a commit line, include/exclude, picking from a set | selection |
 | Card committed after a swipe | impact medium · Undo: impact light |
+| Group opens in Sort, water reaches Budget, a pinch hits its end | impact soft |
+| Purchase lands in its group | impact solid |
+| Each check in Approve all | impact light, then one success |
+| Dragging across days, month arrows, columns button | selection |
 | Each step of the walkthrough | rigid impact, 0.8 |
 | Every other tap, scroll, keystroke | nothing |
 

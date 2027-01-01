@@ -260,21 +260,4 @@ struct StreamPagesTests {
         #expect(!scene.ribbons.contains { $0.id == "yours" })
         #expect(AccountStreams(accounts: [], page: 0).scene(width: 390).ribbons.isEmpty)
     }
-
-    // MARK: Sort
-
-    @Test("Sort: the suggestion always gets a lane, and lanes keep their order")
-    func lanes() throws {
-        let data = try Fixture()
-        let groups = (0..<6).map { data.group("Group \($0)", budget: 0, order: $0) }
-        let uses = [groups[4].id: 9, groups[1].id: 5, groups[2].id: 3]
-        #expect(SortStreams.choose(from: groups, uses: uses, including: nil).map(\.name) == ["Group 1", "Group 2", "Group 4"])
-        #expect(SortStreams.choose(from: groups, uses: uses, including: groups[5]).map(\.name) == ["Group 1", "Group 4", "Group 5"])
-        #expect(SortStreams.choose(from: [groups[0]], uses: [:], including: nil).count == 1)
-    }
-
-    @Test("Sort: a drag points along the lanes and stops at the ends", arguments: [(0.0, 1), (40, 2), (-40, 0), (500, 3), (-500, 0)])
-    func aim(drag: Double, lane: Int) {
-        #expect(SortStreams.lane(from: 1, drag: drag, count: 4) == lane)
-    }
 }

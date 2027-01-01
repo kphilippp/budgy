@@ -144,6 +144,7 @@ struct RecurringEditor: View {
         target.needsReview = false
         try? context.save()
         SyncService.performHousekeeping(context: context)
+        Haptics.success()
         dismiss()
     }
 

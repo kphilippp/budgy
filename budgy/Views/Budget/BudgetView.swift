@@ -124,6 +124,7 @@ private struct BudgetPage: View {
             }
         }
         .onChange(of: offset) { day = nil }
+        .sensoryFeedback(.selection, trigger: offset)
         .sheet(item: $editing) { CategoryEditor(category: $0) }
         .sheet(isPresented: $showNewGroup) { CategoryEditor(category: nil) }
     }
@@ -161,7 +162,7 @@ private struct BudgetPage: View {
         VStack(alignment: .leading, spacing: 6) {
             let rows = plan.spendingBySize.map(row)
             StreamList(rows: rows, columns: columns)
-                .flowRows(.budget, .init(rows: rows, title: "Groups", detail: "left this month", isGrid: columns))
+                .flowRows(.budget, .init(rows: rows, title: "Groups", detail: "left this month", isGrid: columns && typeSize.fitsColumns))
             if plan.spending.isEmpty { ListNote("Give each kind of spending a monthly amount, and its stream empties as you spend.") }
         }
     }

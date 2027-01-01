@@ -27,6 +27,8 @@ final class BudgetFlow {
     }
 
     private(set) var isRunning = false
+    /// Goes up each time the water arrives, so it can be felt.
+    private(set) var arrivals = 0
     /// Today as it was when you left, fading out over Budget.
     @ObservationIgnored fileprivate var snapshot: UIView?
     @ObservationIgnored private var hasPlayed = false
@@ -109,12 +111,21 @@ final class BudgetFlow {
         drift += step * 46
         self.last = date
         // Stays a moment after it's done. What's under it is the same picture, so nothing is seen to change hands.
-        if elapsed > FlowWater.seconds + 0.1 || landing == nil { stop() }
+        if elapsed > FlowWater.seconds + 0.1 { arrive() } else if landing == nil { stop() }
         return FlowWater.moment(elapsed)
     }
 
     /// Not in the middle of drawing.
     private func stop() { Task { cancel() } }
+
+    private func arrive() {
+        Task {
+            // More than one frame can ask before the first gets here.
+            guard isRunning else { return }
+            arrivals += 1
+            cancel()
+        }
+    }
 
     private static var window: UIWindow? {
         UIApplication.shared.connectedScenes.lazy.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first

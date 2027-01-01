@@ -362,6 +362,7 @@ struct RiverHeight: Equatable {
     /// What it takes up on the page.
     var points: Double { Self.points(scale: scale, room: room) }
     var isTall: Bool { scale > 1.12 }
+    var isPastEnd: Bool { scale < 1 || scale > Self.most }
 
     static func points(scale: Double, room: Double) -> Double { min(normal + river * (scale - 1), room) }
     /// How far small streams have opened up, from 0 at the normal height to 1 at three times it.

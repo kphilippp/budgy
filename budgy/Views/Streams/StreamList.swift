@@ -58,7 +58,7 @@ struct StreamList<Menu: View>: View {
     /// What pressing and holding a row offers.
     @ViewBuilder var menu: (StreamRow.ID) -> Menu
 
-    private var isGrid: Bool { columns && !typeSize.isAccessibilitySize }
+    private var isGrid: Bool { columns && typeSize.fitsColumns }
 
     var body: some View {
         RowsOrColumns(progress: isGrid ? 1 : 0, fitsNames: rows.allSatisfy { $0.icon != nil }) {
@@ -85,7 +85,7 @@ struct RowsOrColumns: Layout {
     var progress: Double
     /// Gives the column with the longer names more of the width.
     var fitsNames = false
-    private let gutter = 18.0
+    private let gutter = 16.0
 
     var animatableData: Double {
         get { progress }
@@ -99,14 +99,18 @@ struct RowsOrColumns: Layout {
             let needs = (0..<2).map { column in
                 subviews.indices.filter { $0 % 2 == column }.map { subviews[$0].sizeThatFits(.unspecified).width }.max() ?? 0
             }
-            if needs[0] + needs[1] > 0 { share = min(max(needs[0] / (needs[0] + needs[1]), 0.42), 0.58) }
+            share = Self.share(needs.map { Double($0) }, room: room)
         }
         let tiles = [room * share, room * (1 - share)]
         var rowY = 0.0, tileY = 0.0, tallest = 0.0
         var frames: [CGRect] = []
-        for (index, view) in subviews.enumerated() {
-            let cellWidth = width + (tiles[index % 2] - width) * progress
-            let height = view.sizeThatFits(ProposedViewSize(width: cellWidth, height: nil)).height
+        let own = subviews.enumerated().map { index, view in
+            view.sizeThatFits(ProposedViewSize(width: width + (tiles[index % 2] - width) * progress, height: nil)).height
+        }
+        for index in subviews.indices {
+            let cellWidth = width + (tiles[index % 2] - width) * progress, neighbor = index ^ 1
+            let pair = max(own[index], own.indices.contains(neighbor) ? own[neighbor] : 0)
+            let height = own[index] + (pair - own[index]) * progress
             let column = Double(index % 2)
             if index % 2 == 0 { tileY += tallest; tallest = 0 }
             tallest = max(tallest, height)
@@ -118,6 +122,15 @@ struct RowsOrColumns: Layout {
             rowY += height
         }
         return (frames, rowY + (tileY + tallest - rowY) * progress)
+    }
+
+    /// How much of the room the first column gets. When the longest names can't all have one line, they wrap,
+    /// and the columns stay close to even so neither is squeezed.
+    static func share(_ needs: [Double], room: Double) -> Double {
+        guard needs.count == 2, needs[0] + needs[1] > 0, room > 0 else { return 0.5 }
+        if needs[0] + needs[1] <= room { return min(max(needs[0] / (needs[0] + needs[1]), 0.42), 0.58) }
+        let short = min(max(min(needs[0], needs[1]) / room, 0.48), 0.52)
+        return needs[0] <= needs[1] ? short : 1 - short
     }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
@@ -174,11 +187,13 @@ struct StreamRowView: View {
     private var label: some View {
         VStack(alignment: .leading, spacing: 7) {
             if isCompact {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
                     name
                     Spacer(minLength: 0)
                     value.layoutPriority(1)
                 }
+                // Keeps the bars of a pair level when only one name takes two lines.
+                .frame(maxHeight: .infinity, alignment: .top)
             } else if isTile || typeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: 1) {
                     name
@@ -213,7 +228,7 @@ struct StreamRowView: View {
     }
 
     private var name: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 7) {
+        HStack(alignment: .firstTextBaseline, spacing: isCompact ? 5 : 7) {
             if let icon = row.icon {
                 Image(systemName: icon.systemImage)
                     .font(.footnote.weight(.semibold))
@@ -221,12 +236,33 @@ struct StreamRowView: View {
                     .frame(width: typeSize.isAccessibilitySize ? 36 : 20)
                     .accessibilityHidden(true)
             }
-            Text(row.name)
-                .font((isCompact ? Font.footnote : .subheadline).weight(.semibold))
-                .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
-                .minimumScaleFactor(isCompact ? 0.75 : isTile ? 0.85 : 1)
+            Group {
+                if isCompact {
+                    // Every name is the same size. One too long for its column takes a second line, never breaking a word.
+                    ViewThatFits(in: .horizontal) {
+                        Text(row.name).lineLimit(1)
+                        VStack(alignment: .leading, spacing: 0) {
+                            ForEach(Self.lines(row.name), id: \.self) { Text($0).lineLimit(1).minimumScaleFactor(0.8) }
+                        }
+                    }
+                } else {
+                    Text(row.name)
+                        .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
+                        .minimumScaleFactor(isTile ? 0.85 : 1)
+                }
+            }
+            .font(.subheadline.weight(.semibold))
         }
     }
+
+    /// Two lines as even as the words allow.
+    static func lines(_ name: String) -> [String] {
+        let words = name.split(separator: " ").map(String.init)
+        guard words.count > 1 else { return [name] }
+        let options = (1..<words.count).map { [words[..<$0].joined(separator: " "), words[$0...].joined(separator: " ")] }
+        return options.min { $0.map(\.count).max() ?? 0 < $1.map(\.count).max() ?? 0 } ?? [name]
+    }
+
     /// The same size in one column or two.
     private var value: some View {
         // In two columns there's no note beside it, so a group that's over says by how much here.
@@ -302,6 +338,11 @@ private struct PaidCircle: View {
 }
 
 /// The small icon that switches a list between rows and two columns.
+extension DynamicTypeSize {
+    /// Above this, names would be cut off in two columns, so lists keep to one.
+    var fitsColumns: Bool { self < .xxLarge }
+}
+
 struct ColumnsButton: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Binding var columns: Bool
@@ -322,6 +363,7 @@ struct ColumnsButton: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
+        .sensoryFeedback(.selection, trigger: columns)
         .accessibilityLabel(columns ? "Show one column" : "Show two columns")
     }
 }

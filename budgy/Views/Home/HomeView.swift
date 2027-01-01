@@ -121,6 +121,7 @@ private struct TodayPage: View {
     @Environment(\.modelContext) private var context
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("streamColumns") private var columns = false
+    @Environment(\.dynamicTypeSize) private var typeSize
     @AppStorage(SettingsKeys.groupColumns) private var groupColumns = true
     @Environment(Tour.self) private var tour
 
@@ -193,7 +194,7 @@ private struct TodayPage: View {
         VStack(alignment: .leading, spacing: 6) {
             let rows = rows(streams), isGroups = streams.selection == .spending
             StreamList(rows: rows, columns: isGroups ? groupColumns : columns)
-                .flowRows(.home, isGroups ? .init(rows: rows, title: streams.listTitle, detail: streams.listDetail, isGrid: groupColumns) : nil)
+                .flowRows(.home, isGroups ? .init(rows: rows, title: streams.listTitle, detail: streams.listDetail, isGrid: groupColumns && typeSize.fitsColumns) : nil)
             ListFooter(streams: streams, isInTour: isAddingInTour, addBill: { newBill = NewBill(name: $0) })
                 .tourSpot(.add)
         }

@@ -145,7 +145,7 @@ struct StreamListHeader<Accessory: View>: View {
                 .foregroundStyle(.inkSecondary)
                 .monospacedDigit()
             accessory
-            if showsColumns, !typeSize.isAccessibilitySize {
+            if showsColumns, typeSize.fitsColumns {
                 ColumnsButton(columns: isGroups ? $groupColumns : $columns)
                     .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 5 }
                     .padding(.trailing, -12)

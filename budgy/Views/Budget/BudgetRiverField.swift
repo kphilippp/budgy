@@ -19,6 +19,10 @@ struct BudgetRiverField: View {
     var river: BudgetRiver
     @Binding var isDaily: Bool
     @Binding var day: Int?
+    /// The first day showing while it's dragged along.
+    @State private var passing: Int?
+    /// Pinched as tall or as short as it goes.
+    @State private var isAtLimit = false
 
     var body: some View {
         let isPaused = reduceMotion || !isVisible || !isOnScreen || scenePhase != .active, shape = river.shape
@@ -38,10 +42,14 @@ struct BudgetRiverField: View {
             .background(RiverPinch(isDown: $isPinching, height: height.points, onBegan: { isUpright, middle, room in
                 if isUpright { height.beginPinch(room: room) } else { simulation.lens?.beginPinch(at: middle.x) }
             }, onChange: { isUpright, scale, middle in
-                if isUpright { height.pinch(scale: scale) } else { simulation.lens?.pinch(scale: scale, at: middle.x) }
+                if isUpright {
+                    height.pinch(scale: scale)
+                    if height.isPastEnd != isAtLimit { isAtLimit = height.isPastEnd }
+                } else { simulation.lens?.pinch(scale: scale, at: middle.x) }
                 changed()
                 return height.points
             }, onEnd: { isUpright, speed in
+                isAtLimit = false
                 if isUpright { settle { $0.endPinch() } } else { simulation.lens?.endPinch(speed: speed) }
                 changed()
             }))
@@ -49,9 +57,12 @@ struct BudgetRiverField: View {
                 guard !isPinching else { return }
                 if simulation.lens?.isHeld == false { simulation.lens?.beginDrag() }
                 simulation.lens?.drag(by: moved.width)
+                // A tick for each day that goes by under the finger.
+                if let first = simulation.lens.map({ Int($0.offset.rounded()) }), first != passing { passing = first }
                 changed()
             }, onSpeed: { simulation.lastSpeed = $0 }, onEnd: { moved in
                 guard !isPinching else { return }
+                passing = nil
                 simulation.lens?.endDrag(speed: moved == nil ? 0 : simulation.lastSpeed)
                 changed()
             }))
@@ -79,6 +90,9 @@ struct BudgetRiverField: View {
         // Words under a river have only a day's width. The list below repeats a day's purchases at any size.
         .dynamicTypeSize(.large)
         .sensoryFeedback(.selection, trigger: isDaily)
+        .sensoryFeedback(.selection, trigger: passing) { old, new in old != nil && new != nil }
+        .sensoryFeedback(.selection, trigger: day) { _, day in day != nil }
+        .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.7), trigger: isAtLimit) { _, isAtLimit in isAtLimit }
         .onAppear {
             isVisible = true
             flow?.river = simulation

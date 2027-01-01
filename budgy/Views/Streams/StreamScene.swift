@@ -199,6 +199,12 @@ enum StreamMath {
         return result
     }
 
+    /// How open a split is at one height, from `up` 0 at its bottom to 1 where it leaves its stream. The bottom goes first.
+    static func zip(_ progress: Double, up: Double) -> Double {
+        let softness = 0.7
+        return smooth((progress * (1 + softness) - up) / softness)
+    }
+
     static func smooth(_ value: Double) -> Double {
         let v = min(max(value, 0), 1)
         return v * v * (3 - 2 * v)

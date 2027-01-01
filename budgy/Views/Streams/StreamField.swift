@@ -191,6 +191,8 @@ final class StreamSimulation {
     private var labels: [String: (lines: [String], size: Double)] = [:]
     /// How far each stream that splits in place has opened.
     private var opened: [String: Double] = [:]
+    /// How far the words of a stream that splits have moved up out of the way. They go first.
+    private var raised: [String: (value: Double, speed: Double)] = [:]
 
     /// Where a stream starts and where it has finished bending, right now.
     func shape(of id: String) -> (top: StreamMath.Span, y0: Double, landing: StreamMath.Span, y1: Double)? {
@@ -241,8 +243,8 @@ final class StreamSimulation {
                     stream.poured = 1
                     stream.landing = landing
                     stream.split = animated ? 0 : 1
-                    // The stream grows first, then splits.
-                    if !isFirst { stream.startsAt = time + 0.19 }
+                    // The stream grows and its words get out of the way first. Then it splits.
+                    if !isFirst { stream.startsAt = time + 0.24 }
                 }
                 if ribbon.opensInPlace { stream.pour.finish() } else if animated { stream.shape[8] = 0 } else { stream.poured = 1; stream.pour.finish() }
                 newcomers += 1
@@ -315,12 +317,20 @@ final class StreamSimulation {
             streams[id]?.shape[0] = parent.x1 + parent.w1 * branch.start
             streams[id]?.shape[1] = parent.w1 * branch.width
             guard stream.target.opensInPlace else { continue }
-            streams[id]?.shape[3] = parent.x1 + parent.w1 * (branch.start + (stream.landing[0] - branch.start) * stream.split)
-            streams[id]?.shape[4] = parent.w1 * (branch.width + (stream.landing[1] - branch.width) * stream.split)
+            streams[id]?.shape[3] = parent.x1 + parent.w1 * stream.landing[0]
+            streams[id]?.shape[4] = parent.w1 * stream.landing[1]
         }
         opened = streams.values.reduce(into: [:]) { result, stream in
             guard stream.target.opensInPlace, let parent = stream.target.branch?.parent else { return }
             result[parent] = max(result[parent] ?? 0, stream.split)
+        }
+        for ribbon in scene.ribbons where ribbon.splitsAt != nil {
+            let isOpen = scene.ribbons.contains { $0.opensInPlace && $0.branch?.parent == ribbon.id }
+            // On the way back the splits close first, then the words come down.
+            let goal = isOpen || (opened[ribbon.id] ?? 0) > 0.3 ? 1.0 : 0
+            var raise = raised[ribbon.id] ?? (goal, 0)
+            if animated { StreamMath.spring(&raise.value, &raise.speed, to: goal, stiffness: 14, dt: dt) } else { raise = (goal, 0) }
+            raised[ribbon.id] = raise
         }
         // Draining first, then parents, then the splits in front.
         drawOrder = streams.keys.sorted {
@@ -361,18 +371,14 @@ final class StreamSimulation {
         drawLines(trimmed(parent), in: lines)
         let splits = drawOrder.compactMap { streams[$0] }.filter { $0.target.branch?.parent == id && $0.target.opensInPlace }.map { stream in
             var stream = stream
-            let branch = stream.target.branch ?? .init(parent: id, start: 0, width: 1)
             stream.split *= open
-            stream.shape[3] = parent.x1 + parent.w1 * (branch.start + (stream.landing[0] - branch.start) * stream.split)
-            stream.shape[4] = parent.w1 * (branch.width + (stream.landing[1] - branch.width) * stream.split)
             stream.shape[6] += 400
             return stream
         }.sorted { $0.x1 < $1.x1 }
         for stream in splits { drawSplit(stream, in: context, lines: open) }
         for (stream, next) in zip(splits, splits.dropFirst()) {
-            var gap = next
-            (gap.shape[1], gap.shape[3], gap.shape[4]) = (0, stream.x1 + stream.w1, next.x1 - stream.x1 - stream.w1)
-            if gap.w1 > 0.02 { context.fill(outline(gap), with: .color(.canvas)) }
+            let gap = zip(banks(stream), banks(next)).map { Bank(y: $0.y, left: $0.right, right: max($1.left, $0.right), open: $0.open) }
+            context.fill(outline(gap), with: .color(.canvas))
         }
         for stream in splits { drawLabel(stream, in: context) }
     }
@@ -405,7 +411,7 @@ final class StreamSimulation {
 
     /// Words appear once a stream has nearly landed, and go first when it leaves.
     private func labelOpacity(_ stream: Stream) -> Double {
-        if stream.target.opensInPlace { return StreamMath.smooth((stream.split - 0.45) / 0.4) }
+        if stream.target.opensInPlace { return StreamMath.smooth((stream.split - 0.4) / 0.4) }
         return stream.label * StreamMath.smooth((stream.poured - 0.75) / 0.25) * (stream.drainsFrom.map { 1 - StreamMath.smooth((time - $0) / 0.12) } ?? 1)
     }
 
@@ -442,6 +448,38 @@ final class StreamSimulation {
         let pill = CGRect(x: middle - width / 2, y: marker.top - 14, width: width, height: 20)
         context.fill(Path(roundedRect: pill, cornerRadius: 10), with: .color(.ink))
         context.draw(text, at: CGPoint(x: pill.midX, y: pill.midY))
+    }
+
+    /// The sides of a split at one height, and how far it has come apart there.
+    private struct Bank { var y: Double, left: Double, right: Double, open: Double, bend = 1.0 }
+
+    /// A split comes apart from the bottom up, like a zip: 0 where it's still one with its parent, 1 where it's free.
+    private func openness(_ stream: Stream, at y: Double) -> Double {
+        let bottom = stream.target.bottom, up = min(max((bottom - y) / max(bottom - stream.y0, 1), 0), 1)
+        return StreamMath.zip(stream.split, up: up)
+    }
+
+    private func banks(_ stream: Stream) -> [Bank] {
+        let middle = (stream.y0 + stream.y1) / 2
+        func bank(_ y: Double, _ along: Double) -> Bank {
+            let open = openness(stream, at: y), bend = along * open
+            let left = stream.x0 + (stream.x1 - stream.x0) * bend, width = stream.w0 + (stream.w1 - stream.w0) * bend
+            return Bank(y: y, left: left, right: left + width, open: open, bend: bend)
+        }
+        let curve = (0...14).map { step in
+            let u = Double(step) / 14, v = 1 - u
+            return bank(stream.y0 * v * v * v + middle * 3 * u * v + stream.y1 * u * u * u, u * u * (u + 3 * v))
+        }
+        let end = stream.target.bottom, steps = 8
+        let rest = (1...steps).map { bank(stream.y1 + (end - stream.y1) * Double($0) / Double(steps), 1) }
+        return curve + rest + (stream.y1 + stream.tail > end + 0.01 ? [bank(stream.y1 + stream.tail, 1)] : [])
+    }
+
+    private func outline(_ banks: [Bank]) -> Path {
+        Path { path in
+            path.addLines(banks.map { CGPoint(x: $0.left, y: $0.y) } + banks.reversed().map { CGPoint(x: $0.right, y: $0.y) })
+            path.closeSubpath()
+        }
     }
 
     private func outline(_ s: Stream) -> Path {
@@ -490,13 +528,22 @@ final class StreamSimulation {
     /// A split that opens in place is one solid color from the line where it leaves its parent.
     private func drawSplit(_ stream: Stream, in base: GraphicsContext, lines: Double = 1) {
         guard let branch = stream.target.branch, let parent = streams[branch.parent], stream.split > 0.004 else { return }
-        // Until it has begun to part from its neighbors they overlap a little, so no light shows between them.
-        let overlap = 0.3 + min(max(1 - stream.split * 4, 0), 1)
-        var drawn = stream
-        for index in [0, 3] { drawn.shape[index] -= overlap }
-        for index in [1, 4] { drawn.shape[index] += overlap * 2 }
-        let shape = outline(drawn), own = parent.color + (stream.color - parent.color) * min(stream.split * 1.3, 1)
-        base.fill(shape, with: .color(Self.color(own)))
+        let banks = banks(stream)
+        // Where it hasn't parted from its neighbors yet they overlap a little, so no light shows between them.
+        let shape = outline(banks.map { bank in
+            let overlap = 0.3 + min(max(1 - bank.open * 4, 0), 1)
+            return Bank(y: bank.y, left: bank.left - overlap, right: bank.right + overlap, open: bank.open)
+        })
+        if stream.split > 0.999 {
+            base.fill(shape, with: .color(Self.color(stream.color)))
+        } else {
+            // Its own color comes up with the split.
+            let top = stream.y0, bottom = max(stream.y1 + stream.tail, top + 1)
+            let stops = banks.map { bank in
+                Gradient.Stop(color: Self.color(parent.color + (stream.color - parent.color) * min(bank.open * 1.3, 1)), location: min(max((bank.y - top) / (bottom - top), 0), 1))
+            }
+            base.fill(shape, with: .linearGradient(Gradient(stops: stops), startPoint: CGPoint(x: 0, y: top), endPoint: CGPoint(x: 0, y: bottom)))
+        }
         var context = base
         context.clip(to: shape)
         if stream.target.overFraction > 0 {
@@ -576,6 +623,14 @@ final class StreamSimulation {
                 let within = (fraction - branch.start) / branch.width
                 guard within >= 0, within < 1 else { continue }
                 var path = curve(parent, at: fraction)
+                if stream.target.opensInPlace {
+                    for bank in banks(stream) {
+                        let place = within + (0.07 + 0.86 * within - within) * bank.bend
+                        path.addLine(to: CGPoint(x: bank.left + (bank.right - bank.left) * place, y: bank.y))
+                    }
+                    stroke(path, lane: index, stream: parent.order, opacity: strength * Self.laneOpacity(parent, index), in: context)
+                    continue
+                }
                 let middle = (stream.y0 + stream.y1) / 2
                 let start = parent.x1 + parent.w1 * fraction
                 let end = stream.x1 + stream.w1 * (0.07 + 0.86 * within)
@@ -587,7 +642,7 @@ final class StreamSimulation {
             let extra = (stream.w1 - stream.w0) / 24
             guard extra > 0 else { return }
             for index in 0..<Int(extra.rounded(.up)) {
-                let opacity = strength * StreamMath.smooth(extra - Double(index))
+                let opacity = strength * StreamMath.smooth(extra - Double(index)) * (stream.target.opensInPlace ? StreamMath.smooth((stream.split - 0.5) / 0.5) : 1)
                 let shading = GraphicsContext.Shading.linearGradient(
                     Gradient(colors: [.white.opacity(0), .white.opacity(opacity)]),
                     startPoint: CGPoint(x: 0, y: stream.y0 + 14), endPoint: CGPoint(x: 0, y: stream.y0 + 62)
@@ -663,21 +718,23 @@ final class StreamSimulation {
         if ribbon.opensInPlace { return drawSplitLabel(stream, ink: ink, in: context) }
         let width = ribbon.labelsAtTop ? stream.w0 : ribbon.tank?.width ?? stream.w1
         var center = ribbon.labelsAtTop ? stream.x0 + stream.w0 / 2 : stream.x1 + stream.w1 / 2, labelY = ribbon.labelY
-        if let end = ribbon.splitsAt, let opened = opened[ribbon.id] {
+        if let end = ribbon.splitsAt, let raised = raised[ribbon.id]?.value {
             // Its splits need the bottom, so its own words move up out of their way.
-            center += (stream.x0 + stream.w0 / 2 - center) / 2 * opened
-            labelY += ((source.y + source.height + end) / 2 - 3 - labelY) * opened
+            center += (stream.x0 + stream.w0 / 2 - center) / 2 * raised
+            labelY += ((source.y + source.height + end) / 2 - 3 - labelY) * raised
         }
         if ribbon.turnsWhenSlim {
-            let slim = context.opacity * StreamMath.smooth((44 - stream.w1) / 10)
+            let slim = context.opacity * StreamMath.smooth((50 - stream.w1) / 6)
             if slim > 0.01 {
                 var side = base
                 side.opacity = slim
-                side.translateBy(x: center, y: (stream.y1 + stream.y1 + stream.tail) / 2)
+                let middle = (stream.y1 + stream.y1 + stream.tail) / 2
+                calm(stream, behind: CGSize(width: 16, height: 62), at: CGPoint(x: center, y: middle), in: side)
+                side.translateBy(x: center, y: middle)
                 side.rotate(by: .degrees(-90))
                 side.draw(Text(ribbon.title).font(.fixedFigtree(13, weight: .semibold)).foregroundStyle(ink), at: .zero)
             }
-            context.opacity *= StreamMath.smooth((stream.w1 - 48) / 16)
+            context.opacity *= StreamMath.smooth((stream.w1 - 50) / 7)
             guard context.opacity > 0.01 else { return }
         }
         let nameWidth = (ribbon.labelsAtTop ? ribbon.w0 : ribbon.tank?.width ?? ribbon.w1) - 4
@@ -696,7 +753,10 @@ final class StreamSimulation {
             var figure = context
             figure.translateBy(x: center, y: labelY - 5 - 4 * growth)
             let number = context.resolve(Text(value).font(.fixedFigtree(19, weight: .bold)).monospacedDigit().foregroundStyle(ribbon.isValueNegative ? .negative : ink))
-            let fit = min((13 + 6 * growth) / 19, max(width - 6, 1) / max(number.measure(in: CGSize(width: 1_000, height: 100)).width, 1))
+            let space = CGSize(width: 1_000, height: 100), numberWidth = number.measure(in: space).width
+            let fit = min((13 + 6 * growth) / 19, max(width - 6, 1) / max(numberWidth, 1))
+            let title = context.resolve(Text(ribbon.title).font(.fixedFigtree(13, weight: .bold)).foregroundStyle(ink)), titleWidth = title.measure(in: space).width
+            calm(stream, behind: CGSize(width: max(numberWidth * fit, min(titleWidth, width)), height: 36 + 4 * growth), at: CGPoint(x: center, y: labelY + 2 - 2 * growth), in: context)
             figure.scaleBy(x: fit, y: fit)
             figure.draw(number, at: .zero)
             if ribbon.fitsTitle {
@@ -705,20 +765,48 @@ final class StreamSimulation {
                     context.draw(Text(line).font(.fixedFigtree(name.size, weight: .semibold)).foregroundStyle(ink), at: CGPoint(x: center, y: labelY + 11 + Double(index) * 13))
                 }
             } else {
-                context.draw(Text(ribbon.title).font(.fixedFigtree(13, weight: .bold)).foregroundStyle(ink), at: CGPoint(x: center, y: labelY + 11))
+                var name = context
+                name.translateBy(x: center, y: labelY + 11)
+                let narrow = min(1, max(width - 6, 1) / max(titleWidth, 1))
+                name.scaleBy(x: narrow, y: narrow)
+                name.draw(title, at: .zero)
             }
             return
         }
         let label = fitted(ribbon.title, width: nameWidth - 2, in: context)
+        calm(stream, behind: CGSize(width: min(nameWidth, 80), height: label.lines.count > 1 ? 30 : 16), at: CGPoint(x: center, y: labelY), in: context)
         for (index, line) in label.lines.enumerated() {
             let offset = label.lines.count > 1 ? (index == 0 ? -6.5 : 6.5) : 0
             context.draw(Text(line).font(.fixedFigtree(label.size, weight: .semibold)).foregroundStyle(ink), at: CGPoint(x: center, y: labelY + offset))
         }
     }
 
+    /// Lets the moving lines fade away around words, so they read on plain water. It's the stream's own color, thick behind
+    /// the words and gone by its edge, so there's no shape to see.
+    private func calm(_ stream: Stream, behind words: CGSize, at center: CGPoint, in base: GraphicsContext) {
+        let ribbon = stream.target
+        guard ribbon.flows, !ribbon.labelsBelow, ribbon.tank == nil, ribbon.fill >= 1, words.width > 0 else { return }
+        var context = base
+        context.clip(to: ribbon.opensInPlace ? outline(banks(stream)) : outline(trimmed(stream)))
+        // Leaves the edge that says it's over.
+        if ribbon.overFraction > 0 { context.clip(to: Path(CGRect(x: -20, y: 0, width: 10_000, height: ribbon.bottom - 7))) }
+        let reach = CGSize(width: words.width / 2 + 26, height: words.height / 2 + 20), color = Self.color(stream.color)
+        context.translateBy(x: center.x, y: center.y)
+        context.scaleBy(x: reach.width / 100, y: reach.height / 100)
+        // Flat across the words, then an even fade with no edge at either end.
+        let stops = (0...10).map { step in
+            let out = Double(step) / 10
+            return Gradient.Stop(color: color.opacity(0.94 * (1 - StreamMath.smooth(out))), location: 0.42 + 0.58 * out)
+        }
+        context.fill(Path(ellipseIn: CGRect(x: -100, y: -100, width: 200, height: 200)),
+                     with: .radialGradient(Gradient(stops: stops), center: .zero, startRadius: 0, endRadius: 100))
+    }
+
     /// An icon over an amount. There's no room for the name, and the list below has it.
     private func drawSplitLabel(_ stream: Stream, ink: Color, in context: GraphicsContext) {
-        let ribbon = stream.target, x = stream.x1 + stream.w1 / 2
+        let ribbon = stream.target, open = openness(stream, at: ribbon.labelY)
+        let w = stream.w0 + (stream.w1 - stream.w0) * open, x = stream.x0 + (stream.x1 - stream.x0) * open + w / 2
+        calm(stream, behind: CGSize(width: min(stream.w1 - 8, 46), height: 38), at: CGPoint(x: x, y: ribbon.labelY), in: context)
         func draw(_ text: Text, y: Double) {
             let text = context.resolve(text.foregroundStyle(ink))
             let fit = min(1, max(stream.w1 - 6, 1) / max(text.measure(in: CGSize(width: 1_000, height: 100)).width, 1))

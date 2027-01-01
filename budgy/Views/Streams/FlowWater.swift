@@ -59,11 +59,13 @@ struct RiverArrival: Equatable {
 /// Today. Then each group's color chases it through. Every move is long and overlaps the next, so nothing stops or starts alone.
 struct FlowWater {
     /// The last moment, and how many seconds getting there takes.
-    static let end = 1.3, seconds = 3.0
-    /// It leaves gently, builds, and then keeps its speed.
+    static let end = 1.24, seconds = 1.6
+    /// It leaves gently, builds, and then keeps its speed. Most of the quickness comes from starting each part sooner,
+    /// not from moving the water faster.
     static func moment(_ seconds: Double) -> Double {
-        let pace = max(seconds, 0) / 2.52
-        return min(pace < 1 ? pace * (0.42 + 0.58 * pace) : 1 + 1.58 * (pace - 1), end)
+        let build = 0.6, first = 0.45, time = max(seconds, 0)
+        let speed = end / (build * (1 + first) / 2 + Self.seconds - build)
+        return min(speed * (time < build ? time * (first + (1 - first) * time / (2 * build)) : build * (1 + first) / 2 + time - build), end)
     }
     static func part(_ time: Double, _ from: Double, _ length: Double) -> Double { StreamMath.smooth((time - from) / length) }
 
@@ -76,6 +78,8 @@ struct FlowWater {
     }
 
     private static let turn = 32.0
+    /// When the colors set off after the water.
+    private static let chase = 0.5
 
     let time: Double
     /// The river's course, moved to where it is on screen.
@@ -96,7 +100,7 @@ struct FlowWater {
         ceiling = ceilings.today + (ceilings.budget - ceilings.today) * part(0, 0.42)
         lift = (start.end - min(ceilings.today, ceilings.budget) + 14) * part(0.02, 0.42)
         // The stream holds its place until the river is running right. Then it slides out to the left.
-        let slide = part(0.38, 0.42), a = start.landing.start, b = a + start.landing.width
+        let slide = part(0.31, 0.36), a = start.landing.start, b = a + start.landing.width
         left = a + (course.first - 100 - a) * slide
         right = b + (course.first - 60 - b) * slide
     }
@@ -114,7 +118,7 @@ struct FlowWater {
     /// Each line of the front makes one long move, from where it hangs to past the right side. The lower ones leave first.
     private func ahead(_ line: Double) -> Double {
         let from = left + (right - left) * line
-        return from + (out - from) * part(0.1 + 0.17 * line, 0.54)
+        return from + (out - from) * part(0.03 + 0.17 * line, 0.52)
     }
 
     private func bottom(_ x: Double) -> Double {
@@ -164,9 +168,9 @@ struct FlowWater {
 
     /// How far each group's color has got. Each sets off just behind the one above it, and the days to come go last.
     var arrival: RiverArrival? {
-        guard time > 0.56 else { return nil }
+        guard time > Self.chase else { return nil }
         func chase(_ late: Double) -> Double {
-            let u = min(max((time - 0.56 - late) / 0.62, 0), 1)
+            let u = min(max((time - Self.chase - late) / 0.62, 0), 1)
             return course.first - 4 + (course.last - course.first + RiverArrival.nose * 1.6 + 60) * (1 - pow(1 - u, 1.7) * (1 + 0.7 * u))
         }
         let apart = 0.11 / Double(max(course.groupCount - 1, 1))

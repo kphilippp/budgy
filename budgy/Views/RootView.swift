@@ -134,6 +134,19 @@ struct RootView: View {
                 context.insert(Goal(name: "Italy in May", systemImage: "airplane", colorName: "blue", targetAmount: 2_400, contributionPerPaycheck: 200))
                 context.insert(Goal(name: "New laptop", systemImage: "laptopcomputer", colorName: "orange", targetAmount: 1_500, contributionPerPaycheck: 100))
             }
+            // `-BudgyManyGoals YES` adds seven more, one of them finished and one paused.
+            if UserDefaults.standard.bool(forKey: "BudgyManyGoals"), ((try? context.fetchCount(FetchDescriptor<Goal>())) ?? 0) < 5 {
+                let more: [(String, String, String, Double, Double, Double)] = [
+                    ("House", "house.fill", "green", 32_000, 18_400, 275), ("Car", "car.fill", "teal", 6_000, 2_600, 100), ("Certificate", "graduationcap.fill", "purple", 1_200, 240, 40),
+                    ("Holiday gifts", "gift.fill", "red", 600, 0, 30), ("Mom's 60th", "sparkles", "pink", 200, 50, 25), ("Camera", "camera.fill", "indigo", 900, 900, 50), ("Moving", "star.fill", "gray", 1_600, 400, 0)
+                ]
+                for (index, goal) in more.enumerated() {
+                    let new = Goal(name: goal.0, systemImage: goal.1, colorName: goal.2, targetAmount: goal.3, savedAmount: goal.4, contributionPerPaycheck: goal.5)
+                    new.sortOrder = index + 2
+                    if index == 1 { new.deadline = Calendar.current.date(byAdding: .month, value: 9, to: .now) }
+                    context.insert(new)
+                }
+            }
             // `-BudgyCard YES` makes the demo card 41% full, with dates and a payment made yesterday.
             if UserDefaults.standard.bool(forKey: "BudgyCard"), let all = try? context.fetch(FetchDescriptor<Account>()),
                let card = all.first(where: { $0.kind == .creditCard }), let checking = all.first(where: { $0.kind == .checking }), card.statementClosingDay == 0 {

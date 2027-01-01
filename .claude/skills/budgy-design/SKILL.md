@@ -35,7 +35,8 @@ Platform: iOS 27.2+, SwiftUI. Check every screen in light **and** dark.
 | Dragging sideways inside a scrolling page | `budgy/Views/Streams/SidewaysPan.swift` |
 | Ask Budgy: the conversation, and the picture drawn from the same numbers as the answer (`AdvisorTopic`, `AnswerPicture`) | `budgy/Advisor/` |
 | The logo opening: `BudgyMark`, `OpeningView`, `Opening` (its launch-screen twin is `LaunchMark` in the assets) | `budgy/Views/Streams/Opening.swift` |
-| How a page describes its streams (the pattern to copy) | `TodayStreams`, `GoalStreams`, `AccountStreams`, each beside its page |
+| How a page describes its streams (the pattern to copy) | `TodayStreams`, `AccountStreams`, each beside its page |
+| Goals' blocks: amounts and how they pack (`GoalBlocks`, `BlockArrangement`), drawing and dragging (`GoalBlocksField`) | `budgy/Views/Goals/` |
 | Colors | `budgy/Views/Components/Palette.swift` |
 | Figtree text styles, `MoneyText`, `Motion`, `Radius`, `.budgyCanvas()`, `Haptics`, `.pressable` | `budgy/Views/Components/DesignSystem.swift` |
 | `.card()`, `SectionHeader`, `BudgetBar`, `ProgressBar` | `budgy/Views/Components/Theme.swift` |
@@ -72,8 +73,8 @@ Platform: iOS 27.2+, SwiftUI. Check every screen in light **and** dark.
   river across the month, as wide as you were spending; the banks are an even day. Past them the river gets a red edge, never a red fill: the streams keep their colors and carry their own amounts. A wider stretch is always drawn wider, and inside the river small groups get extra room beside big ones (`BudgetRiver.sharing`), more so when it is stretched taller. Stretching makes it take up more of the page and pushes the list down until it fills what's on screen; from there the page holds still and only the river inside thickens. Nothing is ever cut off: `RiverHeight.thickness` draws thin stretches 1.6 times thicker and eases thick ones off near the edges, the same for the banks. Zoomed out, each week is one level width; days show only zoomed in. A pinch
   stretches it into days under the fingers and only settles when they lift or reach the end; tapping a week and the "Day by
   day" button do the same. Opening a group leaves only its water between its own banks. Sort has no
-  streams: see below. Goals, monthly saving into tanks that fill (`tank`), with handles on
-  the edges to move money between neighbors. Accounts, everything you have pouring into one bar, then
+  streams: see below. Goals has no
+  streams either: see Blocks below. Accounts, everything you have pouring into one bar, then
   into yours and owed.
 - **Walkthrough:** stops live in `Tour.stops` (`Views/Tour.swift`). Mark anything new it should light with `.tourSpot(_:)`,
   and give a stop `emptyText` when its page can be empty. The light goes to where a thing *will* be after scrolling, so
@@ -118,6 +119,13 @@ line where they leave their parent, never a blend.
 move it, tap to do it by buttons; a small chip with its name curves into the new group. Approve one group or
 all of them, with Undo always there. A place is remembered on approval only when everything from it went to
 one group, and never for payment apps.
+
+**Goals** (`GoalsView`, `GoalBlocks`): every goal is a flat block, as big as what it gets each month, and the page fits one
+screen. The user picked this over tanks, which were "too childish": never jars, tanks or other containers. Drag from one
+block to another to move $50 a month, or from "Not assigned"; tap one and it grows over the others with its controls.
+The arrangement is kept while amounts change (`BlockArrangement.updated`), so edges slide and blocks never shuffle; it
+starts over only for a new goal or a block under 64 by 44 points. A block's words are laid out at their final size so nothing wraps
+mid-motion. Every move and added amount has Undo. At accessibility text sizes the blocks become a list. Keep words few.
 
 ## 3. Color
 
@@ -230,7 +238,7 @@ xcrun simctl launch booted com.kevinphilip.budgy -BudgyDemo YES -BudgyNoPayday Y
 `-BudgyTour 0` starts the walkthrough at that stop, `-BudgyCard YES` fills in the demo card's dates and a payment, `-BudgyScore YES` types in five credit scores and adds two cards, `-BudgyTwice YES` adds a double charge to flag.
 `-BudgyOpen bills|bill|found|transactions|purchase|group|months|days|debt|settings|ask|paycheck|themes|icons|costs|credit` opens a screen
 directly, `-BudgyAsk "Can I spend $400?|What bills are due?"` asks each question in Ask Budgy,
-and `-BudgyGoals YES` adds two goals to an account with none.
+`-BudgyGoals YES` adds two goals to an account with none, and `-BudgyManyGoals YES` adds seven more.
 
 ## Before you call it done
 

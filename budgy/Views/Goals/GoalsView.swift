@@ -1,7 +1,7 @@
 import SwiftUI
 import SwiftData
 
-/// Goals: monthly saving pouring into each goal, and when you'll get there.
+/// Goals: every goal as a block, as big as what it gets each month.
 struct GoalsView: View {
     @State private var showNewGoal = false
 
@@ -26,16 +26,14 @@ struct GoalsView: View {
 
 /// Everything Goals shows, worked out once when the data changes, so dragging never waits on math.
 private struct GoalsData {
-    var engine: FinanceEngine
     var goals: [Goal]
-    var plan: StreamPlan
+    var blocks: GoalBlocks
     var fund: EmergencyFundStatus
     var cards: [Account]
 
     init(engine: FinanceEngine) {
-        self.engine = engine
         goals = engine.goals.filter { !$0.isArchived }
-        plan = engine.streamPlan()
+        blocks = GoalBlocks(engine: engine, goals: goals, plan: engine.streamPlan())
         fund = engine.emergencyFund
         cards = engine.includedAccounts.filter { $0.kind == .creditCard }
     }
@@ -43,175 +41,209 @@ private struct GoalsData {
 
 private struct GoalsPage: View {
     @Environment(\.modelContext) private var context
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("streamColumns") private var columns = false
     var data: GoalsData
     var addGoal: () -> Void
 
-    @State private var page = 0
-    @State private var shift: GoalStreams.Shift?
-    /// The goal opened by tapping its tank.
-    @State private var opened: Goal?
+    /// The block that's open.
+    @State private var opened: String?
+    /// The goal whose own page is showing.
+    @State private var detail: Goal?
+    @State private var notice: Notice?
+    @State private var housekeeping: Task<Void, Never>?
     @State private var moves = 0
+    @State private var undone = 0
 
-    private var engine: FinanceEngine { data.engine }
+    /// What just happened, and how each goal was before it.
+    private struct Notice {
+        var id = UUID()
+        var text: String
+        var before: [(goal: Goal, perPaycheck: Double, saved: Double)]
+        /// Money added so far, when it's the same goal again.
+        var added: Double?
+    }
+
+    private static let rowHeight = 50.0
+    /// Words on the blocks are a fixed size, so very large text gets a list instead.
+    private var showsBlocks: Bool { !data.goals.isEmpty && !typeSize.isAccessibilitySize }
+    private var hasCards: Bool { !data.cards.isEmpty }
 
     var body: some View {
-        let streams = GoalStreams(goals: data.goals, plan: data.plan, paychecks: engine.paychecksPerMonth, page: page, shift: shift)
-        let target = data.goals.reduce(0) { $0 + $1.targetAmount }
-
-        StreamPage(facts: facts(streams)) {
-            StreamHeader(title: "Saved toward goals", amount: data.goals.reduce(0) { $0 + $1.savedAmount }) {
+        StreamPage {
+            StreamHeader(title: "Saved", amount: data.goals.reduce(0) { $0 + $1.savedAmount }) {
                 if !data.goals.isEmpty {
-                    Text("of \(target.currencyWhole)")
-                    Text("\(streams.monthly.currencyWhole) a month")
+                    Text("\(data.blocks.monthly.currencyWhole) a month").contentTransition(.numericText(value: data.blocks.monthly))
+                    if data.blocks.unassigned > 0 { Text("\(data.blocks.unassigned.currencyWhole) not assigned").contentTransition(.numericText(value: data.blocks.unassigned)) }
                 }
             }
+            .animation(Motion.animation(Motion.gentle, reduceMotion: reduceMotion), value: data.blocks.blocks)
         } stage: {
-            if !data.goals.isEmpty {
-                StreamField(height: GoalStreams.height, scene: streams.scene) { tap($0) }
-                    .overlay { GoalHandles(streams: streams, shift: $shift, commit: commit) }
-            }
+            if showsBlocks { field }
         } listHeader: {
-            if data.goals.isEmpty {
-                StreamListHeader(title: "No goals yet", showsColumns: false)
-            } else {
-                StreamListHeader(title: "When you'll get there", detail: "", showsColumns: data.goals.count > 2)
-            }
+            if data.goals.isEmpty { StreamListHeader(title: "No goals yet", showsColumns: false) }
         } content: {
-            VStack(alignment: .leading, spacing: 6) {
-                if data.goals.isEmpty {
-                    ListNote("Save up for a trip, a laptop, or anything else. Budgy sets part of each paycheck aside and shows when you'll get there.")
+            if !showsBlocks {
+                VStack(alignment: .leading, spacing: 6) {
+                    if data.goals.isEmpty {
+                        ListNote("Save up for a trip, a laptop, or anything else. Budgy sets part of each paycheck aside and shows when you'll get there.")
+                    }
+                    StreamList(rows: data.goals.compactMap(row), columns: columns)
+                    AddRowButton("Add a goal", action: addGoal)
                 }
-                StreamList(rows: data.goals.map { row($0, streams: streams) }, columns: columns)
-                if streams.goals.count > 1, streams.monthly > 0 {
-                    ListNote("Drag the round handles to move money between goals.")
+                .padding(.horizontal, 8)
+            }
+            VStack(spacing: 0) {
+                PlainLinkRow(title: "Emergency fund", value: "\(data.fund.monthsCovered.formatted(.number.precision(.fractionLength(1)))) months", height: Self.rowHeight) { EmergencyFundView(fund: data.fund) }
+                if hasCards {
+                    PlainLinkRow(title: "Card debt", value: data.cards.reduce(0) { $0 + max($1.balance, 0) }.currencyWhole, height: Self.rowHeight) { DebtPayoffView(cards: data.cards) }
                 }
-                AddRowButton("Add a goal", action: addGoal)
             }
             .padding(.horizontal, 8)
+        }
+        .overlay(alignment: .bottom) { noticeBar }
+        .navigationDestination(item: $detail) { GoalDetailView(goal: $0) }
+        .sensoryFeedback(.success, trigger: moves)
+        .sensoryFeedback(.impact(weight: .light), trigger: undone)
+    }
 
-            EmergencyFundSection(fund: data.fund)
-            if !data.cards.isEmpty {
-                LinkRow(title: "Debt payoff", detail: "Compare ways to pay down your cards") { DebtPayoffView(cards: data.cards) }
+    // MARK: Blocks
+
+    private var field: some View {
+        let count = data.blocks.blocks.count
+        // Fills the screen down to the rows below it, so the whole page shows at once.
+        let below = 10 + 4 + 32 + Self.rowHeight * (hasCards ? 2 : 1)
+        return GeometryReader { proxy in
+            let least = BlockArrangement.height(count: count, width: proxy.size.width)
+            GoalBlocksField(blocks: data.blocks, size: proxy.size, dragsAnyDirection: proxy.size.height > least + 0.5, opened: $opened,
+                            actions: .init(move: move, change: change, add: add, details: { id in detail = goal(id) }))
+        }
+        .padding(.horizontal, 24)
+        .containerRelativeFrame(.vertical) { height, _ in max(height - below, BlockArrangement.height(count: count, width: 354)) }
+    }
+
+    private func goal(_ id: String) -> Goal? { data.goals.first { $0.id.uuidString == id } }
+
+    // MARK: Changes
+
+    private func move(from: String, to: String, perPaycheck amount: Double) {
+        let changes = [(goal(from), -amount), (goal(to), amount)].compactMap { goal, change in goal.map { (goal: $0, change: change) } }
+        guard amount > 0, !changes.isEmpty else { return }
+        func name(_ id: String) -> String { goal(id)?.name ?? "not assigned" }
+        let text = goal(to) == nil ? "\(name(from)) gets \((amount * data.blocks.paychecks).currencyWhole) less a month"
+            : goal(from) == nil ? "\(name(to)) gets \((amount * data.blocks.paychecks).currencyWhole) more a month"
+            : "\((amount * data.blocks.paychecks).currencyWhole) a month moved to \(name(to))"
+        notice = Notice(text: text, before: changes.map { ($0.goal, $0.goal.contributionPerPaycheck, $0.goal.savedAmount) })
+        for (goal, change) in changes { goal.contributionPerPaycheck = max(goal.contributionPerPaycheck + change, 0) }
+        moves += 1
+        save()
+    }
+
+    private func change(_ id: String, steps: Double) {
+        guard let goal = goal(id) else { return }
+        // Undo would put back an older amount than the one just chosen.
+        notice = nil
+        goal.contributionPerPaycheck = max(goal.contributionPerPaycheck + steps * GoalBlocks.step, 0)
+        save()
+    }
+
+    private func add(_ id: String, amount: Double) {
+        guard let goal = goal(id), goal.remaining > 0 else { return }
+        let amount = min(amount, goal.remaining)
+        if var last = notice, let added = last.added, last.before.first?.goal.id == goal.id {
+            last.added = added + amount
+            last.text = "Added \((added + amount).currencyWhole) to \(goal.name)"
+            notice = last
+        } else {
+            notice = Notice(text: "Added \(amount.currencyWhole) to \(goal.name)", before: [(goal, goal.contributionPerPaycheck, goal.savedAmount)], added: amount)
+        }
+        goal.savedAmount += amount
+        moves += 1
+        save()
+    }
+
+    private func undo() {
+        guard let last = notice else { return }
+        notice = nil
+        for (goal, perPaycheck, saved) in last.before where goal.modelContext != nil {
+            goal.contributionPerPaycheck = perPaycheck
+            goal.savedAmount = saved
+        }
+        undone += 1
+        save()
+    }
+
+    /// Saves now, and lets everything that depends on it catch up once the taps stop, so the blocks never hitch.
+    private func save() {
+        try? context.save()
+        housekeeping?.cancel()
+        housekeeping = Task {
+            try? await Task.sleep(for: .seconds(0.8))
+            if !Task.isCancelled { SyncService.performHousekeeping(context: context) }
+        }
+    }
+
+    private var noticeBar: some View {
+        ZStack {
+            if let notice {
+                NoticeBar(text: notice.text, undo: undo) { if self.notice?.id == notice.id { self.notice = nil } }
+                    .id(notice.id)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 8)
+                    .transition(reduceMotion ? .opacity : .offset(y: 24).combined(with: .opacity))
             }
         }
-        .navigationDestination(item: $opened) { GoalDetailView(goal: $0) }
-        .sensoryFeedback(.success, trigger: moves)
+        .animation(Motion.animation(Motion.standard, reduceMotion: reduceMotion), value: notice?.id)
     }
 
-    private func tap(_ id: Ribbon.ID) {
-        if id == GoalStreams.moreID { page += 1 }
-        else if let goal = data.goals.first(where: { $0.id.uuidString == id }) { opened = goal }
-    }
+    // MARK: List
 
-    /// Saves where the handle was let go. Whatever one goal gains, its neighbor gives up.
-    private func commit(_ shift: GoalStreams.Shift) {
-        defer { self.shift = nil }
-        guard abs(shift.amount) >= 0.01 else { return }
-        for (id, change) in [(shift.from, shift.amount), (shift.to, -shift.amount)] {
-            guard let goal = data.goals.first(where: { $0.id.uuidString == id }) else { continue }
-            goal.contributionPerPaycheck = max(goal.contributionPerPaycheck + change, 0)
-        }
-        moves += 1
-        try? context.save()
-        SyncService.performHousekeeping(context: context)
-    }
-
-    private func row(_ goal: Goal, streams: GoalStreams) -> StreamRow {
-        // While dragging, show the amount it would land on.
-        var perPaycheck = goal.isComplete ? 0 : goal.contributionPerPaycheck
-        if let shift {
-            if shift.from == goal.id.uuidString { perPaycheck += shift.amount }
-            if shift.to == goal.id.uuidString { perPaycheck -= shift.amount }
-        }
-        let finish = engine.projectedCompletion(for: goal, perPaycheck: perPaycheck)
-        let required = engine.requiredPerPaycheck(for: goal)
-        var detail = "\((perPaycheck * streams.paychecks).currencyWhole) a month"
-        if let required, perPaycheck + 0.5 < required { detail = "Needs \((required * streams.paychecks).currencyWhole) a month" }
+    private func row(_ goal: Goal) -> StreamRow? {
+        guard let block = data.blocks.blocks.first(where: { $0.goalID == goal.id }) else { return nil }
         return StreamRow(
-            id: goal.id.uuidString, name: goal.name,
-            detail: goal.isComplete ? "All saved" : detail,
-            value: goal.savedAmount,
-            valueText: goal.isComplete ? "Done" : perPaycheck <= 0 ? "Paused" : finish?.formatted(.dateTime.month(.abbreviated).year()) ?? "50+ years",
-            note: "\(goal.savedAmount.currencyWhole) of \(goal.targetAmount.currencyWhole)" + (goal.deadline.map { " by \($0.formatted(.dateTime.month(.abbreviated).day().year()))" } ?? ""),
-            fraction: goal.progress, color: .stream(named: goal.colorName), destination: .goal(goal)
+            id: block.id, name: block.name, detail: block.isComplete ? "All saved" : "\(block.month.currencyWhole) a month",
+            value: block.saved, valueText: block.finish,
+            note: "\(block.saved.currencyWhole) of \(block.target.currencyWhole)" + (block.isLate ? ", late" : ""),
+            fraction: block.level, color: block.color, destination: .goal(goal)
         )
     }
-
-    private func facts(_ streams: GoalStreams) -> [Fact] {
-        let toGoals = streams.goals.reduce(0) { $0 + $1.perPaycheck }
-        return [
-            Fact(title: "Fund lasts", value: "\(data.fund.monthsCovered.formatted(.number.precision(.fractionLength(1)))) months", detail: "with no income"),
-            Fact(title: "Saving", value: data.plan.income > 0 ? (data.plan.savingTotal / data.plan.income).formatted(.percent.precision(.fractionLength(0))) : data.plan.savingTotal.currencyWhole,
-                 detail: data.plan.income > 0 ? "of your income" : "a month"),
-            engine.schedule == nil
-                ? Fact(title: "Next deposit", value: "Not set", detail: "add your payday")
-                : Fact(title: "Next deposit", value: toGoals.currencyWhole, detail: engine.nextPayday.relativeDayText)
-        ]
-    }
 }
 
-/// The round grips on the edges between streams.
-private struct GoalHandles: View {
-    var streams: GoalStreams
-    @Binding var shift: GoalStreams.Shift?
-    var commit: (GoalStreams.Shift) -> Void
+/// A plain line that opens another screen.
+private struct PlainLinkRow<Destination: View>: View {
+    var title: String
+    var value: String
+    var height: Double
+    @ViewBuilder var destination: () -> Destination
 
     var body: some View {
-        GeometryReader { proxy in
-            let width = proxy.size.width
-            ForEach(streams.handles(width: width)) { handle in
-                GoalHandle(handle: handle, streams: streams, width: width, shift: $shift, commit: commit)
-                    .position(x: handle.x, y: 37)
+        NavigationLink(destination: destination) {
+            HStack(spacing: 8) {
+                Text(title)
+                Spacer(minLength: 8)
+                Text(value).monospacedDigit()
+                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.inkTertiary)
             }
+            .font(.subheadline.weight(.semibold))
+            .frame(minHeight: height)
+            .overlay(alignment: .top) { Rectangle().fill(Color.hairline).frame(height: 1) }
+            .contentShape(.rect)
         }
+        .buttonStyle(.pressable)
     }
 }
 
-private struct GoalHandle: View {
-    var handle: GoalStreams.Handle
-    var streams: GoalStreams
-    var width: Double
-    @Binding var shift: GoalStreams.Shift?
-    var commit: (GoalStreams.Shift) -> Void
-
-    /// What each side had when the finger went down.
-    @State private var start: (left: Double, right: Double)?
-    private var isDown: Bool { start != nil }
+private struct EmergencyFundView: View {
+    var fund: EmergencyFundStatus
 
     var body: some View {
-        StreamGrip()
-        .scaleEffect(isDown ? 1.18 : 1)
-        .animation(Motion.quick, value: isDown)
-        .frame(width: 44, height: 44)
-        .contentShape(.circle)
-        .gesture(drag)
-        .sensoryFeedback(.selection, trigger: isDown) { _, isDown in isDown }
-        .accessibilityElement()
-        .accessibilityLabel("Split between \(handle.left.name) and \(handle.right.name)")
-        .accessibilityValue("\((handle.left.perPaycheck * streams.paychecks).currencyWhole) and \((handle.right.perPaycheck * streams.paychecks).currencyWhole) a month")
-        .accessibilityAdjustableAction { direction in
-            let step = direction == .increment ? GoalStreams.step : -GoalStreams.step
-            commit(moved(by: step, left: handle.left.perPaycheck, right: handle.right.perPaycheck))
+        ScrollView {
+            EmergencyFundSection(fund: fund).padding(.horizontal, 16).padding(.bottom, 32)
         }
-    }
-
-    private func moved(by amount: Double, left: Double, right: Double) -> GoalStreams.Shift {
-        GoalStreams.Shift(from: handle.left.id, to: handle.right.id, amount: GoalStreams.stepped(amount, left: left, right: right))
-    }
-
-    private var drag: SidewaysPan {
-        SidewaysPan(anyDirection: true) { moved in
-            let start = start ?? (handle.left.perPaycheck, handle.right.perPaycheck)
-            self.start = start
-            let next = self.moved(by: moved.width * streams.dollarsPerPoint(width: width), left: start.left, right: start.right)
-            if next != shift { shift = next }
-        } onEnd: { moved in
-            guard let start else { return }
-            self.start = nil
-            guard let moved else { shift = nil; return }
-            commit(self.moved(by: moved.width * streams.dollarsPerPoint(width: width), left: start.left, right: start.right))
-        }
+        .budgyCanvas()
+        .navigationTitle("Emergency fund")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 
@@ -230,7 +262,9 @@ private struct EmergencyFundSection: View {
     }
 
     var body: some View {
-        PageSection(title: "Emergency fund", trailing: "\(fund.amount.currencyWhole) saved") {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Saved").font(.subheadline.weight(.medium)).foregroundStyle(.inkSecondary)
+            MoneyText(fund.amount, size: 38)
             VStack(alignment: .leading, spacing: 8) {
                 Capsule()
                     .fill(Color.hairline)
@@ -385,7 +419,7 @@ struct GoalDetailView: View {
                             .tint(color)
                         if let finish = engine.projectedCompletion(for: goal, perPaycheck: whatIf) {
                             let current = status.projectedDate
-                            Text("You'd finish **\(finish.formatted(.dateTime.month(.wide).year()))**" + comparison(finish, current))
+                            Text("You'd finish \(Text(finish.formatted(.dateTime.month(.wide).year())).bold())\(comparison(finish, current))")
                                 .font(.subheadline)
                         } else {
                             Text("Move the slider to see when you'd finish.")

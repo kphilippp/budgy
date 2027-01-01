@@ -144,9 +144,9 @@ struct StreamPour {
 final class StreamSimulation {
     private struct Stream {
         var target: Ribbon
-        /// x0, w0, y0, x1, w1, y1, tail, fill, tank level
+        /// x0, w0, y0, x1, w1, y1, tail, fill
         var shape: [Double]
-        var speed = [Double](repeating: 0, count: 9)
+        var speed = [Double](repeating: 0, count: 8)
         var color: SIMD4<Double>
         /// How much of it is there, 0 to 1.
         var poured = 0.0
@@ -171,7 +171,6 @@ final class StreamSimulation {
         var y1: Double { shape[5] }
         var tail: Double { shape[6] }
         var fill: Double { shape[7] }
-        var level: Double { shape[8] }
     }
 
     private static let stiffness = StreamMath.stiffness
@@ -227,8 +226,7 @@ final class StreamSimulation {
         for (order, ribbon) in scene.ribbons.enumerated() {
             let resolved = ribbon.color.resolve(in: environment)
             let color = SIMD4(Double(resolved.red), Double(resolved.green), Double(resolved.blue), Double(resolved.opacity))
-            let level = ribbon.tank?.level ?? 0
-            var goal = [ribbon.x0, ribbon.w0, ribbon.y0, ribbon.x1, ribbon.w1, ribbon.y1, ribbon.tail, ribbon.fill, level]
+            let goal = [ribbon.x0, ribbon.w0, ribbon.y0, ribbon.x1, ribbon.w1, ribbon.y1, ribbon.tail, ribbon.fill]
             let landing = Self.landing(ribbon, in: scene)
             if ribbon.opensInPlace { streams[ribbon.id]?.drainsFrom = nil }
             guard var stream = streams[ribbon.id], stream.drainsFrom == nil, animated else {
@@ -246,15 +244,13 @@ final class StreamSimulation {
                     // The stream grows and its words get out of the way first. Then it splits.
                     if !isFirst { stream.startsAt = time + 0.24 }
                 }
-                if ribbon.opensInPlace { stream.pour.finish() } else if animated { stream.shape[8] = 0 } else { stream.poured = 1; stream.pour.finish() }
+                if ribbon.opensInPlace { stream.pour.finish() } else if !animated { stream.poured = 1; stream.pour.finish() }
                 newcomers += 1
                 streams[ribbon.id] = stream
                 continue
             }
             stream.target = ribbon
             stream.order = order
-            // A tank starts to fill once its stream has almost reached it.
-            if stream.poured < 0.7 { goal[8] = 0 }
             for index in goal.indices {
                 if ribbon.isHeld, index < 2 {
                     stream.shape[index] = goal[index]
@@ -390,9 +386,7 @@ final class StreamSimulation {
     func draw(in context: inout GraphicsContext, scene: StreamScene) {
         for id in drawOrder {
             if let stream = streams[id] {
-                drawTank(stream, water: false, in: context)
                 draw(trimmed(stream), in: context)
-                drawTank(stream, water: true, in: context)
             }
         }
         drawSource(in: context)
@@ -562,43 +556,6 @@ final class StreamSimulation {
         Color(.sRGB, red: value.x, green: value.y, blue: value.z, opacity: value.w)
     }
 
-    /// The container under a goal's stream: a faint shape behind the stream, then the water in front of it.
-    private func drawTank(_ stream: Stream, water: Bool, in base: GraphicsContext) {
-        guard let tank = stream.target.tank else { return }
-        var context = base
-        context.opacity = StreamMath.smooth(stream.poured / 0.5) * (stream.drainsFrom.map { 1 - StreamMath.smooth((time - $0) / Self.drainTime) } ?? 1)
-        let frame = CGRect(x: stream.x1 + (stream.w1 - tank.width) / 2, y: stream.y1, width: tank.width, height: tank.height)
-        let shape = UnevenRoundedRectangle(topLeadingRadius: 4, bottomLeadingRadius: 18, bottomTrailingRadius: 18, topTrailingRadius: 4).path(in: frame)
-        guard water else { return context.fill(shape, with: .color(tank.color.opacity(0.16))) }
-
-        let level = min(max(stream.level, 0), 1), surface = frame.maxY - frame.height * level
-        if level > 0.004 {
-            var inside = context
-            inside.clip(to: shape)
-            let wave = min(2.2, frame.height * level / 4)
-            let path = Path { path in
-                path.move(to: CGPoint(x: frame.minX, y: frame.maxY))
-                for x in stride(from: 0, through: frame.width + 4, by: 4) {
-                    path.addLine(to: CGPoint(x: frame.minX + x, y: surface + sin(x * 0.09 + time * 2.2 + Double(stream.order)) * wave))
-                }
-                path.addLine(to: CGPoint(x: frame.maxX, y: frame.maxY))
-                path.closeSubpath()
-            }
-            inside.fill(path, with: .color(tank.color))
-        }
-        // How full it is: in the water once it's deep enough, resting on top of it until then.
-        let isDeep = frame.height * level > 34
-        let text = context.resolve(Text(tank.level.formatted(.percent.precision(.fractionLength(0)).rounded(rule: .down)))
-            .font(.fixedFigtree(16, weight: .bold)).monospacedDigit().foregroundStyle(isDeep ? .onStream : Color.ink))
-        let center = CGPoint(x: frame.midX, y: isDeep ? frame.maxY - 17 : surface - 17)
-        if !isDeep {
-            let size = text.measure(in: CGSize(width: 1_000, height: 100))
-            let pill = CGRect(x: center.x - size.width / 2 - 7, y: center.y - 11, width: size.width + 14, height: 22)
-            context.fill(Path(roundedRect: pill, cornerRadius: 11), with: .color(.canvas))
-        }
-        context.draw(text, at: center)
-    }
-
     private func drawPace(_ pace: StreamScene.Pace, y: Double, in context: GraphicsContext) {
         let line = Path { path in
             path.move(to: CGPoint(x: source.x, y: y))
@@ -716,7 +673,7 @@ final class StreamSimulation {
         let onPale = Color(light: ThemePalette.darkLabel, dark: ThemePalette.darkLabel)
         let ink: Color = ribbon.labelsBelow ? .ink : ribbon.isPale ? (ribbon.flows ? onPale : .ink) : .onStream
         if ribbon.opensInPlace { return drawSplitLabel(stream, ink: ink, in: context) }
-        let width = ribbon.labelsAtTop ? stream.w0 : ribbon.tank?.width ?? stream.w1
+        let width = ribbon.labelsAtTop ? stream.w0 : stream.w1
         var center = ribbon.labelsAtTop ? stream.x0 + stream.w0 / 2 : stream.x1 + stream.w1 / 2, labelY = ribbon.labelY
         if let end = ribbon.splitsAt, let raised = raised[ribbon.id]?.value {
             // Its splits need the bottom, so its own words move up out of their way.
@@ -737,15 +694,7 @@ final class StreamSimulation {
             context.opacity *= StreamMath.smooth((stream.w1 - 50) / 7)
             guard context.opacity > 0.01 else { return }
         }
-        let nameWidth = (ribbon.labelsAtTop ? ribbon.w0 : ribbon.tank?.width ?? ribbon.w1) - 4
-
-        if let value = ribbon.topValue {
-            let text = context.resolve(Text(value).font(.fixedFigtree(13, weight: .bold)).monospacedDigit().foregroundStyle(ribbon.isPale ? (ribbon.flows ? onPale : .ink) : .onStream))
-            if text.measure(in: CGSize(width: 1_000, height: 100)).width + 6 < stream.w0 {
-                let along = 0.24
-                context.draw(text, at: CGPoint(x: (stream.x0 + stream.w0 / 2) * (1 - along) + center * along, y: stream.y0 + 32))
-            }
-        }
+        let nameWidth = (ribbon.labelsAtTop ? ribbon.w0 : ribbon.w1) - 4
 
         if let value = ribbon.value {
             // The amount grows with its stream. Scaling the drawing keeps the growth smooth.
@@ -785,7 +734,7 @@ final class StreamSimulation {
     /// the words and gone by its edge, so there's no shape to see.
     private func calm(_ stream: Stream, behind words: CGSize, at center: CGPoint, in base: GraphicsContext) {
         let ribbon = stream.target
-        guard ribbon.flows, !ribbon.labelsBelow, ribbon.tank == nil, ribbon.fill >= 1, words.width > 0 else { return }
+        guard ribbon.flows, !ribbon.labelsBelow, ribbon.fill >= 1, words.width > 0 else { return }
         var context = base
         context.clip(to: ribbon.opensInPlace ? outline(banks(stream)) : outline(trimmed(stream)))
         // Leaves the edge that says it's over.

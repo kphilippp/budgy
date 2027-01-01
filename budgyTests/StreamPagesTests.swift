@@ -193,39 +193,87 @@ struct StreamPagesTests {
 
     // MARK: Goals
 
-    private func goals(_ shift: GoalStreams.Shift? = nil) throws -> (streams: GoalStreams, goals: [Goal]) {
+    private typealias Amounts = [(id: String, amount: Double)]
+    private let blockField = CGSize(width: 354, height: 500)
+
+    /// Every block is inside, none overlap, and together they cover everything.
+    private func expectFilled(_ frames: [String: CGRect], count: Int, in size: CGSize) {
+        #expect(frames.count == count)
+        let all = Array(frames.values)
+        #expect(abs(all.reduce(0) { $0 + $1.width * $1.height } - size.width * size.height) < 1)
+        #expect(all.allSatisfy { CGRect(origin: .zero, size: size).insetBy(dx: -0.01, dy: -0.01).contains($0) })
+        for (index, first) in all.enumerated() {
+            for second in all[(index + 1)...] { #expect(!first.insetBy(dx: 0.01, dy: 0.01).intersects(second.insetBy(dx: 0.01, dy: 0.01))) }
+        }
+    }
+
+    @Test("Goals: blocks fill the space, and each is big enough to touch", arguments: [
+        [300.0], [0], [0, 0, 0], [550, 300, 250, 200, 160, 150, 100, 80, 60, 50], [20_000, 5, 0, 0, 0, 0], Array(repeating: 40, count: 25)
+    ])
+    func blocksFill(amounts: [Double]) {
+        let blocks: Amounts = amounts.enumerated().map { ("\($0.offset)", $0.element) }
+        let size = CGSize(width: 354, height: max(500, BlockArrangement.height(count: amounts.count, width: 354)))
+        let frames = BlockArrangement(blocks, in: size).frames(blocks, in: size)
+        expectFilled(frames, count: amounts.count, in: size)
+        #expect(frames.values.allSatisfy { $0.width >= (amounts.count > 20 ? 50 : 63.9) && $0.height >= 40 })
+        // More money is never a smaller block.
+        let areas = blocks.map { frames[$0.id].map { $0.width * $0.height } ?? 0 }
+        #expect(zip(areas, areas.dropFirst()).allSatisfy { $0 >= $1 - 0.01 })
+    }
+
+    @Test("Goals: moving money slides the edges and keeps every block in its place")
+    func blocksStay() {
+        let before: Amounts = [("house", 550), ("car", 300), ("trip", 250), ("gifts", 100), (GoalBlocks.openID, 50)]
+        let start = BlockArrangement(before, in: blockField)
+        // The order they're handed over in changes as amounts do. The arrangement doesn't.
+        let moved: Amounts = [("house", 500), ("car", 300), ("trip", 300), ("gifts", 100), (GoalBlocks.openID, 50)]
+        #expect(start.updated(for: moved, in: blockField) == start)
+        // The last free money goes to a goal: only its own block leaves.
+        let spent: Amounts = [("house", 550), ("car", 300), ("trip", 300), ("gifts", 100)]
+        let after = start.updated(for: spent, in: blockField)
+        #expect(after.ids == start.ids.filter { $0 != GoalBlocks.openID })
+        expectFilled(after.frames(spent, in: blockField), count: 4, in: blockField)
+        // And taking some back gives it a block again.
+        #expect(after.updated(for: before, in: blockField).ids == after.ids + [GoalBlocks.openID])
+    }
+
+    @Test("Goals: a new goal, or a block too slim to use, arranges them again")
+    func blocksRearrange() {
+        let before: Amounts = [("a", 400), ("b", 380), ("c", 20)]
+        let start = BlockArrangement(before, in: blockField)
+        let more: Amounts = before + [("d", 10)]
+        #expect(start.updated(for: more, in: blockField) == BlockArrangement(more, in: blockField))
+        let lopsided: Amounts = [("a", 0), ("b", 0), ("c", 5_000)]
+        let frames = start.updated(for: lopsided, in: blockField).frames(lopsided, in: blockField)
+        #expect(frames.values.allSatisfy { $0.width >= 63.9 && $0.height >= 43.9 })
+    }
+
+    @Test("Goals: an open block is always wholly on screen")
+    func openBlock() {
+        for frame in [CGRect(x: 0, y: 0, width: 100, height: 60), CGRect(x: 250, y: 440, width: 104, height: 60), CGRect(x: 0, y: 0, width: 354, height: 500)] {
+            let open = GoalBlocksField.openFrame(over: frame, in: blockField)
+            #expect(open.width == 354 && open.minY >= 0 && open.maxY <= 500 && open.height >= 300)
+        }
+    }
+
+    @Test("Goals: blocks carry monthly amounts, biggest first, then what no goal has claimed")
+    func goalBlocks() throws {
         let data = try Fixture()
         data.paySchedule(savingsRate: 0.2)
-        let trip = data.goal("Trip", perPaycheck: 100), car = data.goal("Car", perPaycheck: 60)
-        car.sortOrder = 1
+        data.goal("Trip", perPaycheck: 60)
+        let car = data.goal("Car", perPaycheck: 100), done = data.goal("Camera", perPaycheck: 40, target: 500)
+        done.savedAmount = 500
+        car.deadline = day(12, 31)
         let engine = try data.engine()
-        return (GoalStreams(goals: engine.goals.sorted { $0.sortOrder < $1.sortOrder }, plan: engine.streamPlan(), paychecks: engine.paychecksPerMonth, shift: shift), [trip, car])
-    }
-
-    @Test("Goals: dragging an edge moves money across it without changing the total")
-    func shift() throws {
-        let before = try goals()
-        let left = try #require(before.streams.goals.first), right = try #require(before.streams.goals.last)
-        var after = before.streams
-        after.shift = .init(from: left.id, to: right.id, amount: 25)
-        #expect(after.goals.map(\.perPaycheck) == [125, 35])
-        #expect(after.monthly == before.streams.monthly)
-        #expect(before.streams.monthly == 960, "20% of $4,800, including what no goal has claimed")
-        #expect(after.items.last?.id == GoalStreams.openID)
-    }
-
-    @Test("Goals: neither side of an edge can go below nothing", arguments: [(-500.0, -100.0), (500, 60), (13, 15), (-12, -10), (1, 0)])
-    func limits(amount: Double, expected: Double) {
-        #expect(GoalStreams.stepped(amount, left: 100, right: 60) == expected)
-    }
-
-    @Test("Goals: the edge stays under the finger")
-    func tracksFinger() throws {
-        let (streams, _) = try goals()
-        let handle = try #require(streams.handles(width: 390).first)
-        var moved = streams
-        moved.shift = .init(from: handle.left.id, to: handle.right.id, amount: 20 * streams.dollarsPerPoint(width: 390))
-        #expect(abs((moved.handles(width: 390).first?.x ?? 0) - handle.x - 20) < 0.01)
+        let blocks = GoalBlocks(engine: engine, goals: engine.goals, plan: engine.streamPlan())
+        #expect(blocks.blocks.map(\.name) == ["Car", "Trip", "Camera", "Not assigned"])
+        #expect(blocks.blocks.map(\.month) == [200, 120, 0, 640], "20% of $4,800, and a finished goal takes nothing")
+        #expect(blocks.monthly == 320 && blocks.unassigned == 640)
+        #expect(blocks.blocks[0].isLate && !blocks.blocks[1].isLate)
+        #expect(blocks.blocks[2].finish == "Done")
+        // A drag moves $50 a month, or whatever is left.
+        #expect(blocks.movable(from: blocks.blocks[0]) == 25)
+        #expect(blocks.movable(from: blocks.blocks[2]) == 0)
     }
 
     @Test("Goals: a goal that would take centuries has no date, and answers quickly")

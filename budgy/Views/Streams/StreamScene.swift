@@ -45,10 +45,6 @@ struct Ribbon: Identifiable, Equatable {
     var showsLabel = true
     /// The amount stays one size however wide the stream gets.
     var hasFixedValue = false
-    /// A short amount on the stream itself, near its top.
-    var topValue: String?
-    /// What the stream pours into.
-    var tank: Tank?
     /// Follows a finger: its top edge goes exactly where it's put.
     var isHeld = false
     /// Small words on the page under the stream, like the day a bill lands.
@@ -68,15 +64,6 @@ struct Ribbon: Identifiable, Equatable {
     /// How quickly it gets to a new place.
     var stiffness = StreamMath.stiffness
 
-    /// A container that fills up as a goal is saved.
-    struct Tank: Equatable {
-        var width: Double
-        var height: Double
-        /// 0 to 1.
-        var level: Double
-        var color: Color
-    }
-
     struct Caption: Equatable {
         var text: String
         var y: Double
@@ -84,14 +71,13 @@ struct Ribbon: Identifiable, Equatable {
     }
 
     var bottom: Double { y1 + tail }
-    private var reach: Double { caption.map { max($0.y + 10, bottom) } ?? (labelsBelow ? labelY + 24 : tank.map { y1 + $0.height } ?? bottom) }
+    private var reach: Double { caption.map { max($0.y + 10, bottom) } ?? (labelsBelow ? labelY + 24 : bottom) }
 
     /// Whether a touch lands on the stream, following its curve.
     func contains(_ point: CGPoint) -> Bool {
         guard point.y >= y0, point.y <= reach + 4 else { return false }
         let along = y1 > y0 ? StreamMath.smooth((point.y - y0) / (y1 - y0)) : 1
-        var left = x0 + (x1 - x0) * along, width = w0 + (w1 - w0) * along
-        if let tank, point.y >= y1 { left += (width - tank.width) / 2; width = tank.width }
+        let left = x0 + (x1 - x0) * along, width = w0 + (w1 - w0) * along
         return point.x >= left - 4 && point.x <= left + width + 4
     }
 }

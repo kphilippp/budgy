@@ -9,6 +9,8 @@ struct SidewaysPan: UIGestureRecognizerRepresentable {
     var anyDirection = false
     /// Off where a swipe right should still go back a page.
     var allowsRight = true
+    /// Where the finger first went down, just before the first `onChange`.
+    var onStart: (CGPoint) -> Void = { _ in }
     var onChange: (CGSize) -> Void
     /// How fast it was moving sideways, just before `onEnd`.
     var onSpeed: (Double) -> Void = { _ in }
@@ -37,7 +39,11 @@ struct SidewaysPan: UIGestureRecognizerRepresentable {
         // Measured against the window, because what's being dragged may itself move.
         let moved = pan.translation(in: nil), size = CGSize(width: moved.x, height: moved.y)
         switch pan.state {
-        case .began, .changed: onChange(size)
+        case .began:
+            let point = context.converter.localLocation
+            onStart(CGPoint(x: point.x - moved.x, y: point.y - moved.y))
+            onChange(size)
+        case .changed: onChange(size)
         case .ended:
             onSpeed(pan.velocity(in: nil).x)
             onEnd(size)

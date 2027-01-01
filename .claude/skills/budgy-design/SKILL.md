@@ -75,7 +75,7 @@ Platform: iOS 27.2+, SwiftUI. Check every screen in light **and** dark.
   day" button do the same. Opening a group leaves only its water between its own banks. Sort has no
   streams: see below. Goals has no
   streams either: see Blocks below. Accounts, everything you have pouring into one bar, then
-  into yours and owed.
+  into yours and owed. Net worth over time rises from behind them, edge to edge, its shading running on down their backs (`NetWorthRise`).
 - **Walkthrough:** stops live in `Tour.stops` (`Views/Tour.swift`). Mark anything new it should light with `.tourSpot(_:)`,
   and give a stop `emptyText` when its page can be empty. The light goes to where a thing *will* be after scrolling, so
   it moves once. A stop on another page lights that page's tab first. `action` makes a stop hands-on: taps reach what's lit.

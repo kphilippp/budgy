@@ -107,8 +107,13 @@ private struct AccountsPage: View {
                 }
             }
         } stage: {
-            if hasMoney {
-                StreamField(height: AccountStreams.height, scene: streams.scene) { tap($0) }
+            let hasHistory = data.history.count > 1
+            ZStack(alignment: .top) {
+                if hasHistory { NetWorthRise(points: data.history) }
+                if hasMoney {
+                    StreamField(height: AccountStreams.height, scene: streams.scene) { tap($0) }
+                        .padding(.top, hasHistory ? NetWorthRise.visible : 0)
+                }
             }
         } listHeader: {
             StreamListHeader(
@@ -131,7 +136,6 @@ private struct AccountsPage: View {
             if !data.leftOut.isEmpty { leftOut }
             if !data.cardPlans.isEmpty { creditSection.tourSpot(.links) }
             if data.hasRoth { rothSection }
-            if data.history.count > 1 { NetWorthSection(points: data.history) }
         }
         .navigationDestination(item: $opened) { AccountDetailView(account: $0) }
     }
@@ -242,32 +246,60 @@ private struct AccountsPage: View {
     }
 }
 
-/// Net worth over time, one line.
-private struct NetWorthSection: View {
+/// Net worth over time, rising from behind the streams: its shading carries on down the back of them.
+private struct NetWorthRise: View {
+    @Environment(\.colorScheme) private var colorScheme
+    /// How much shows above the streams, and how far the shading runs on behind them.
+    static let visible = 112.0
+    private static let behind = 110.0
+    /// Kept clear under the line for the dates, and above it for the line's own width.
+    private static let dates = 30.0, headroom = 6.0
+
     var points: [AccountsData.Point]
 
     var body: some View {
-        PageSection(title: "Net worth over time") {
-            Chart(points) { point in
-                LineMark(x: .value("Date", point.date), y: .value("Net worth", point.value))
-                    .foregroundStyle(Color.control)
-                    .interpolationMethod(.monotone)
-                    .lineStyle(StrokeStyle(lineWidth: 2.5, lineCap: .round))
-            }
-            .chartYScale(domain: .automatic(includesZero: false))
-            .chartXAxis { AxisMarks(values: .automatic(desiredCount: 3)) { _ in AxisValueLabel() } }
-            .chartYAxis {
-                AxisMarks(values: .automatic(desiredCount: 3)) { value in
-                    AxisGridLine().foregroundStyle(Color.hairline)
-                    AxisValueLabel { if let amount = value.as(Double.self) { Text(amount.currencyWhole) } }
-                }
-            }
-            .frame(height: 130)
-            .padding(.top, 8)
-            .accessibilityElement()
-            .accessibilityLabel("Net worth over time")
-            .accessibilityValue("From \((points.first?.value ?? 0).currencyWhole) to \((points.last?.value ?? 0).currencyWhole)")
+        let scale = scale
+        Chart(points) { point in
+            AreaMark(x: .value("Date", point.date), yStart: .value("Base", scale.lowerBound), yEnd: .value("Net worth", point.value))
+                .foregroundStyle(LinearGradient(colors: [.control.opacity(colorScheme == .dark ? 0.45 : 0.3), .control.opacity(0)], startPoint: .top, endPoint: .bottom))
+                .interpolationMethod(.monotone)
+            LineMark(x: .value("Date", point.date), y: .value("Net worth", point.value))
+                .foregroundStyle(Color.control)
+                .interpolationMethod(.monotone)
+                .lineStyle(StrokeStyle(lineWidth: 2.5, lineCap: .round))
         }
+        .chartXScale(domain: (points.first?.date ?? .now)...(points.last?.date ?? .now), range: .plotDimension(padding: 0))
+        .chartYScale(domain: scale, range: .plotDimension(padding: 0))
+        .chartXAxis(.hidden)
+        .chartYAxis(.hidden)
+        .frame(height: Self.visible + Self.behind)
+        .overlay(alignment: .top) {
+            HStack {
+                Text((points.first?.date ?? .now).formatted(.dateTime.month(.abbreviated).day()))
+                Spacer()
+                Text("Today")
+            }
+            .font(.footnote.weight(.medium))
+            .foregroundStyle(.inkSecondary)
+            .padding(.horizontal, 24)
+            .frame(height: Self.dates)
+            .padding(.top, Self.visible - Self.dates)
+        }
+        // The space for the dates is fixed, and the list below says everything at any size.
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+        .accessibilityElement()
+        .accessibilityLabel("Net worth over time")
+        .accessibilityValue("From \((points.first?.value ?? 0).currencyWhole) to \((points.last?.value ?? 0).currencyWhole)")
+    }
+
+    /// The line stays between the headroom and the dates; what's below that is shading.
+    private var scale: ClosedRange<Double> {
+        let values = points.map(\.value)
+        var low = values.min() ?? 0, high = values.max() ?? 0
+        // A balance that never moved runs through the middle.
+        if high - low < 1 { (low, high) = (low - 1, high + 1) }
+        let perPoint = (high - low) / (Self.visible - Self.dates - Self.headroom)
+        return (low - perPoint * (Self.dates + Self.behind))...(high + perPoint * Self.headroom)
     }
 }
 

@@ -112,7 +112,7 @@ icon, name and amount over its bar. Names are the same size in one column and tw
 ends in an ellipsis, and never wraps or shrinks. From `.xxLarge` text up, lists keep to one column (`fitsColumns`). Both pages list them biggest first
 (`StreamPlan.spendingBySize`), so they never rearrange between pages.
 
-**Credit on Today** (`TodayCredit`): one tile with the total and the score, then each card by name, fullest first, with a mark at 30%.
+**Credit on Today** (`TodayCredit`): one compact tile (the user asked): the total and the score share one line, then each card by name, fullest first, with a mark at 30%.
 More than four cards show three and a line about the rest. A card with no limit is always named, never silently left out of the total.
 
 **Today → Budget** (`BudgetFlow`, `FlowWater`): the first time each time the app is opened, Spending pours

@@ -13,23 +13,22 @@ struct TodayCredit: View {
     var body: some View {
         let summary = CardSummary(plans: plans)
         VStack(alignment: .leading, spacing: 0) {
+            // One line for both, or one each when the text is large.
             let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
             layout {
                 if !plans.isEmpty {
-                    Button { isOpen = true } label: { total }
-                    if !typeSize.isAccessibilitySize { Color.hairline.frame(width: 1, height: 46) }
+                    Button { isOpen = true } label: { total.frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect) }
                 }
-                score.frame(maxWidth: plans.isEmpty || typeSize.isAccessibilitySize ? .infinity : 128)
+                score
             }
             if !summary.shown.isEmpty {
                 Button { isOpen = true } label: {
-                    VStack(alignment: .leading, spacing: 9) {
+                    VStack(alignment: .leading, spacing: 5) {
                         ForEach(summary.shown) { CardUse(name: summary.name(of: $0), used: $0.used) }
                         if let rest = summary.restText { Text(rest).font(.footnote).foregroundStyle(.inkSecondary) }
                     }
                     .padding(.horizontal, 12)
-                    .padding(.top, 4)
-                    .padding(.bottom, 12)
+                    .padding(.bottom, 10)
                     .contentShape(.rect)
                 }
             }
@@ -42,10 +41,11 @@ struct TodayCredit: View {
                     }
                     .font(.footnote)
                     .padding(.horizontal, 12)
-                    .frame(minHeight: 44)
+                    .padding(.vertical, 9)
+                    .frame(minHeight: 36)
                     .contentShape(.rect)
                 }
-                .padding(.top, summary.shown.isEmpty ? 0 : -10)
+                .padding(.top, summary.shown.isEmpty ? -6 : -10)
             }
         }
         .buttonStyle(.pressable)
@@ -57,22 +57,30 @@ struct TodayCredit: View {
     }
 
     private var total: some View {
-        let streams = CreditStreams(plans: plans)
-        let used = streams.cards.reduce(0) { $0 + $1.used * $1.limit }, limits = streams.cards.reduce(0) { $0 + $1.limit }
-        return NumberTileLabel(title: "Credit", value: streams.overall.map { "\(CardPlan.percent($0)) used" } ?? "Add a limit",
-                               detail: streams.overall == nil ? "to see how much you use" : "\(used.currencyWhole) of \(limits.currencyWhole)", size: .title3)
+        figure("Credit", CreditStreams(plans: plans).overall.map { "\(CardPlan.percent($0)) used" } ?? "")
     }
 
     private var score: some View {
-        let history = CreditHistory(scores: scores, cards: [])
-        return Button { if history.latest == nil { isAddingScore = true } else { isOpen = true } } label: {
-            if let latest = history.latest {
-                let change = history.change.map { $0.points == 0 ? "" : ", \($0.points > 0 ? "up" : "down") \(abs($0.points))" } ?? ""
-                NumberTileLabel(title: "Score", value: latest.score.formatted(.number.grouping(.never)), detail: CreditHistory.band(latest.score) + change, size: .title3)
-            } else {
-                NumberTileLabel(title: "Score", value: "Add it", detail: "once a month", size: .title3)
-            }
+        let latest = CreditHistory(scores: scores, cards: []).latest
+        return Button { if latest == nil { isAddingScore = true } else { isOpen = true } } label: {
+            figure("Score", latest?.score.formatted(.number.grouping(.never)) ?? "Add it", latest.map { CreditHistory.band($0.score) } ?? "")
+                .frame(maxWidth: plans.isEmpty || typeSize.isAccessibilitySize ? .infinity : nil, alignment: .leading)
+                .contentShape(.rect)
         }
+    }
+
+    private func figure(_ title: String, _ value: String, _ detail: String = "") -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 5) {
+            Text(title).font(.footnote).foregroundStyle(.inkSecondary)
+            Text(value).font(.subheadline.weight(.bold)).monospacedDigit()
+            if !detail.isEmpty { Text(detail).font(.footnote).foregroundStyle(.inkSecondary) }
+        }
+        .lineLimit(1)
+        .minimumScaleFactor(0.8)
+        .padding(.horizontal, 12)
+        .padding(.top, 9)
+        .padding(.bottom, 7)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -132,13 +140,13 @@ private struct CardUse: View {
                 }
             } else {
                 HStack(spacing: 10) {
-                    Text(name).fontWeight(.semibold).lineLimit(1).frame(width: 118, alignment: .leading)
+                    Text(name).fontWeight(.semibold).lineLimit(1).frame(width: 108, alignment: .leading)
                     bar(isHigh)
-                    percent.frame(minWidth: 42, alignment: .trailing)
+                    percent.frame(minWidth: 36, alignment: .trailing)
                 }
             }
         }
-        .font(.subheadline)
+        .font(.footnote)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(name), \(CardPlan.percent(used)) used")
     }
@@ -151,7 +159,7 @@ private struct CardUse: View {
                     Color.ink.frame(width: 1.5).offset(x: proxy.size.width * 0.3)
                 }
             }
-            .frame(height: 10)
-            .clipShape(.rect(cornerRadius: 3))
+            .frame(height: 6)
+            .clipShape(.rect(cornerRadius: 2))
     }
 }

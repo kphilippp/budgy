@@ -63,8 +63,9 @@ Platform: iOS 27.2+, SwiftUI. Check every screen in light **and** dark.
 - **Too many to fit:** the biggest few get a stream and the rest share "N more"; tapping it shows the
   next set (`StreamMath.page`).
 - A split hangs from its parent with `branch`, so lines run through the join unbroken.
-- **Opening a stream:** its amount and name move up first, then the splits come apart from the bottom
-  (`StreamMath.zip`), their color rising with them. The streams beside it keep about 58 points, never a sliver.
+- **Opening a stream:** its own amount and name fade away, then the splits come apart from the bottom
+  (`StreamMath.zip`), their color rising with them. An open stream never shows its name or total: the splits and the
+  list below say it. The streams beside it keep about 58 points, never a sliver.
 - **Words on a stream** sit on a soft fade of that stream's own color (`calm` in `StreamField`), clipped to
   the stream. Never a box.
 - White lines keep fixed lanes and only fade in or out. Movement is a critically damped spring that is

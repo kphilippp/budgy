@@ -322,7 +322,7 @@ final class StreamSimulation {
         }
         for ribbon in scene.ribbons where ribbon.splitsAt != nil {
             let isOpen = scene.ribbons.contains { $0.opensInPlace && $0.branch?.parent == ribbon.id }
-            // On the way back the splits close first, then the words come down.
+            // On the way back the splits close first, then the words return.
             let goal = isOpen || (opened[ribbon.id] ?? 0) > 0.3 ? 1.0 : 0
             var raise = raised[ribbon.id] ?? (goal, 0)
             if animated { StreamMath.spring(&raise.value, &raise.speed, to: goal, stiffness: 14, dt: dt) } else { raise = (goal, 0) }
@@ -674,11 +674,13 @@ final class StreamSimulation {
         let ink: Color = ribbon.labelsBelow ? .ink : ribbon.isPale ? (ribbon.flows ? onPale : .ink) : .onStream
         if ribbon.opensInPlace { return drawSplitLabel(stream, ink: ink, in: context) }
         let width = ribbon.labelsAtTop ? stream.w0 : stream.w1
-        var center = ribbon.labelsAtTop ? stream.x0 + stream.w0 / 2 : stream.x1 + stream.w1 / 2, labelY = ribbon.labelY
-        if let end = ribbon.splitsAt, let raised = raised[ribbon.id]?.value {
-            // Its splits need the bottom, so its own words move up out of their way.
-            center += (stream.x0 + stream.w0 / 2 - center) / 2 * raised
-            labelY += ((source.y + source.height + end) / 2 - 3 - labelY) * raised
+        let center = ribbon.labelsAtTop ? stream.x0 + stream.w0 / 2 : stream.x1 + stream.w1 / 2
+        var labelY = ribbon.labelY
+        if ribbon.splitsAt != nil, let raised = raised[ribbon.id]?.value {
+            // Once it's open its splits say it all, so its own words lift a little and fade away.
+            labelY -= 14 * raised
+            context.opacity *= 1 - StreamMath.smooth(raised / 0.6)
+            guard context.opacity > 0.01 else { return }
         }
         if ribbon.turnsWhenSlim {
             let slim = context.opacity * StreamMath.smooth((50 - stream.w1) / 6)
@@ -765,7 +767,7 @@ final class StreamSimulation {
             figure.draw(text, at: .zero)
         }
         if let symbol = ribbon.symbol {
-            draw(Text(Image(systemName: symbol)).font(.fixedFigtree(16, weight: .semibold)), y: ribbon.labelY - 10)
+            draw(Text(Image(systemName: symbol)).font(.fixedFigtree(14, weight: .semibold)), y: ribbon.labelY - 10)
         } else {
             draw(Text(ribbon.title).font(.fixedFigtree(ribbon.title.count > 4 ? 12 : 14, weight: .bold)), y: ribbon.labelY - 10)
         }

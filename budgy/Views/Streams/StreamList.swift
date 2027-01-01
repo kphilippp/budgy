@@ -45,8 +45,11 @@ struct StreamRow: Identifiable {
     var isOver = false
     var check: Check?
     var destination: Destination?
-    /// How far past its budget. Two columns show this instead of the amount, and the bar marks where the budget ran out.
+    /// How far past its budget. Two columns show this instead of the amount, unless `isOverQuiet`, and the bar marks where the budget ran out.
     var overBy: Double?
+    /// Shows being over with a red amount and the bar, not words.
+    var isOverQuiet = false
+    fileprivate var hasRedAmount: Bool { isOverQuiet && overBy != nil }
 }
 
 /// Rows that can regroup into two columns, gliding between the two.
@@ -224,7 +227,7 @@ struct StreamRowView: View {
         .padding(.vertical, isCompact ? 6.5 : 9)
         .contentShape(.rect)
         .accessibilityElement(children: .combine)
-        .accessibilityValue(!isCompact ? "" : row.overBy == nil ? row.detail : row.value >= 1 ? "\(row.value.currencyWhole) spent" : "")
+        .accessibilityValue(row.hasRedAmount ? "\((row.overBy ?? 0).currencyWhole) over" : !isCompact ? "" : row.overBy == nil ? row.detail : row.value >= 1 ? "\(row.value.currencyWhole) spent" : "")
     }
 
     private var name: some View {
@@ -266,13 +269,13 @@ struct StreamRowView: View {
     /// The same size in one column or two.
     private var value: some View {
         // In two columns there's no note beside it, so a group that's over says by how much here.
-        let over = isCompact ? row.overBy : nil, was = isCompact ? moment?.from.overBy : nil, goal = over ?? row.value
-        let hasTurned = was != nil || (moment?.count ?? 1) > 0.5
-        let amount = moment.map { (was ?? $0.from.value) + (goal - (was ?? $0.from.value)) * $0.count } ?? goal
+        let over = isCompact && !row.isOverQuiet ? row.overBy : nil, goal = over ?? row.value, hasTurned = (moment?.count ?? 1) > 0.5
+        let isRed = hasTurned ? over != nil || row.hasRedAmount : moment?.from.hasRedAmount == true
+        let amount = moment.map { $0.from.value + (goal - $0.from.value) * $0.count } ?? goal
         let word = Text(" over").font(.caption.weight(.semibold))
         return Text(over != nil && hasTurned ? "\(Text(amount.currencyWhole))\(word)" : "\(moment == nil ? row.valueText ?? amount.currencyWhole : amount.currencyWhole)")
             .font(.subheadline.weight(.bold))
-            .foregroundStyle(over != nil && hasTurned ? Color.negative : .ink)
+            .foregroundStyle(isRed ? Color.negative : .ink)
             .monospacedDigit()
             .lineLimit(1)
     }

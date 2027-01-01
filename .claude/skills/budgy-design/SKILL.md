@@ -89,7 +89,8 @@ Platform: iOS 27.2+, SwiftUI. Check every screen in light **and** dark.
   if the system cancels the touch. Every drag also needs buttons that do the same thing.
 - **Doesn't fit:** when the plan is over income, the income bar stops short and a dashed clay outline
   marks the gap. An overspent group is never marked on its stream (the user found
-  that useless). The list says it: "$333 over", and its bar keeps the group's color up to the budget and turns clay past it (`overBy`).
+  that useless). Today's list turns the amount red, with no words
+  (`isOverQuiet`); Budget's says "$333 over". In both, its bar keeps the group's color up to the budget and turns clay past it (`overBy`).
 - **Empty:** a zero stream is a quiet `.hairline` ribbon with no moving lines. With no splits the field
   gets shorter. Say what to do next in the list below.
 - Streams pause off screen. Read `isPaused` in `body`, never inside a `GeometryReader`, and give the

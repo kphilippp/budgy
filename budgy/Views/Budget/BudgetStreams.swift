@@ -27,7 +27,7 @@ extension BudgetRiver {
         self.init(
             id: "\(offset)", start: start, dayCount: count,
             elapsed: offset < 0 ? count : offset > 0 ? 0 : min(max(Int((plan.pace * Double(count)).rounded()), 0), count),
-            groups: plan.spending.sorted { $0.amount > $1.amount }.map { group in
+            groups: plan.spendingBySize.map { group in
                 Group(id: group.id, color: .stream(named: group.colorName), budget: group.planned, days: days[group.sourceID] ?? Array(repeating: 0, count: count))
             }
         )

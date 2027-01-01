@@ -63,7 +63,7 @@ struct BudgetRiver: Equatable {
         if daysLeft == 0 { return left < -0.5 ? "Finished \((-left).currencyWhole) over" : "Finished with \(left.currencyWhole) left" }
         if left < -0.5 { return "\((-left).currencyWhole) over for the month" }
         if left < 0.5 { return "Nothing left this month" }
-        return daysLeft >= 7 ? "Keep it to \((dayAhead * 7).currencyWhole) a week from here" : "\(left.currencyWhole) for the last \(daysLeft == 1 ? "day" : "\(daysLeft) days")"
+        return daysLeft >= 7 ? "Keep it to \((dayAhead * 7).currencyWhole) a week, \(dayAhead.currencyWhole) a day" : "\(left.currencyWhole) for the last \(daysLeft == 1 ? "day" : "\(daysLeft) days")"
     }
 
     func label(_ days: Range<Int>) -> String {

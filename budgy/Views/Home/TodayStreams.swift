@@ -114,9 +114,6 @@ struct TodayStreams {
 
     func scene(width fullWidth: Double) -> StreamScene { scene(width: fullWidth, open: selection, parts: parts) }
 
-    /// Spending on its own and whole again, ready to run on into Budget.
-    func leaving(width fullWidth: Double) -> StreamScene { scene(width: fullWidth, open: .spending, parts: []) }
-
     /// Where the big streams land: side by side, or with nearly all the room given to the open one.
     private func landings(left: Double, width: Double, totals: [Double], open: Branch?) -> [StreamMath.Span] {
         guard let open, branches.contains(open) else { return StreamMath.roomy(totals, start: left, width: width, gap: 8, minimum: 66) }
@@ -188,7 +185,7 @@ struct TodayStreams {
         case .bills:
             let toGo = plan.bills.reduce(0) { $0 + max($1.left, 0) }
             return plan.bills.isEmpty ? "" : toGo < 0.5 ? "all paid" : "\(toGo.currencyWhole) of \(plan.billsTotal.currencyWhole) to go"
-        case .spending: return "\(plan.spentWithBills.currencyWhole) spent with bills"
+        case .spending: return "\(plan.spent.currencyWhole) spent"
         case .saving: return "\(plan.savingTotal.currencyWhole) a month"
         case .unplanned: return "this month"
         case nil: return hasIncome ? "\(plan.income.currencyWhole) coming in" : ""

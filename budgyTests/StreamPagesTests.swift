@@ -33,7 +33,7 @@ struct StreamPagesTests {
         #expect(river.isOver(river.weeks[0]) && !river.isOver(river.weeks[1]))
         #expect(abs(river.dayAhead - 167.0 / 17) < 0.001)
         #expect(abs(river.amount(in: river.weeks[2]) - 7 * 167.0 / 17) < 0.001)
-        #expect(river.advice == "Keep it to $69 a week from here")
+        #expect(river.advice == "Keep it to $69 a week, $10 a day")
     }
 
     @Test("Budget: opening a group leaves only its water, between its own banks")

@@ -57,6 +57,10 @@ struct StreamPlan {
     var spendingTotal: Double { Self.total(spending) }
     var savingTotal: Double { Self.total(saving) }
     var spent: Double { spending.reduce(0) { $0 + $1.actual } }
+    /// Groups, biggest first. Today and Budget list them in this order, so going from one to the other never shuffles them.
+    var spendingBySize: [Stream] { spending.sorted { ($0.amount, $1.name) > ($1.amount, $0.name) } }
+    /// What groups spent past their own budgets. Room left in other groups doesn't cancel it out, just as in `committed`.
+    var pastBudgets: Double { spending.reduce(0) { $0 + max($1.actual - $1.planned, 0) } }
 
     /// Everything the month's income has to cover.
     var committed: Double { billsTotal + spendingTotal + savingTotal }

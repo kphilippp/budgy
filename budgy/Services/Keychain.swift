@@ -40,6 +40,8 @@ enum SettingsKeys {
     static let lastSync = "lastPlaidSync"
     static let demoBankEnabled = "demoBankEnabled"
     static let appearance = "appearance"
+    /// Whether Today and Budget show groups in two columns.
+    static let groupColumns = "groupColumns"
     static let theme = "colorTheme"
     static let rothLimit = "rothAnnualLimit"
     static let onboarded = "hasCompletedOnboarding"

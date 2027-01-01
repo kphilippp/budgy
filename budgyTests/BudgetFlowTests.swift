@@ -32,23 +32,71 @@ struct BudgetFlowTests {
         #expect(try streams(nil).scene(width: 402).ribbons.allSatisfy { !$0.opensInPlace })
     }
 
-    @Test("Setting off, the stream is exactly where Today left it, and it ends off screen with the river full")
-    func ends() {
-        func turn(_ time: Double) -> FlowTurn {
-            FlowTurn(time: time, today: CGRect(x: 0, y: 238, width: 402, height: 160), top: 228, budgetTop: 190, spending: (60, 261), page: 402)
+    /// A month with two busy weeks, a quiet one between them, and days still to come.
+    private func water(_ time: Double) -> FlowWater {
+        let halves = (0...118).map { step in
+            let x = Double(step) * 3
+            return 50 + 40 * StreamMath.smooth((90 - x) / 30) + 24 * (StreamMath.smooth((x - 150) / 30) - StreamMath.smooth((x - 240) / 30))
         }
-        let start = turn(0), end = turn(FlowTurn.duration)
-        #expect(start.lift == 0 && start.fade == 1)
-        #expect(start.front == 321, "Nothing has run past Spending's own edge")
-        #expect(end.fade == 0 && end.meets < RiverLens.inset && end.tail >= RiverLens.inset && end.front >= 402)
-        #expect(398 - end.lift < end.edge, "Today's picture is out of sight")
+        return FlowWater(time: time, start: .init(top: .init(start: 120, width: 130), topY: 266, landing: .init(start: 60, width: 250), landingY: 320, end: 398),
+                         ceilings: (228, 232), course: RiverCourse(first: 24, last: 378, middle: 342, halves: halves, groupCount: 6))
     }
 
-    @Test("It only ever moves forward")
-    func forward() {
-        let turns = stride(from: 0.0, through: 1.3, by: 0.01).map {
-            FlowTurn(time: $0, today: CGRect(x: 0, y: 238, width: 402, height: 160), top: 228, budgetTop: 190, spending: (60, 261), page: 402)
+    @Test("Setting off, the water is exactly where Today left it")
+    func setsOff() {
+        let start = water(0), points = start.outline()
+        #expect(start.lift == 0 && start.splits == 1 && start.ceiling == 228 && start.arrival == nil)
+        #expect(abs((points.map(\.y).max() ?? 0) - 398) < 0.001)
+        #expect(points.allSatisfy { $0.x >= 59.999 && $0.x <= 310.001 })
+    }
+
+    @Test("It ends with every color through, the plain water let go, and Today out of sight")
+    func arrives() throws {
+        let end = water(FlowWater.end), arrival = try #require(end.arrival)
+        #expect(arrival.settled > 378 && arrival.groups.allSatisfy { $0 > 378 + RiverArrival.nose })
+        #expect(398 - end.lift < 228 && end.splits == 0)
+        #expect(FlowWater.moment(FlowWater.seconds) == FlowWater.end, "Three seconds is enough")
+        #expect(FlowWater.moment(FlowWater.seconds - 0.1) < FlowWater.end, "And all of it is used")
+    }
+
+    @Test("Once the river has filled, its width is the week's own and never changes again")
+    func width() {
+        for time in stride(from: 0.82, through: 1.3, by: 0.04) {
+            let water = water(time), points = water.outline()
+            for x in [60.0, 130, 200, 290, 350] {
+                let near = points.filter { abs($0.x - x) < 2 }.map(\.y), half = water.course.half(at: x)
+                #expect(abs((near.max() ?? 0) - (342 + half)) < 3 && abs((near.min() ?? 0) - (342 - half)) < 3)
+            }
         }
-        #expect(zip(turns, turns.dropFirst()).allSatisfy { $1.lift >= $0.lift && $1.fade <= $0.fade && $1.tail >= $0.tail && $1.meets <= $0.meets + 0.001 })
+    }
+
+    @Test("It only ever moves forward, and never jumps")
+    func forward() {
+        let steps = stride(from: 0.0, through: FlowWater.seconds, by: 1 / 120).map { water(FlowWater.moment($0)) }
+        #expect(zip(steps, steps.dropFirst()).allSatisfy { $1.lift >= $0.lift && $1.splits <= $0.splits })
+        let reach = steps.map { $0.outline().map(\.x).max() ?? 0 }
+        #expect(zip(reach, reach.dropFirst()).allSatisfy { $1 >= $0 - 0.5 && $1 - $0 < 9 })
+        let colors = steps.compactMap { $0.arrival?.groups }
+        #expect(zip(colors, colors.dropFirst()).allSatisfy { zip($0, $1).allSatisfy { $1 >= $0 } })
+        #expect(colors.allSatisfy { zip($0, $0.dropFirst()).allSatisfy { $0 >= $1 } }, "Each color stays behind the one above it")
+    }
+
+    @Test("Today and Budget list groups in the same order, biggest first")
+    func order() throws {
+        let plan = try streams(.spending).plan
+        #expect(plan.spendingBySize.map(\.amount) == plan.spending.map(\.amount).sorted(by: >))
+        #expect(plan.spendingBySize.count == plan.spending.count)
+    }
+
+    @Test("Over your income counts bills and saving too, and spending past budgets is part of it")
+    func overIncome() throws {
+        let data = try Fixture()
+        data.paySchedule()
+        data.charge("Store", 400, day(12, 5), category: data.group("Food", budget: 300))
+        data.charge("Show", 10, day(12, 5), category: data.group("Fun", budget: 50, order: 1))
+        let plan = try data.engine().streamPlan()
+        #expect(plan.pastBudgets == 100, "Room left in Fun doesn't hide what Food went over")
+        #expect(plan.spent == 410 && plan.spendingTotal == 450)
+        #expect(plan.committed == plan.billsTotal + plan.savingTotal + 350 + plan.pastBudgets)
     }
 }

@@ -54,6 +54,7 @@ struct RootView: View {
     @State private var screen: ReviewScreen?
     #endif
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         ZStack {
@@ -105,6 +106,7 @@ struct RootView: View {
         .environment(tour)
         .environment(flow)
         .movesTransactions()
+        .onChange(of: scenePhase) { _, phase in if phase == .background { flow.cancel(); flow.reset() } }
         .animation(Motion.gentle, value: lock.isUnlocked)
         .animation(Motion.gentle, value: accounts.hasCompletedOnboarding)
         .animation(Motion.gentle, value: accounts.isSignedIn && !accounts.isFinishingSetup)

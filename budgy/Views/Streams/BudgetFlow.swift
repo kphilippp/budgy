@@ -1,42 +1,76 @@
 import SwiftUI
 import UIKit
 
-/// Going from Today to Budget: Today's picture lifts away, its spending stream runs on down, turns right,
-/// and becomes Budget's river. Everything else on the two pages crossfades.
+/// Going from Today to Budget: Spending pours out of Today's picture and becomes Budget's river, while the groups under it travel
+/// down and go from what you spent to what's left. It plays the first time each time the app is opened. After that, changing
+/// pages is instant.
 @Observable
 final class BudgetFlow {
+    /// A picture's place on screen, and the part of its page that scrolls.
+    nonisolated struct Place: Equatable {
+        var frame: CGRect
+        var page: ClosedRange<Double>
+
+        init(_ proxy: GeometryProxy) {
+            frame = proxy.frame(in: .global)
+            let top = frame.minY - proxy.frame(in: .scrollView(axis: .vertical)).minY
+            page = top...(top + max(proxy.bounds(of: .scrollView(axis: .vertical))?.height ?? 4_000, 0))
+        }
+    }
+
+    /// The groups on one of the pages.
+    struct List {
+        var rows: [StreamRow]
+        var title: String
+        var detail: String
+        var isGrid: Bool
+    }
+
     private(set) var isRunning = false
     /// Today as it was when you left, fading out over Budget.
     @ObservationIgnored fileprivate var snapshot: UIView?
+    @ObservationIgnored private var hasPlayed = false
 
-    /// Today's picture: where it is on screen, and where the part of the page that scrolls begins.
-    @ObservationIgnored var today: (frame: CGRect, top: Double)?
+    @ObservationIgnored var today: Place?
     @ObservationIgnored var isTodayShowing = false
     @ObservationIgnored var streams: StreamSimulation?
-    @ObservationIgnored var leaving: ((_ width: Double) -> StreamScene)?
+    @ObservationIgnored var scene: StreamScene?
 
-    @ObservationIgnored var budget: (frame: CGRect, top: Double)?
+    @ObservationIgnored var budget: Place?
     @ObservationIgnored var isBudgetShowing = false
     @ObservationIgnored var river: BudgetRiverSimulation?
 
+    @ObservationIgnored var lists: [AppTab: List] = [:]
+    @ObservationIgnored var headers: [AppTab: CGRect] = [:]
+    @ObservationIgnored var rows: [AppTab: CGRect] = [:]
+
     @ObservationIgnored private var asked: Date?
-    @ObservationIgnored private var elapsed = 0.0
     @ObservationIgnored private var last: Date?
-    @ObservationIgnored fileprivate private(set) var turn: FlowTurn?
+    @ObservationIgnored private var elapsed = 0.0
+    /// The white lines drift by this.
+    @ObservationIgnored fileprivate var drift = 0.0
+
+    /// The app was put away, so the next time it's opened counts as the first again.
+    func reset() { hasPlayed = false }
 
     /// Call just before the tab changes, while Today is still on screen.
     func begin() {
-        guard !isRunning, isTodayShowing, let today, let window = Self.window, today.frame.maxY > today.top + 60, today.frame.minY < window.bounds.height * 0.7,
+        guard !isRunning, !hasPlayed, isTodayShowing, let today, let window = Self.window,
+              today.frame.maxY > today.page.lowerBound + 60, today.frame.minY < window.bounds.height * 0.7,
               let snapshot = window.snapshotView(afterScreenUpdates: false) else { return }
-        // The streams are drawn live over this, so the picture of them is cut out. Covering it wouldn't do: it shows through as both fade.
+        // The streams and the groups are drawn live over this, so they're cut out of the picture. Covering them wouldn't do: they'd show through as it fades.
         let picture = UIView(frame: snapshot.frame), cut = CAShapeLayer(), path = UIBezierPath(rect: snapshot.bounds)
-        path.append(UIBezierPath(rect: today.frame))
+        let page = CGRect(x: 0, y: today.page.lowerBound, width: snapshot.bounds.width, height: today.page.upperBound - today.page.lowerBound)
+        var holes = [today.frame]
+        if lists[.home] != nil, let header = headers[.home], let rows = rows[.home] { holes.append(header.union(rows)) }
+        for hole in holes { path.append(UIBezierPath(rect: hole.intersection(page))) }
         cut.path = path.cgPath
         cut.fillRule = .evenOdd
         picture.addSubview(snapshot)
         picture.layer.mask = cut
         self.snapshot = picture
-        (asked, last, elapsed, turn) = (.now, nil, 0, nil)
+        (asked, last, elapsed, drift) = (.now, nil, 0, 0)
+        hasPlayed = true
         isRunning = true
     }
 
@@ -44,156 +78,94 @@ final class BudgetFlow {
         guard isRunning else { return }
         isRunning = false
         snapshot = nil
-        turn = nil
     }
 
-    /// Seconds since it set off. It waits for Budget to be on screen, and a slow frame holds it up instead of skipping part of it.
-    fileprivate func time(at date: Date) -> Double {
+    /// Budget's groups, when they're the same ones Today is showing. Otherwise (bills are open, or nothing is) they just arrive with the page.
+    fileprivate var destination: List? {
+        guard let from = lists[.home], let to = lists[.budget], from.rows.map(\.id) == to.rows.map(\.id) else { return nil }
+        return to
+    }
+
+    /// Where it's all heading. Nil until Budget is there, or when its river isn't on screen to run into.
+    fileprivate var landing: (place: Place, course: RiverCourse, start: FlowWater.Start)? {
+        guard let today, isBudgetShowing, let budget, budget.frame.minY > budget.page.lowerBound - 24, var course = river?.course(),
+              let spending = streams?.shape(of: TodayStreams.Branch.spending.rawValue), course.halves.contains(where: { $0 > 3 }) else { return nil }
+        course.first += budget.frame.minX
+        course.last += budget.frame.minX
+        course.middle += budget.frame.minY
+        func moved(_ span: StreamMath.Span) -> StreamMath.Span { .init(start: span.start + today.frame.minX, width: span.width) }
+        return (budget, course, .init(top: moved(spending.top), topY: today.frame.minY + spending.y0, landing: moved(spending.landing), landingY: today.frame.minY + spending.y1, end: today.frame.maxY))
+    }
+
+    /// Which moment it is. It waits for Budget to be on screen, and a slow frame holds it up instead of skipping part of it.
+    fileprivate func moment(at date: Date) -> Double {
         guard isRunning, let asked else { return 0 }
         guard let last else {
-            if isBudgetShowing || date.timeIntervalSince(asked) > 0.5 { last = date }
+            if landing != nil { last = date } else if date.timeIntervalSince(asked) > 0.6 { stop() }
             return 0
         }
-        let step = date.timeIntervalSince(last)
-        if step > 0 { elapsed += min(step, 1 / 30); self.last = date }
-        return elapsed
+        let step = min(max(date.timeIntervalSince(last), 0), 1 / 30)
+        elapsed += step
+        drift += step * 46
+        self.last = date
+        // Stays a moment after it's done. What's under it is the same picture, so nothing is seen to change hands.
+        if elapsed > FlowWater.seconds + 0.1 || landing == nil { stop() }
+        return FlowWater.moment(elapsed)
     }
 
-    /// Works out this moment once Budget's river is there to run into. Whichever page draws first asks.
-    fileprivate func update(at date: Date) {
-        guard let today, isBudgetShowing, let budget, budget.frame.minY > budget.top - 24, let river,
-              let end = streams?.end(of: TodayStreams.Branch.spending.rawValue) else { turn = nil; return }
-        var next = FlowTurn(time: time(at: date), today: today.frame, top: today.top, budgetTop: budget.top, spending: (today.frame.minX + end.x, end.width), page: budget.frame.maxX)
-        guard let section = river.section(at: next.meets - budget.frame.minX), section.widths.reduce(0, +) > 6 else { turn = nil; return }
-        next.land(on: section, from: budget.frame)
-        turn = next
-    }
-
-    /// How much of the river has filled, in its own space. Nil when it's not being filled from Today.
-    func revealed(at date: Date) -> ClosedRange<Double>? {
-        guard isRunning else { return nil }
-        // The same moment the stream is drawn at. A frame behind would open a gap where they join.
-        update(at: date)
-        guard last != nil else { return 0...0 }
-        guard let turn, let budget else { return isBudgetShowing && river?.section(at: 40) != nil ? nil : 0...0 }
-        let from = turn.meets - budget.frame.minX
-        let front = turn.front - budget.frame.minX
-        // Still coming down: none of it has reached the river.
-        return front > from ? from...front : 0...0
-    }
+    /// Not in the middle of drawing.
+    private func stop() { Task { cancel() } }
 
     private static var window: UIWindow? {
         UIApplication.shared.connectedScenes.lazy.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
     }
 }
 
-/// One moment of the turn, all in screen points. Across the stream, 0 is the river's top edge and 1 its bottom.
-struct FlowTurn {
-    static let duration = 1.3
-    private static let column = 46.0, bend = 16.0, margin = RiverLens.inset
-
-    /// Today, still fading.
-    var fade: Double
-    /// How far Today's picture has risen, and the edge it goes under.
-    var lift: Double, edge: Double
-    /// Where the stream leaves Today's picture.
-    private var from: (x: Double, width: Double), leaves: Double
-    private var columnX: Double, columnWidth: Double
-    private var gather: Double
-    /// 0 is a square corner, 1 is a full bend.
-    private(set) var round: Double
-    /// How far right the water has got, and what's left of its tail.
-    private(set) var front: Double, tail: Double
-    private(set) var section = BudgetRiverSimulation.Section(top: 0, widths: [], colors: [])
-    private var bandTop = 0.0, today: CGRect
-
-    init(time: Double, today: CGRect, top: Double, budgetTop: Double, spending: (x: Double, width: Double), page: Double) {
-        func part(_ start: Double, _ length: Double) -> Double { StreamMath.smooth((time - start) / length) }
-        self.today = today
-        fade = 1 - part(0, 0.42)
-        edge = top + (budgetTop - top) * part(0, 0.42)
-        // Its splits close first.
-        let risen = part(0.14, 0.6)
-        // Out of sight a little before it stops, so it can let go of the stream unseen.
-        lift = risen * (today.maxY - min(top, budgetTop) + 4) / 0.75
-        gather = part(0.2, 0.42)
-        round = part(0.42, 0.26)
-        columnX = spending.x + (Self.margin - spending.x) * gather - 112 * part(0.82, 0.36)
-        columnWidth = spending.width + (Self.column - spending.width) * gather
-        let released = StreamMath.smooth((risen - 0.75) / 0.25)
-        from = (spending.x + (columnX - spending.x) * released, spending.width + (columnWidth - spending.width) * released)
-        leaves = today.maxY - lift
-        let start = columnX + columnWidth
-        // Sets off gently and keeps its speed, like water finding its way.
-        front = start + (page + 8 - start) * part(0.44, 0.72)
-        tail = -30 + (Self.margin + 30) * part(1.08, 0.2)
-    }
-
-    /// Where the bend ends and the river begins.
-    var meets: Double { columnX + columnWidth + Self.bend }
-
-    /// How far it runs on over the river. The two pages can draw a moment apart, so it overlaps more while it slides away.
-    var overlaps: Double {
-        let resting = Self.margin + Self.column + Self.bend
-        return max(meets, Self.margin) + 10 + min(max(resting - meets, 0) * 0.8, 24) * StreamMath.smooth((meets + 26) / 50)
-    }
-
-    mutating func land(on section: BudgetRiverSimulation.Section, from river: CGRect) {
-        self.section = section
-        bandTop = river.minY + section.top
-    }
-
-    private var total: Double { section.widths.reduce(0, +) }
-    private func column(_ across: Double) -> Double { columnX + columnWidth * (1 - across) }
-
-    /// One line of water, from Today's picture to where the river starts.
-    func path(_ across: Double, reversed: Bool = false, into path: inout Path) {
-        let x = column(across), start = from.x + from.width * (1 - across)
-        let y = today.maxY + (bandTop + total * across - today.maxY) * gather
-        let above = today.maxY + (bandTop - today.maxY) * gather - Self.bend * round, top = min(leaves, above)
-        let middle = (top + above) / 2
-        // Each corner sits inside the next, so lines never cross, and a thick river still turns in a round bend.
-        let corner = min(Self.bend + across * min(total, Self.column * 1.8), y - above)
-        let turnsAt = CGPoint(x: x, y: y - corner * round), out = CGPoint(x: x + (meets - x) * round, y: y), k = 0.5523
-        let controls = (CGPoint(x: x, y: turnsAt.y + (y - turnsAt.y) * k), CGPoint(x: out.x - (out.x - x) * k, y: y))
-        let end = CGPoint(x: overlaps, y: y)
-        if reversed {
-            path.addLine(to: end)
-            path.addLine(to: out)
-            path.addCurve(to: turnsAt, control1: controls.1, control2: controls.0)
-            path.addLine(to: CGPoint(x: x, y: above))
-            path.addCurve(to: CGPoint(x: start, y: top), control1: CGPoint(x: x, y: middle), control2: CGPoint(x: start, y: middle))
-        } else {
-            path.move(to: CGPoint(x: start, y: top))
-            path.addCurve(to: CGPoint(x: x, y: above), control1: CGPoint(x: start, y: middle), control2: CGPoint(x: x, y: middle))
-            path.addLine(to: turnsAt)
-            path.addCurve(to: out, control1: controls.0, control2: controls.1)
-            path.addLine(to: end)
-        }
-    }
-
-    /// Spending's color all the way down, then each group's own by the time it meets the river.
-    func shading(_ color: Color) -> GraphicsContext.Shading {
-        let start = columnX + columnWidth * (1 - 0.6 * round)
-        return .linearGradient(Gradient(colors: [.streamSpending, color]), startPoint: CGPoint(x: start, y: 0), endPoint: CGPoint(x: max(meets, start + 1), y: 0))
-    }
+extension View {
+    /// The line over a page's groups, so it can travel from Today to Budget.
+    func flowHeader(_ tab: AppTab) -> some View { modifier(FlowPart(tab: tab, isHeader: true)) }
+    /// A page's groups. Nil while it's showing something else.
+    func flowRows(_ tab: AppTab, _ list: BudgetFlow.List?) -> some View { modifier(FlowPart(tab: tab, isHeader: false, list: list)) }
 }
 
-/// Drawn over both pages while the stream runs from one to the other.
+private struct FlowPart: ViewModifier {
+    @Environment(BudgetFlow.self) private var flow: BudgetFlow?
+    var tab: AppTab
+    var isHeader: Bool
+    var list: BudgetFlow.List?
+
+    func body(content: Content) -> some View {
+        let _ = note()
+        content
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
+                if isHeader { flow?.headers[tab] = frame } else { flow?.rows[tab] = frame }
+            }
+    }
+
+    private func note() { if !isHeader { flow?.lists[tab] = list } }
+}
+
+/// Drawn over both pages while one turns into the other.
 struct BudgetFlowView: View {
-    @Environment(\.self) private var environment
-    @Environment(\.colorScheme) private var colorScheme
     var flow: BudgetFlow
 
     var body: some View {
         GeometryReader { proxy in
             let origin = proxy.frame(in: .global).origin
             TimelineView(.animation) { timeline in
-                let time = flow.time(at: timeline.date)
-                ZStack {
-                    if let snapshot = flow.snapshot {
-                        Snapshot(view: snapshot, origin: origin).opacity(1 - StreamMath.smooth(time / 0.42))
+                let time = flow.moment(at: timeline.date), gone = FlowWater.part(time, 0, 0.09)
+                ZStack(alignment: .topLeading) {
+                    // One page leaves before the other arrives, so their words never cross.
+                    Color.canvas.opacity(1 - FlowWater.part(time, 0.06, 0.12))
+                    Canvas { context, _ in
+                        context.translateBy(x: -origin.x, y: -origin.y)
+                        // Passing the moment in makes it redraw every frame: Budget's layout can still settle after the first.
+                        cover(at: time, in: context)
                     }
+                    if let snapshot = flow.snapshot {
+                        Snapshot(view: snapshot, origin: origin).opacity(1 - gone).offset(y: -10 * gone)
+                    }
+                    FlowRows(flow: flow, time: time, origin: origin)
                     Canvas { context, size in
                         context.translateBy(x: -origin.x, y: -origin.y)
                         draw(at: timeline.date, time: time, in: context, size: size)
@@ -206,44 +178,57 @@ struct BudgetFlowView: View {
         .accessibilityHidden(true)
     }
 
+    /// Hides Budget's own river and groups, which are drawn here until they've arrived.
+    private func cover(at time: Double, in context: GraphicsContext) {
+        guard time < .infinity, flow.isBudgetShowing, let budget = flow.budget else { return }
+        var holes = [budget.frame]
+        if flow.destination != nil, let header = flow.headers[.budget], let rows = flow.rows[.budget] { holes.append(header.union(rows)) }
+        for hole in holes { context.fill(Path(hole), with: .color(.canvas)) }
+    }
+
     private func draw(at date: Date, time: Double, in base: GraphicsContext, size: CGSize) {
-        if time >= FlowTurn.duration { Task { flow.cancel() } }
-        guard let today = flow.today, let streams = flow.streams, let leaving = flow.leaving else { return }
-        var values = environment
-        values.colorScheme = colorScheme
-        let scene = leaving(today.frame.width)
-        streams.step(to: scene, at: date, environment: values, animated: true)
-        flow.update(at: date)
-
-        let turn = flow.turn, lift = turn?.lift ?? 0, edge = turn?.edge ?? today.top
+        guard let today = flow.today, let streams = flow.streams else { return }
+        let id = TodayStreams.Branch.spending.rawValue
+        func picture(_ context: GraphicsContext, lift: Double) -> GraphicsContext {
+            var context = context
+            context.translateBy(x: today.frame.minX, y: today.frame.minY - lift)
+            return context
+        }
+        guard let landing = flow.landing else {
+            // Budget isn't up yet: Today's picture, just as it was.
+            var still = base
+            still.clip(to: Path(CGRect(x: 0, y: today.page.lowerBound, width: size.width, height: 4_000)))
+            still = picture(still, lift: 0)
+            if let scene = flow.scene { streams.draw(in: &still, scene: scene) }
+            return
+        }
+        let water = FlowWater(time: time, start: landing.start, ceilings: (today.page.lowerBound, landing.place.frame.minY), course: landing.course)
         var context = base
-        context.clip(to: Path(CGRect(x: 0, y: edge, width: size.width, height: 4_000)))
-        var picture = context
-        // With nowhere to run to, it fades with the rest of the page.
-        if turn == nil { picture.opacity = 1 - StreamMath.smooth(time / 0.42) }
-        if today.frame.maxY - lift > edge {
-            picture.translateBy(x: today.frame.minX, y: today.frame.minY - lift)
-            streams.draw(in: &picture, scene: scene)
-        }
-        guard let turn else { return }
+        context.clip(to: Path(CGRect(x: 0, y: water.ceiling, width: size.width, height: 4_000)))
+        let isLeaving = today.frame.maxY - water.lift > water.ceiling
+        if isLeaving { streams.draw(without: id, in: picture(context, lift: water.lift)) }
 
-        let reach = min(turn.front, turn.overlaps)
-        guard reach > turn.tail else { return }
-        context.clip(to: Path(CGRect(x: turn.tail, y: edge, width: reach - turn.tail, height: 4_000)))
-        let total = turn.section.widths.reduce(0, +)
-        var across = 0.0
-        for (width, color) in zip(turn.section.widths, turn.section.colors) where width > 0 {
-            let next = across + width / total
-            context.fill(Path { path in
-                turn.path(across, into: &path)
-                turn.path(min(next + 0.004, 1), reversed: true, into: &path)
-                path.closeSubpath()
-            }, with: turn.shading(color))
-            across = next
+        let arrival = water.arrival, outline = Path { $0.addLines(water.outline()); $0.closeSubpath() }
+        // The plain water is let go behind the last color, so none of it shows around the finished river.
+        let from = max(landing.course.first, (arrival?.settled ?? -1_000))
+        if from < landing.course.last {
+            var body = context
+            body.clip(to: Path(CGRect(x: from, y: water.ceiling - 50, width: landing.course.last - from, height: 4_000)))
+            body.fill(outline, with: .color(.streamSpending))
+            body.clip(to: outline)
+            if isLeaving { streams.drawSplits(of: id, open: water.splits, in: picture(body, lift: water.lift)) }
+            water.drawLines(in: body, drift: flow.drift)
+            if isLeaving { streams.drawName(of: id, in: picture(body, lift: water.lift)) }
         }
-        for lane in 0..<5 {
-            let line = Path { turn.path(0.1 + 0.8 * StreamMath.lane(lane), into: &$0) }
-            context.stroke(line, with: .color(.white.opacity(0.4)), style: StrokeStyle(lineWidth: 1.6, lineCap: .round, dash: [18, 62], dashPhase: -(time * 190 + Double(lane) * 37)))
+        if isLeaving { streams.drawSource(in: picture(context, lift: water.lift)) }
+
+        if var arrival {
+            // The river draws itself in its own space.
+            let frame = landing.place.frame
+            arrival.groups = arrival.groups.map { $0 - frame.minX }
+            arrival.ahead -= frame.minX
+            context.translateBy(x: frame.minX, y: frame.minY)
+            flow.river?.draw(arriving: arrival, in: context)
         }
     }
 
@@ -264,6 +249,112 @@ struct BudgetFlowView: View {
                 holder.addSubview(view)
             }
             view.frame.origin = CGPoint(x: -origin.x, y: -origin.y)
+        }
+    }
+}
+
+/// The groups on their way down. Each row keeps its place in the list, and the lowest leave first to open up room for the river.
+private struct FlowRows: View {
+    var flow: BudgetFlow
+    var time: Double
+    var origin: CGPoint
+
+    var body: some View {
+        if let from = flow.lists[.home], let header = flow.headers[.home], let rows = flow.rows[.home], let today = flow.today {
+            // Another month has nothing to travel to. Then they leave with the rest of Today.
+            let to = flow.destination
+            let newHeader = to.flatMap { _ in flow.headers[.budget] } ?? header, newRows = to.flatMap { _ in flow.rows[.budget] } ?? rows
+            let lines = from.isGrid ? (from.rows.count + 1) / 2 : from.rows.count
+            let bottom = today.page.upperBound + ((to == nil ? nil : flow.budget?.page.upperBound) ?? today.page.upperBound) * FlowWater.part(time, 0, 0.2) - today.page.upperBound * FlowWater.part(time, 0, 0.2)
+            ZStack(alignment: .topLeading) {
+                StreamListHeader(title: to?.title ?? from.title, detail: to?.detail ?? from.detail, showsColumns: from.rows.count > 2, isGroups: true,
+                                 moment: to.map { _ in HeaderMoment(title: from.title, detail: from.detail, time: time) }) { AddGroupButton {} }
+                    .background(Color.canvas)
+                    .frame(width: newHeader.width)
+                    .offset(x: newHeader.minX, y: place(header.minY, newHeader.minY, line: 0, of: lines))
+                RowsOrColumns(progress: from.isGrid ? 1 : 0, fitsNames: from.rows.allSatisfy { $0.icon != nil }) {
+                    ForEach(from.rows.indices, id: \.self) { index in
+                        let line = (from.isGrid ? index / 2 : index) + 1, late = late(line, of: lines)
+                        StreamRowView(row: still(to?.rows[index] ?? from.rows[index]), isTile: from.isGrid, moment: to.map { _ in
+                            RowMoment(from: from.rows[index], swap: FlowWater.part(time, 0.09 + late, 0.15), count: FlowWater.part(time, 0.06 + late, 0.27))
+                        })
+                        .background(Color.canvas)
+                        .offset(y: place(rows.minY, newRows.minY, line: line, of: lines) - newRows.minY)
+                    }
+                }
+                .frame(width: newRows.width)
+                .offset(x: newRows.minX, y: newRows.minY)
+            }
+            .offset(x: -origin.x, y: -origin.y)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .mask(alignment: .top) {
+                // Today's groups fade out over its bottom line, until that's gone.
+                VStack(spacing: 0) {
+                    Color.black
+                    LinearGradient(colors: [.black, .black.opacity(FlowWater.part(time, 0, 0.1))], startPoint: .top, endPoint: .bottom).frame(height: 28)
+                }
+                .frame(height: max(bottom - origin.y, 0))
+            }
+            .opacity(to == nil && flow.isBudgetShowing ? 1 - FlowWater.part(time, 0, 0.09) : 1)
+        }
+    }
+
+    private func late(_ line: Int, of lines: Int) -> Double { min(0.018, 0.11 / Double(max(lines, 1))) * Double(lines - line) }
+    private func place(_ from: Double, _ to: Double, line: Int, of lines: Int) -> Double { from + (to - from) * FlowWater.part(time, 0.02 + late(line, of: lines), 0.27) }
+
+    /// Only a picture of the row: nothing to tap.
+    private func still(_ row: StreamRow) -> StreamRow {
+        var row = row
+        row.destination = nil
+        return row
+    }
+}
+
+// MARK: - Letters
+
+/// What a list's header said on the last page, and how far along the change is.
+struct HeaderMoment {
+    var title: String
+    var detail: String
+    var time: Double
+}
+
+/// Words that change like a tight reel: each old letter rolls down and out while the new one rolls in from above,
+/// one after another from the left. Letters only ever move down, in the place they'll stay.
+struct ReelText: View {
+    var text: String
+    var from: String?
+    var time: Double?
+    var alignment: Alignment
+
+    var body: some View {
+        if let from, let time {
+            Text(text)
+                .textRenderer(Reel(time: time, isNew: true))
+                .overlay(alignment: alignment) { Text(from).fixedSize().textRenderer(Reel(time: time, isNew: false)) }
+        } else {
+            Text(text)
+        }
+    }
+
+    private struct Reel: TextRenderer {
+        var time: Double
+        var isNew: Bool
+
+        func draw(layout: Text.Layout, in context: inout GraphicsContext) {
+            for line in layout {
+                let height = line.typographicBounds.rect.height, left = line.typographicBounds.rect.minX
+                for run in line {
+                    for letter in run {
+                        let u = min(max((time - 0.14 - 0.0008 * (letter.typographicBounds.rect.minX - left)) / 0.2, 0), 1)
+                        let rolled = u < 0.5 ? 8 * pow(u, 4) : 1 - 8 * pow(1 - u, 4)
+                        var place = context
+                        place.opacity = isNew ? StreamMath.smooth(rolled * 1.3 - 0.2) : StreamMath.smooth(1.1 - rolled * 1.3)
+                        place.translateBy(x: 0, y: (isNew ? rolled - 1 : rolled) * height)
+                        place.draw(letter)
+                    }
+                }
+            }
         }
     }
 }

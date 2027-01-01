@@ -99,7 +99,15 @@ Platform: iOS 27.2+, SwiftUI. Check every screen in light **and** dark.
 top, up to three facts stay pinned at the bottom, and **everything between them scrolls together: the
 streams, the list heading and the list**. The user asked for this; never pin the streams. At accessibility text sizes and in
 landscape the whole page scrolls. Lists use `StreamList`; the columns choice is shared by every page
-(`@AppStorage("streamColumns")`).
+(`@AppStorage("streamColumns")`). Groups on Today and Budget have their own choice (`SettingsKeys.groupColumns`, two columns at first):
+one line of icon, name and amount over its bar. Both pages list them biggest first
+(`StreamPlan.spendingBySize`), so they never rearrange between pages.
+
+**Today → Budget** (`BudgetFlow`, `FlowWater`): the first time each time the app is opened, Spending pours
+into Budget's river over 3 seconds. Every other switch is instant. It's one body of water that leaves
+gently, its lines drift at one speed, and it runs straight into each week's known width. Keep moves long
+and overlapping; never fade something in where it could flow in. Splits are one solid color from the
+line where they leave their parent, never a blend.
 
 ## 3. Color
 

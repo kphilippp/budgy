@@ -19,8 +19,8 @@ struct StreamField: View {
     var height: Double
     /// The logo turns into this field's bar when Budgy opens.
     var landsOpening = false
-    /// Today's streams run on into Budget. What they turn into as they go.
-    var leaving: ((_ width: Double) -> StreamScene)?
+    /// Today's streams run on into Budget.
+    var runsOn = false
     var scene: (_ width: Double) -> StreamScene
     var onTap: (Ribbon.ID) -> Void
     /// A tap that misses every stream.
@@ -32,7 +32,7 @@ struct StreamField: View {
         GeometryReader { proxy in
             let target = scene(proxy.size.width)
             let environment = colors
-            let _ = leaving.map { flow?.leaving = $0 }
+            let _ = note(target)
             Group {
                 // Nothing pours until the logo has landed.
                 if opening?.isDone ?? true {
@@ -70,16 +70,15 @@ struct StreamField: View {
         .dynamicTypeSize(.large)
         .onAppear {
             isVisible = true
-            guard let leaving, let flow else { return }
-            (flow.streams, flow.leaving, flow.isTodayShowing) = (simulation, leaving, true)
+            guard runsOn, let flow else { return }
+            (flow.streams, flow.isTodayShowing) = (simulation, true)
         }
         .onDisappear {
             isVisible = false
-            if leaving != nil { flow?.isTodayShowing = false }
+            if runsOn { flow?.isTodayShowing = false }
         }
-        .onGeometryChange(for: [CGRect].self) { [$0.frame(in: .global), $0.frame(in: .scrollView(axis: .vertical))] } action: { frames in
-            guard leaving != nil else { return }
-            flow?.today = (frames[0], frames[0].minY - frames[1].minY)
+        .onGeometryChange(for: BudgetFlow.Place.self) { BudgetFlow.Place($0) } action: { place in
+            if runsOn { flow?.today = place }
         }
         // Measured rather than onScrollVisibilityChange, which can miss a change when the page shifts and leave a stream stopped.
         .onGeometryChange(for: Bool.self) { proxy in
@@ -88,6 +87,8 @@ struct StreamField: View {
             return frame.maxY > -40 && frame.minY < page + 40
         } action: { isOnScreen = $0 }
     }
+
+    private func note(_ scene: StreamScene) { if runsOn { flow?.scene = scene } }
 
     private var isPaused: Bool { reduceMotion || !isVisible || !isOnScreen || scenePhase != .active }
 
@@ -191,8 +192,10 @@ final class StreamSimulation {
     /// How far each stream that splits in place has opened.
     private var opened: [String: Double] = [:]
 
-    /// Where a stream ends right now.
-    func end(of id: String) -> (x: Double, width: Double)? { streams[id].map { ($0.x1, $0.w1) } }
+    /// Where a stream starts and where it has finished bending, right now.
+    func shape(of id: String) -> (top: StreamMath.Span, y0: Double, landing: StreamMath.Span, y1: Double)? {
+        streams[id].map { (.init(start: $0.x0, width: $0.w0), $0.y0, .init(start: $0.x1, width: $0.w1), $0.y1) }
+    }
 
     // MARK: Moving
 
@@ -342,6 +345,42 @@ final class StreamSimulation {
 
     // MARK: Drawing
 
+    /// Everything but one stream and its splits, which are being drawn some other way.
+    func draw(without hidden: String, in context: GraphicsContext) {
+        let shown = drawOrder.compactMap { streams[$0] }.filter { $0.target.id != hidden && $0.target.branch?.parent != hidden }
+        for stream in shown { draw(trimmed(stream), in: context) }
+        for stream in shown { drawLabel(stream, in: context) }
+    }
+
+    /// One stream's splits on their way back into it: each turns their parent's color where it is, and the gaps between them
+    /// fill. They run on down past the stream's end, for whatever they're clipped to. `open` is 1 as they were and 0 once they're gone.
+    func drawSplits(of id: String, open: Double, in context: GraphicsContext) {
+        guard let parent = streams[id], open > 0.004 else { return }
+        var lines = context
+        lines.opacity = open
+        drawLines(trimmed(parent), in: lines)
+        let splits = drawOrder.compactMap { streams[$0] }.filter { $0.target.branch?.parent == id && $0.target.opensInPlace }.map { stream in
+            var stream = stream
+            let branch = stream.target.branch ?? .init(parent: id, start: 0, width: 1)
+            stream.split *= open
+            stream.shape[3] = parent.x1 + parent.w1 * (branch.start + (stream.landing[0] - branch.start) * stream.split)
+            stream.shape[4] = parent.w1 * (branch.width + (stream.landing[1] - branch.width) * stream.split)
+            stream.shape[6] += 400
+            return stream
+        }.sorted { $0.x1 < $1.x1 }
+        for stream in splits { drawSplit(stream, in: context, lines: open) }
+        for (stream, next) in zip(splits, splits.dropFirst()) {
+            var gap = next
+            (gap.shape[1], gap.shape[3], gap.shape[4]) = (0, stream.x1 + stream.w1, next.x1 - stream.x1 - stream.w1)
+            if gap.w1 > 0.02 { context.fill(outline(gap), with: .color(.canvas)) }
+        }
+        for stream in splits { drawLabel(stream, in: context) }
+    }
+
+    func drawName(of id: String, in context: GraphicsContext) {
+        if let stream = streams[id] { drawLabel(stream, in: context) }
+    }
+
     func draw(in context: inout GraphicsContext, scene: StreamScene) {
         for id in drawOrder {
             if let stream = streams[id] {
@@ -448,8 +487,8 @@ final class StreamSimulation {
         drawLines(stream, in: context)
     }
 
-    /// A split that opens in place leaves its parent in the parent's color and fades into its own on the way down.
-    private func drawSplit(_ stream: Stream, in base: GraphicsContext) {
+    /// A split that opens in place is one solid color from the line where it leaves its parent.
+    private func drawSplit(_ stream: Stream, in base: GraphicsContext, lines: Double = 1) {
         guard let branch = stream.target.branch, let parent = streams[branch.parent], stream.split > 0.004 else { return }
         // Until it has begun to part from its neighbors they overlap a little, so no light shows between them.
         let overlap = 0.3 + min(max(1 - stream.split * 4, 0), 1)
@@ -457,11 +496,7 @@ final class StreamSimulation {
         for index in [0, 3] { drawn.shape[index] -= overlap }
         for index in [1, 4] { drawn.shape[index] += overlap * 2 }
         let shape = outline(drawn), own = parent.color + (stream.color - parent.color) * min(stream.split * 1.3, 1)
-        let stops = (0...6).map { step in
-            let along = Double(step) / 6
-            return Gradient.Stop(color: Self.color(parent.color + (own - parent.color) * StreamMath.smooth(along)), location: along)
-        }
-        base.fill(shape, with: .linearGradient(Gradient(stops: stops), startPoint: CGPoint(x: 0, y: stream.y0), endPoint: CGPoint(x: 0, y: stream.y1 + 6)))
+        base.fill(shape, with: .color(Self.color(own)))
         var context = base
         context.clip(to: shape)
         if stream.target.overFraction > 0 {
@@ -472,6 +507,7 @@ final class StreamSimulation {
             band.fill(Path(edge.insetBy(dx: 0, dy: -1.5)), with: .color(.canvas))
             band.fill(Path(edge), with: .color(.negative))
         }
+        context.opacity = lines
         drawLines(stream, in: context)
     }
 
@@ -589,7 +625,7 @@ final class StreamSimulation {
         return StrokeStyle(lineWidth: 1.6, lineCap: .round, dash: [on, off], dashPhase: -phase)
     }
 
-    private func drawSource(in context: GraphicsContext) {
+    func drawSource(in context: GraphicsContext) {
         guard source.width > 0 else { return }
         let covered = source.width * min(max(source.covered, 0), 1)
         let bar = CGRect(x: source.x, y: source.y, width: covered, height: source.height)

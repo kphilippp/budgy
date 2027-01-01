@@ -27,7 +27,7 @@ struct BudgetRiverField: View {
                 Canvas { context, size in
                     _ = redraws
                     simulation.step(to: river, shape: shape, day: day, width: size.width, at: timeline.date, animated: !reduceMotion)
-                    simulation.draw(river, in: context, size: size, scale: scale, filled: flow?.revealed(at: timeline.date))
+                    simulation.draw(river, in: context, size: size, scale: scale)
                 }
             }
             // A new timeline for each start: one that begins paused can miss being started. See StreamField.
@@ -88,9 +88,7 @@ struct BudgetRiverField: View {
             isVisible = false
             flow?.isBudgetShowing = false
         }
-        .onGeometryChange(for: [CGRect].self) { [$0.frame(in: .global), $0.frame(in: .scrollView(axis: .vertical))] } action: { frames in
-            flow?.budget = (frames[0], frames[0].minY - frames[1].minY)
-        }
+        .onGeometryChange(for: BudgetFlow.Place.self) { BudgetFlow.Place($0) } action: { flow?.budget = $0 }
         .onChange(of: isDaily) { _, daily in
             // The button was used, rather than fingers.
             if simulation.lens?.isDaily != daily { simulation.lens?.show(daily: daily, from: river.elapsed == 0 ? 0 : river.elapsed - 4) }
@@ -224,6 +222,8 @@ final class BudgetRiverSimulation {
         var first = 0.0, last = 0.0, today = 0.0
         /// Half the distance between the banks, and half the river still to come.
         var bank = 0.0, ahead = 0.0
+        /// Half the river at today's edge.
+        var edge = 0.0
 
         /// How thick a rate is drawn. The river, its banks and what's to come all go by this, so over is always outside.
         func thickness(_ rate: Double) -> Double { RiverHeight.thickness(rate * share, scale: scale, space: tallest) }
@@ -235,6 +235,9 @@ final class BudgetRiverSimulation {
             let total = rates.reduce(0, +), fit = total > 0 ? thickness(total) / total : 0
             return rates.map { $0 * fit }
         }
+
+        /// Half of the river still to come, easing out of today's width.
+        func half(ahead x: Double) -> Double { edge + (ahead - edge) * StreamMath.smooth((x - lens.x(elapsed)) / (elapsed > 0 ? 34 : 0.001)) }
     }
 
     private func layout(_ river: BudgetRiver, size: CGSize, scale stretch: Double) -> Layout? {
@@ -260,45 +263,48 @@ final class BudgetRiverSimulation {
         layout.share = wide + (scale(shape.widestDay, thinnestBanks: 30) - wide) * layout.zoom
         layout.bank = layout.thickness(shape.evenDay) / 2
         layout.ahead = layout.thickness(shape.dayAhead) / 2
+        if layout.today > layout.first + 1, river.elapsed > 0 { layout.edge = layout.widths(at: layout.today).reduce(0, +) / 2 }
         return layout
-    }
-
-    /// The river cut across at one place.
-    struct Section {
-        var top: Double
-        var widths: [Double]
-        var colors: [Color]
     }
 
     private var drawn: (river: BudgetRiver, size: CGSize, scale: Double)?
 
-    /// What another stream has to match to run into the river there.
-    func section(at x: Double) -> Section? {
-        guard let drawn, drawn.river.elapsed > 0, let layout = layout(drawn.river, size: drawn.size, scale: drawn.scale) else { return nil }
-        let widths = layout.widths(at: max(x, layout.first) + 3)
-        return Section(top: layout.middle - widths.reduce(0, +) / 2, widths: widths, colors: drawn.river.groups.map(\.color))
+    /// Where the river runs, for water on its way there from Today. Nil until it has been drawn.
+    func course() -> RiverCourse? {
+        guard let drawn, let layout = layout(drawn.river, size: drawn.size, scale: drawn.scale) else { return nil }
+        let count = max(Int(((layout.last - layout.first) / RiverCourse.step).rounded(.up)), 1)
+        let halves = (0...count).map { index in
+            let x = min(layout.first + Double(index) * RiverCourse.step, layout.last)
+            return x <= layout.today && drawn.river.elapsed > 0 ? layout.widths(at: x).reduce(0, +) / 2 : layout.half(ahead: x)
+        }
+        return RiverCourse(first: layout.first, last: layout.last, middle: layout.middle, halves: halves, groupCount: drawn.river.groups.count)
     }
 
-    /// `filled` is the part that's there while Today's stream runs into it. Otherwise it fills by itself.
-    func draw(_ river: BudgetRiver, in base: GraphicsContext, size: CGSize, scale stretch: Double, filled: ClosedRange<Double>? = nil) {
+    /// The river as it was last drawn, with its colors only as far along as they've got.
+    func draw(arriving: RiverArrival, in context: GraphicsContext) {
+        if let drawn { draw(drawn.river, in: context, size: drawn.size, scale: drawn.scale, arriving: arriving) }
+    }
+
+    /// `arriving` is how far it has got while Today's stream runs into it. Otherwise it fills by itself.
+    func draw(_ river: BudgetRiver, in base: GraphicsContext, size: CGSize, scale stretch: Double, arriving: RiverArrival? = nil) {
         drawn = (river, size, stretch)
-        if filled != nil { poured = 1; pourSpeed = 0 }
+        let poured = arriving == nil ? poured : 1
         guard let layout = layout(river, size: size, scale: stretch) else { return }
         let lens = layout.lens, zoom = layout.zoom, middle = layout.middle, window = size.height - Self.captions
         let first = layout.first, last = layout.last, today = layout.today, bank = layout.bank, ahead = layout.ahead
 
         var context = base
-        let water = filled ?? 0...(first + (last - first) * poured)
-        context.clip(to: Path(CGRect(x: water.lowerBound, y: 0, width: water.upperBound - water.lowerBound, height: window)))
+        /// How far the lines and words have got. They follow the last color in.
+        let settled = arriving?.settled ?? .infinity
+        context.clip(to: Path(CGRect(x: 0, y: 0, width: arriving == nil ? first + (last - first) * poured : size.width, height: window)))
         /// Words come in as the water passes them.
         func shown(_ days: Range<Int>) -> Double {
-            guard let filled else { return poured }
-            return StreamMath.smooth((filled.upperBound - (lens.x(Double(days.lowerBound)) + lens.x(Double(days.upperBound))) / 2) / 50)
+            arriving == nil ? poured : StreamMath.smooth((settled + 16 - (lens.x(Double(days.lowerBound)) + lens.x(Double(days.upperBound))) / 2) / 60)
         }
-        if bank > 0.5 { context.fill(Path(CGRect(x: first, y: middle - bank, width: last - first, height: bank * 2)), with: .color(.hairline.opacity(0.5))) }
+        let reached = min(last, settled)
+        if bank > 0.5, reached > first { context.fill(Path(CGRect(x: first, y: middle - bank, width: reached - first, height: bank * 2)), with: .color(.hairline.opacity(0.5))) }
         func widths(at x: Double) -> [Double] { layout.widths(at: x) }
 
-        var edge = 0.0
         if today > first + 1, river.elapsed > 0 {
             let steps = max(Int(((today - first) / 3).rounded(.up)), 2)
             // The river drawing runs down the page, so lay it on its side: along is x, across is y.
@@ -306,14 +312,22 @@ final class BudgetRiverSimulation {
                 let x = first + (today - first) * Double(step) / Double(steps), across = widths(at: x)
                 return River.level(y: x, x: middle - across.reduce(0, +) / 2, widths: across)
             }
-            edge = levels.last.map { (($0.edges.last ?? 0) - ($0.edges.first ?? 0)) / 2 } ?? 0
             var sideways = context
             sideways.concatenate(CGAffineTransform(a: 0, b: 1, c: 1, d: 0, tx: 0, ty: 0))
+            if let arriving {
+                // Each color fills its own band behind a long rounded front. The plain water under it goes first.
+                let fronts = arriving.fronts(levels)
+                sideways.clip(to: fronts)
+                sideways.fill(fronts, with: .color(.canvas))
+                if bank > 0.5 { sideways.fill(Path(CGRect(x: middle - bank, y: first, width: bank * 2, height: today - first)), with: .color(.hairline.opacity(0.5))) }
+            }
             sideways.draw(River(colors: river.groups.map(\.color), levels: levels, isCurved: false), time: time, origin: -carried, visible: 0...window, spacing: 15 * max(stretch / 2.5, 1))
 
             if bank > 0.5, let widest = levels.map({ ($0.edges.last ?? 0) - ($0.edges.first ?? 0) }).max(), widest > bank * 2 + 1 {
                 // Past the banks the river gets a red edge. The streams keep their own colors, since that's where the money went.
-                var outside = sideways
+                var outside = context
+                outside.clip(to: Path(CGRect(x: 0, y: -50, width: max(settled, 0), height: window + 100)))
+                outside.concatenate(CGAffineTransform(a: 0, b: 1, c: 1, d: 0, tx: 0, ty: 0))
                 outside.clip(to: Path { path in
                     path.addRect(CGRect(x: -1_000, y: first, width: middle - bank + 1_000, height: today - first))
                     path.addRect(CGRect(x: middle + bank, y: first, width: 1_000, height: today - first))
@@ -329,18 +343,28 @@ final class BudgetRiverSimulation {
         if river.daysLeft > 0, last > today {
             let start = max(today, first)
             if ahead > 0.3 {
-                let bend = river.elapsed > 0 ? 34.0 : 0.001
-                func half(_ x: Double) -> Double { edge + (ahead - edge) * StreamMath.smooth((x - lens.x(Double(river.elapsed))) / bend) }
-                context.fill(Path { path in
-                    let places = Array(stride(from: start, to: last, by: 4)) + [last]
+                let front = arriving?.ahead ?? .infinity
+                func half(_ x: Double) -> Double { layout.half(ahead: x) * RiverArrival.nose(at: x, front: front) }
+                let still = Path { path in
+                    let end = max(min(last, front), start), places = Array(stride(from: start, to: end, by: front < last + RiverArrival.nose ? 1.5 : 4)) + [end]
                     for (index, x) in places.enumerated() {
                         let point = CGPoint(x: x, y: middle - half(x))
                         if index == 0 { path.move(to: point) } else { path.addLine(to: point) }
                     }
                     for x in places.reversed() { path.addLine(to: CGPoint(x: x, y: middle + half(x))) }
                     path.closeSubpath()
-                }, with: .color(.ink.opacity(0.16)))
-            } else {
+                }
+                if arriving != nil {
+                    // Over the plain water, on the same ground it has once everything has settled. That keeps its gray from jumping at the end.
+                    context.fill(still, with: .color(.canvas))
+                    if bank > 0.5 {
+                        var ground = context
+                        ground.clip(to: still)
+                        ground.fill(Path(CGRect(x: first, y: middle - bank, width: last - first, height: bank * 2)), with: .color(.hairline.opacity(0.5)))
+                    }
+                }
+                context.fill(still, with: .color(.ink.opacity(0.16)))
+            } else if settled > last {
                 context.stroke(Path { $0.move(to: CGPoint(x: start + 6, y: middle)); $0.addLine(to: CGPoint(x: last, y: middle)) },
                                with: .color(river.left < -0.5 ? .negative : .inkTertiary), style: StrokeStyle(lineWidth: 1.8, lineCap: .round, dash: [4, 6]))
             }
@@ -350,11 +374,14 @@ final class BudgetRiverSimulation {
         for day in 1..<max(river.dayCount, 2) {
             let isWeek = day.isMultiple(of: BudgetRiver.weekLength), x = lens.x(Double(day))
             guard x > first, x < last, isWeek || zoom > 0.02 else { continue }
-            context.fill(Path(CGRect(x: x - (isWeek ? 1 : 0.5), y: 4, width: isWeek ? 2 : 1, height: window - 8)), with: .color(.canvas.opacity(isWeek ? 1 : zoom)))
+            let arrived = arriving == nil ? 1 : StreamMath.smooth((settled - x) / 44)
+            guard arrived > 0 else { continue }
+            context.fill(Path(CGRect(x: x - (isWeek ? 1 : 0.5), y: 4, width: isWeek ? 2 : 1, height: window - 8)), with: .color(.canvas.opacity((isWeek ? 1 : zoom) * arrived)))
         }
-        if bank > 0.5 {
+        let ends = min(last, settled + RiverArrival.nose * 0.5)
+        if bank > 0.5, ends > first {
             for y in [middle - bank, middle + bank] {
-                context.stroke(Path { $0.move(to: CGPoint(x: first, y: y)); $0.addLine(to: CGPoint(x: last, y: y)) }, with: .color(.ink), style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                context.stroke(Path { $0.move(to: CGPoint(x: first, y: y)); $0.addLine(to: CGPoint(x: ends, y: y)) }, with: .color(.ink), style: StrokeStyle(lineWidth: 2, lineCap: .round))
             }
         }
         let progress = min(max(lens.zoom, 0), 1)
@@ -367,15 +394,14 @@ final class BudgetRiverSimulation {
             guard opacity > 0, !known.isEmpty else { return }
             let from = lens.x(Double(known.lowerBound)), to = lens.x(Double(known.upperBound)), x = (from + to) / 2
             guard to > first, from < last else { return }
-            // Never cut through by the edge of the water coming in from Today.
-            let opacity = opacity * (filled.map { StreamMath.smooth((x - 18 - $0.lowerBound) / 24) } ?? 1)
-            guard opacity > 0.01 else { return }
             let across = widths(at: x)
             var top = middle - across.reduce(0, +) / 2, context = context
-            for (group, width) in zip(river.groups, across) {
+            for (index, (group, width)) in zip(river.groups, across).enumerated() {
                 defer { top += width }
+                // Lands once its own color has gone by.
+                let landed = arriving.map { StreamMath.smooth(($0.groups[index] - RiverArrival.nose * 0.55 - x) / 34) } ?? 1
                 // Fades in as its stream gets thick enough to hold it.
-                let room = StreamMath.smooth((width - 14) / 5)
+                let room = StreamMath.smooth((width - 14) / 5) * landed
                 guard room > 0.01 else { continue }
                 context.opacity = opacity * room
                 let y = top + width / 2

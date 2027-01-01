@@ -3,9 +3,12 @@ import SwiftUI
 
 /// One of the few numbers pinned to the bottom of a page.
 struct Fact {
-    var title: String
+    /// Left empty when the line under the number says it all.
+    var title = ""
     var value: String
     var detail: String
+    /// The end of the detail, kept whole when a long name before it has to be cut.
+    var ending = ""
 }
 
 /// The layout every page shares: the key number stays put, and the streams, the list and everything else
@@ -72,6 +75,9 @@ struct StreamHeader<Trailing: View>: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     var title: String
     var amount: Double
+    /// Beside the amount, like what it's out of.
+    var note = ""
+    var isOver = false
     @ViewBuilder var trailing: Trailing
 
     var body: some View {
@@ -81,8 +87,14 @@ struct StreamHeader<Trailing: View>: View {
                 Text(title)
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(.inkSecondary)
-                MoneyText(amount, size: 38)
-                    .foregroundStyle(amount < 0 ? Color.negative : .ink)
+                HStack(alignment: .lastTextBaseline, spacing: 7) {
+                    MoneyText(amount, size: 38)
+                        .foregroundStyle(amount < 0 || isOver ? Color.negative : .ink)
+                        .layoutPriority(1)
+                    if !note.isEmpty {
+                        Text(note).font(.subheadline.weight(.medium)).foregroundStyle(.inkSecondary).monospacedDigit().lineLimit(1).minimumScaleFactor(0.75)
+                    }
+                }
             }
             Spacer(minLength: 8)
             VStack(alignment: typeSize.isAccessibilitySize ? .leading : .trailing, spacing: 3) { trailing }
@@ -100,9 +112,14 @@ struct StreamHeader<Trailing: View>: View {
 struct StreamListHeader<Accessory: View>: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @AppStorage("streamColumns") private var columns = false
+    @AppStorage(SettingsKeys.groupColumns) private var groupColumns = true
     var title: String
     var detail = ""
     var showsColumns = true
+    /// Groups have their own choice, and start in two columns.
+    var isGroups = false
+    /// What it said on the page it's coming from, on its way from Today to Budget.
+    var moment: HeaderMoment?
     var onBack: (() -> Void)?
     @ViewBuilder var accessory: Accessory
 
@@ -123,23 +140,75 @@ struct StreamListHeader<Accessory: View>: View {
                 titleText.accessibilityAddTraits(.isHeader)
             }
             Spacer()
-            Text(detail)
+            ReelText(text: detail, from: moment?.detail, time: moment.map { $0.time - 0.02 }, alignment: .trailing)
                 .font(.subheadline)
                 .foregroundStyle(.inkSecondary)
                 .monospacedDigit()
             accessory
             if showsColumns, !typeSize.isAccessibilitySize {
-                ColumnsButton(columns: $columns)
+                ColumnsButton(columns: isGroups ? $groupColumns : $columns)
                     .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 5 }
                     .padding(.trailing, -12)
             }
         }
         .padding(.horizontal, 24)
         .frame(minHeight: 44)
-        .padding(.top, 12)
+        .padding(.top, isGroups ? 4 : 12)
     }
 
-    private var titleText: some View { Text(title).font(.headline.weight(.bold)).lineLimit(1) }
+    private var titleText: some View { ReelText(text: title, from: moment?.title, time: moment?.time, alignment: .leading).font(.headline.weight(.bold)).lineLimit(1) }
+}
+
+/// "+" beside a list of groups.
+struct AddGroupButton: View {
+    var action: () -> Void
+
+    var body: some View {
+        Button("Add a group", systemImage: "plus", action: action)
+            .labelStyle(.iconOnly)
+            .font(.callout.weight(.bold))
+            .buttonStyle(.plain)
+            .frame(width: 40, height: 36)
+            .contentShape(.rect)
+            .padding(.trailing, -10)
+    }
+}
+
+/// A number worth knowing, and the screen that explains it.
+struct NumberTile<Destination: View>: View {
+    var title: String
+    var value: String
+    var detail: String
+    var color: Color = .ink
+    @ViewBuilder var destination: () -> Destination
+
+    var body: some View {
+        NavigationLink(destination: destination) { NumberTileLabel(title: title, value: value, detail: detail, color: color) }
+            .buttonStyle(.pressable)
+    }
+}
+
+struct NumberTileLabel: View {
+    var title: String
+    var value: String
+    var detail: String
+    var color: Color = .ink
+    var size = Font.callout
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(title).font(.footnote).foregroundStyle(.inkSecondary)
+            Text(value).font(size.weight(.bold)).foregroundStyle(color).monospacedDigit().minimumScaleFactor(0.7)
+            Text(detail).font(.footnote).foregroundStyle(.inkSecondary).monospacedDigit().minimumScaleFactor(0.8)
+        }
+        .lineLimit(1)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(Color.surface, in: .rect(cornerRadius: 12))
+        .contentShape(.rect)
+        .accessibilityElement(children: .combine)
+    }
 }
 
 extension StreamListHeader where Accessory == EmptyView {
@@ -256,19 +325,27 @@ struct LinkRow<Destination: View>: View {
 struct FactStrip: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     var facts: [Fact]
+    private var isUneven: Bool { !typeSize.isAccessibilitySize && facts.contains { !$0.ending.isEmpty } }
 
     var body: some View {
-        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12)) : AnyLayout(HStackLayout(alignment: .top, spacing: 12))
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12)) : AnyLayout(HStackLayout(alignment: .top, spacing: isUneven ? 22 : 12))
         layout {
             ForEach(facts.indices, id: \.self) { index in
                 let fact = facts[index]
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(fact.title).font(.footnote).foregroundStyle(.inkSecondary)
+                    if !fact.title.isEmpty { Text(fact.title).font(.footnote).foregroundStyle(.inkSecondary) }
                     Text(fact.value).font(.callout.weight(.bold)).monospacedDigit().minimumScaleFactor(0.75)
-                    Text(fact.detail).font(.footnote).foregroundStyle(.inkSecondary)
+                    HStack(spacing: 0) {
+                        Text(fact.detail)
+                        if !fact.ending.isEmpty { Text(fact.ending).layoutPriority(1) }
+                    }
+                    .font(.footnote)
+                    .foregroundStyle(.inkSecondary)
                 }
                 .lineLimit(1)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                // A long name takes the room the short ones don't need.
+                .fixedSize(horizontal: isUneven && index > 0, vertical: false)
+                .frame(maxWidth: isUneven && index > 0 ? nil : .infinity, alignment: .leading)
                 .accessibilityElement(children: .combine)
             }
         }

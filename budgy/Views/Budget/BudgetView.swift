@@ -26,9 +26,10 @@ private struct BudgetMonth {
     var plan: StreamPlan
     var river: BudgetRiver
     var purchases: [Transaction]
-    var received: Double
-    var hasBonusPaycheck: Bool
-    var unsorted: Int
+    /// What a whole month of groups usually comes to. Nil until there's been one.
+    var usual: Double?
+    /// The least checking gets down to in the next 90 days.
+    var lowest: Double
 
     init(engine: FinanceEngine, offset: Int) {
         self.engine = engine
@@ -38,10 +39,8 @@ private struct BudgetMonth {
         let month = engine.includedTransactions.filter { period.contains($0.date) }
         purchases = month.filter { $0.recurringItem == nil && $0.spendingAmount != 0 }.sorted { $0.date > $1.date }
         river = BudgetRiver(plan: plan, purchases: purchases, offset: offset)
-        received = max(month.filter { $0.kind == .income }.reduce(0) { $0 - $1.amount }, 0)
-        hasBonusPaycheck = engine.payCycle.paydays(from: period.start, to: period.end).count > engine.paychecksPerMonth
-        // Everything waiting, whatever month it's from, to match the badge on Sort.
-        unsorted = engine.transactions.count { $0.needsCategoryReview && $0.kind == .expense }
+        usual = engine.spendingHistory().usualTotal
+        lowest = engine.cashForecast().lowest.balance
     }
 
     var isCurrent: Bool { offset == 0 }
@@ -56,7 +55,8 @@ private struct BudgetMonth {
 private struct BudgetPage: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(AppNavigation.self) private var navigation
-    @AppStorage("streamColumns") private var columns = false
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @AppStorage(SettingsKeys.groupColumns) private var columns = true
     var month: BudgetMonth
     @Binding var offset: Int
 
@@ -74,8 +74,10 @@ private struct BudgetPage: View {
         let open = plan.spending.first { $0.id == selection }
         let whole = month.river, river = whole.only(open?.id), openDay = day.flatMap { $0 < whole.dayCount ? $0 : nil }
 
-        StreamPage(facts: facts) {
-            StreamHeader(title: budgeted > 0 ? "Left to spend" : "Spent", amount: budgeted > 0 ? left : plan.spent) {
+        StreamPage {
+            // Past the budgets, say so in words: a minus beside "left" reads like a mistake.
+            StreamHeader(title: budgeted <= 0 ? "Spent" : isOver ? "Over your groups' budgets" : "Left to spend",
+                         amount: budgeted <= 0 ? plan.spent : abs(left), note: budgeted > 0 ? "\(isOver ? "past" : "of") \(budgeted.currencyWhole)" : "", isOver: isOver) {
                 MonthStepper(name: month.name, offset: $offset)
             }
             .contentShape(.rect)
@@ -97,7 +99,10 @@ private struct BudgetPage: View {
                     }
                 }
             } else {
-                StreamListHeader(title: "Groups", detail: month.offset > 0 ? "planned" : month.isCurrent ? "left this month" : "left at the end", showsColumns: plan.spending.count > 2)
+                StreamListHeader(title: "Groups", detail: month.offset > 0 ? "planned" : month.isCurrent ? "left this month" : "left at the end", showsColumns: plan.spending.count > 2, isGroups: true) {
+                    AddGroupButton { showNewGroup = true }
+                }
+                .flowHeader(.budget)
             }
         } content: {
             Group {
@@ -108,12 +113,13 @@ private struct BudgetPage: View {
             .transition(.opacity)
 
             if open == nil, openDay == nil {
-                wholeMonth
-                VStack(spacing: 8) {
-                    LinkRow(title: "Spending by month", detail: "Where your money went, against your usual") { SpendingByMonthView() }
-                    LinkRow(title: "Next 90 days", detail: "Every bill and paycheck coming, and your lowest point") { NextDaysView() }
-                    LinkRow(title: "Bills and subscriptions", detail: "What repeats, what it costs, and what's due") { BillsPage() }
+                let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
+                layout {
+                    NumberTile(title: "By month", value: month.usual?.currencyWhole ?? "Compare", detail: month.usual == nil ? "month to month" : "your usual") { SpendingByMonthView() }
+                    NumberTile(title: "Next 90 days", value: month.lowest < 0 ? "−\((-month.lowest).currencyWhole)" : month.lowest.currencyWhole, detail: "lowest point", color: month.lowest < 0 ? .negative : .ink) { NextDaysView() }
+                    NumberTile(title: "Bills", value: plan.billsTotal.currencyWhole, detail: "this month") { BillsPage() }
                 }
+                .padding(.horizontal, 4)
                 .tourSpot(.links)
             }
         }
@@ -153,9 +159,10 @@ private struct BudgetPage: View {
 
     @ViewBuilder private var groups: some View {
         VStack(alignment: .leading, spacing: 6) {
-            StreamList(rows: plan.spending.sorted { $0.amount > $1.amount }.map(row), columns: columns)
+            let rows = plan.spendingBySize.map(row)
+            StreamList(rows: rows, columns: columns)
+                .flowRows(.budget, .init(rows: rows, title: "Groups", detail: "left this month", isGrid: columns))
             if plan.spending.isEmpty { ListNote("Give each kind of spending a monthly amount, and its stream empties as you spend.") }
-            AddRowButton("Add a group") { showNewGroup = true }
         }
     }
 
@@ -168,7 +175,8 @@ private struct BudgetPage: View {
             value: !hasBudget ? group.actual : max(group.left, 0), icon: .init(group.systemImage, colorName: group.colorName),
             fraction: hasBudget ? group.actual / group.planned : 1,
             color: .stream(named: group.colorName),
-            isOver: hasBudget && group.isOver, destination: .action { open(group.id) }
+            isOver: hasBudget && group.isOver, destination: .action { open(group.id) },
+            overBy: hasBudget && group.isOver ? -group.left : nil
         )
     }
 
@@ -212,53 +220,9 @@ private struct BudgetPage: View {
         }
     }
 
-    // MARK: The whole month
-
-    private var wholeMonth: some View {
-        PageSection(title: "The whole month") {
-            FigureRow(name: "Income", detail: month.received > 0 ? "\(month.received.currencyWhole) received" : "", value: plan.income > 0 ? plan.income.currencyWhole : "Not set")
-            taken("Bills", plan.billsTotal)
-            taken("Spending", plan.spendingTotal)
-            taken("Saving", plan.savingTotal)
-            if plan.income > 0 {
-                Divider().overlay(Color.hairline)
-                if plan.overBy >= 1 {
-                    FigureRow(name: "Over your income", value: "= " + plan.overBy.currencyWhole, color: .negative)
-                } else {
-                    FigureRow(name: "No job yet", value: "= " + plan.unplanned.currencyWhole)
-                }
-            }
-            if month.hasBonusPaycheck {
-                ListNote("An extra paycheck lands this month. It isn't in your budget, so it can go straight to a goal.")
-            }
-        }
-    }
-
-    /// Red, with a minus: it comes out of your income.
-    private func taken(_ name: String, _ amount: Double) -> some View {
-        FigureRow(name: name, value: amount < 0.5 ? amount.currencyWhole : "\u{2212} \(amount.currencyWhole)", color: amount < 0.5 ? .ink : .negative)
-    }
-
     private var budgeted: Double { month.river.budget }
     private var left: Double { budgeted - plan.spent }
-
-    private var facts: [Fact] {
-        let days = plan.period.dayCount - month.daysLeft
-        let toSort = Fact(title: "To sort", value: "\(month.unsorted)", detail: month.unsorted == 1 ? "purchase" : "purchases")
-        if month.isCurrent {
-            return [
-                Fact(title: "Spent", value: plan.spent.currencyWhole, detail: "in \(days) \(days == 1 ? "day" : "days")"),
-                Fact(title: "Budget a day", value: (max(left, 0) / Double(max(month.daysLeft, 1))).currencyWhole,
-                     detail: month.daysLeft == 0 ? "last day" : "for \(month.daysLeft) more"),
-                toSort
-            ]
-        }
-        return [
-            Fact(title: "Spent", value: plan.spent.currencyWhole, detail: "of \(budgeted.currencyWhole)"),
-            Fact(title: "Received", value: month.received.currencyWhole, detail: "in income"),
-            toSort
-        ]
-    }
+    private var isOver: Bool { budgeted > 0 && left < -0.5 }
 }
 
 /// What to do from here, and the same zoom a pinch does.

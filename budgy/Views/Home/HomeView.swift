@@ -107,12 +107,12 @@ private struct TodayData {
 
     var facts: [Fact] {
         [
-            nextBill.map { Fact(title: $0.name, value: $0.amount.currencyWhole, detail: "due \($0.date.relativeDayText)") }
-                ?? Fact(title: "Next bill", value: "None due", detail: "this month"),
+            nextBill.map { Fact(value: $0.amount.currencyWhole, detail: $0.name, ending: ", \($0.date.relativeDayText)") }
+                ?? Fact(value: "None due", detail: "Bills this month"),
             engine.schedule == nil || basePaycheck <= 0
-                ? Fact(title: "Payday", value: "Not set", detail: "add it in Settings")
-                : Fact(title: "Payday", value: basePaycheck.currencyWhole, detail: engine.nextPayday.relativeDayText),
-            Fact(title: "In checking", value: cash.currencyWhole, detail: owed > 0.5 ? "\(owed.currencyWhole) on cards" : "cards paid off")
+                ? Fact(value: "No payday", detail: "Add it in Settings")
+                : Fact(value: basePaycheck.currencyWhole, detail: "Paycheck ", ending: engine.nextPayday.relativeDayText),
+            Fact(value: cash.currencyWhole, detail: "In checking")
         ]
     }
 }
@@ -121,6 +121,7 @@ private struct TodayPage: View {
     @Environment(\.modelContext) private var context
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("streamColumns") private var columns = false
+    @AppStorage(SettingsKeys.groupColumns) private var groupColumns = true
     @Environment(Tour.self) private var tour
 
     var today: TodayData
@@ -147,10 +148,13 @@ private struct TodayPage: View {
             AttentionBar(today: today, shortfall: streams.shortfall)
             if let payment = today.cardPaid { CardPaidNote(payment: payment) }
         } stage: {
-            StreamField(height: TodayStreams.height, landsOpening: true, leaving: streams.leaving, scene: streams.scene, onTap: { tap($0, streams: streams) })
+            StreamField(height: TodayStreams.height, landsOpening: true, runsOn: true, scene: streams.scene, onTap: { tap($0, streams: streams) })
                 .sensoryFeedback(.selection, trigger: selection)
         } listHeader: {
-            StreamListHeader(title: streams.listTitle, detail: streams.listDetail, showsColumns: rows(streams).count > 2)
+            StreamListHeader(title: streams.listTitle, detail: streams.listDetail, showsColumns: rows(streams).count > 2, isGroups: streams.selection == .spending) {
+                if streams.selection == .spending { AddGroupButton { showNewGroup = true } }
+            }
+            .flowHeader(.home)
         } content: {
             list(streams)
         }
@@ -187,8 +191,10 @@ private struct TodayPage: View {
 
     @ViewBuilder private func list(_ streams: TodayStreams) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            StreamList(rows: rows(streams), columns: columns)
-            ListFooter(streams: streams, isInTour: isAddingInTour, addBill: { newBill = NewBill(name: $0) }, addGroup: { showNewGroup = true })
+            let rows = rows(streams), isGroups = streams.selection == .spending
+            StreamList(rows: rows, columns: isGroups ? groupColumns : columns)
+                .flowRows(.home, isGroups ? .init(rows: rows, title: streams.listTitle, detail: streams.listDetail, isGrid: groupColumns) : nil)
+            ListFooter(streams: streams, isInTour: isAddingInTour, addBill: { newBill = NewBill(name: $0) })
                 .tourSpot(.add)
         }
         .padding(.horizontal, 8)
@@ -202,7 +208,7 @@ private struct TodayPage: View {
     private func rows(_ streams: TodayStreams) -> [StreamRow] {
         switch streams.selection {
         case .bills: billsByDue(streams.plan.bills).map(billRow)
-        case .spending: streams.plan.spending.map(spendingRow)
+        case .spending: streams.plan.spendingBySize.map(spendingRow)
         case .saving: streams.plan.saving.map(savingRow)
         case .unplanned: []
         case nil: streams.branches.map { branch in
@@ -401,7 +407,7 @@ private struct AttentionBar: View {
         if syncProblem != nil { result.append("Your bank needs a look") }
         result += alerts.map(\.title)
         if today.needsPaycheck { result.append("Show Budgy your paycheck") }
-        if shortfall > 0 { result.append("Your plan is \(shortfall.currencyWhole) over income") }
+        if shortfall > 0 { result.append("This month is \(shortfall.currencyWhole) over your income") }
         if let transfer = today.savingsTransfer { result.append("Move \(transfer.amount.currencyWhole) to savings") }
         result += today.extraPay.map { "\($0.extra.currencyWhole) of extra pay to place" }
         if !today.goalsToFund.isEmpty {
@@ -415,15 +421,13 @@ private struct AttentionBar: View {
     var body: some View {
         let headlines = self.headlines
         Group {
-            if let first = headlines.first {
+            if !headlines.isEmpty {
                 Button { isOpen = true } label: {
                     HStack(spacing: 8) {
                         Circle().fill(Color.streamBills).frame(width: 7, height: 7)
-                        Text(first).font(.subheadline.weight(.semibold)).lineLimit(typeSizeLines)
+                        Text("Needs your attention").font(.subheadline.weight(.semibold)).lineLimit(typeSizeLines)
                         Spacer(minLength: 4)
-                        if headlines.count > 1 {
-                            Text("\(headlines.count - 1) more").font(.subheadline).foregroundStyle(.inkSecondary)
-                        }
+                        Text("\(headlines.count)").font(.subheadline.weight(.semibold)).foregroundStyle(.inkSecondary).monospacedDigit()
                         Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.inkTertiary)
                     }
                     .padding(.horizontal, 14)
@@ -434,6 +438,8 @@ private struct AttentionBar: View {
                     .contentShape(.rect)
                 }
                 .buttonStyle(.pressable)
+                // What it's about, for anyone who can't glance inside.
+                .accessibilityHint(headlines.joined(separator: ". "))
                 .padding(.horizontal, 20)
                 .padding(.top, 4)
             }
@@ -461,6 +467,15 @@ private struct AttentionSheet: View {
     private var engine: FinanceEngine { today.engine }
     private var found: Int { today.found }
 
+    /// Splits it into spending past budgets, which Budget shows too, and the plan itself not fitting.
+    static func why(_ plan: StreamPlan) -> String {
+        let past = min(plan.pastBudgets, plan.overBy), planned = plan.overBy - past
+        let fix = "Lower a group's budget or a goal until it fits."
+        if past < 1 { return "Bills, group budgets and saving add up to more than you earn in a month. \(fix)" }
+        if planned < 1 { return "All of it is spending past your groups' budgets. The plan itself fits what you earn." }
+        return "\(past.currencyWhole) is spending past your groups' budgets. The other \(planned.currencyWhole) is the plan itself: bills, budgets and saving add up to more than you earn. \(fix)"
+    }
+
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -483,8 +498,8 @@ private struct AttentionSheet: View {
                     }
                     if shortfall > 0 {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("Your plan is \(shortfall.currencyWhole) more than you earn").font(.headline)
-                            Text("Bills, group budgets, and saving add up to more than a month's income. Lower a group's budget or a goal until the streams fit the bar.")
+                            Text("This month is \(shortfall.currencyWhole) over your income").font(.headline)
+                            Text(Self.why(today.plan))
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
                         }
@@ -518,7 +533,7 @@ private struct AttentionSheet: View {
                 .padding()
             }
             .budgyCanvas()
-            .navigationTitle("Needs a look")
+            .navigationTitle("Needs your attention")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done", systemImage: "checkmark") { dismiss() } }
@@ -565,7 +580,6 @@ private struct ListFooter: View {
     /// The walkthrough is asking for a bill: offer the common ones, and nothing that leaves the page.
     var isInTour: Bool
     var addBill: (String) -> Void
-    var addGroup: () -> Void
 
     var body: some View {
         switch streams.selection {
@@ -601,7 +615,6 @@ private struct ListFooter: View {
             }
         case .spending:
             if streams.plan.spending.isEmpty { ListNote("Purchases land here as your bank sends them.") }
-            AddRowButton("Add a group", action: addGroup)
         case .saving:
             if streams.plan.saving.isEmpty { ListNote("Add a goal and part of each paycheck pours into it.") }
         case .unplanned:

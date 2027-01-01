@@ -118,7 +118,7 @@ struct SectionHeader: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline) {
             Text(title)
-                .font(.headline.weight(.semibold))
+                .font(.headline.weight(.bold))
             Spacer()
             if let trailing {
                 Text(trailing)

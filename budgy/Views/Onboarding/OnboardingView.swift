@@ -229,10 +229,10 @@ private struct SetupFlow: View {
         case .pay: payWords
         case .month:
             VStack(alignment: .leading, spacing: 14) {
-                StageTitle("How your month works")
+                StageTitle("How it works")
                 promise("Your pay adds up", "\(checks == 1 ? "One paycheck" : "\(checks.formatted(.number)) paychecks") of \(data.basePaycheck.currencyWhole) \(checks == 1 ? "makes" : "make") a \(data.income.currencyWhole) month.")
                 promise("Bills come out", data.bills >= 0.5 ? "Budgy sees \(data.bills.currencyWhole) of them so far. Add any it missed on Today." : "Rent, phone, insurance. Add yours on Today, and that money is held back.")
-                promise("You pick what to keep", "That's next. Whatever is left is yours to spend.")
+                promise("You pick what to keep", "Next, we'll choose how much you want to save.")
             }
         case .keep: keepWords
         case .first: firstWords

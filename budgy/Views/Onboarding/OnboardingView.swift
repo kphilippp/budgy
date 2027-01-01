@@ -32,8 +32,9 @@ private struct SetupData {
     var found: Double
     var accounts: Int
     var purchases: Int
-    var safeToSpend: Double
-    var safeUntil: Date
+    var safe: SafeToSpendResult
+    var safeToSpend: Double { safe.amount }
+    var safeUntil: Date { safe.untilDate }
     var cash: Double
     /// Set aside for cards.
     var owed: Double
@@ -51,10 +52,8 @@ private struct SetupData {
         bills = engine.streamPlan().billsTotal
         accounts = engine.includedAccounts.count
         purchases = engine.includedTransactions.count { $0.kind == .expense }
-        let safe = engine.safeToSpend()
-        safeToSpend = safe.amount
+        safe = engine.safeToSpend()
         found = safe.foundReserve
-        safeUntil = safe.untilDate
         cash = safe.cash
         owed = safe.cardOwed
         cards = engine.cardPlans
@@ -237,8 +236,9 @@ private struct SetupFlow: View {
         case .safe:
             VStack(alignment: .leading, spacing: 14) {
                 StageTitle("Your one number: Safe to Spend", detail: "It's the big number on Today: what you can spend before your next payday.")
-                promise("What's taken out first", "Bills due before payday, what you owe on cards, your savings, and a small cushion.")
+                promise("What's taken out first", "Bills due before payday, what you owe on cards, your savings, and a cushion.")
                 promise("It goes payday to payday", data.schedule == nil ? "When a paycheck lands, it starts fresh." : "Your next payday is \(day(data.safeUntil)). When that paycheck lands, it starts fresh.")
+                promise("The \(cushion) cushion", "Money Budgy leaves in checking, so a surprise doesn't overdraw you. It's yours, just not counted. Change it in Settings.")
             }
         case .card: cardWords
         case .dates: datesWords
@@ -371,6 +371,8 @@ private struct SetupFlow: View {
         }
     }
 
+    private var cushion: String { (data.schedule?.checkingBuffer ?? 500).currencyWhole }
+
     private func day(_ date: Date) -> String { date.formatted(.dateTime.month(.abbreviated).day()) }
 
     private var datesWords: some View {
@@ -420,7 +422,9 @@ private struct SetupFlow: View {
                 let title = data.safeToSpend < 0 ? "you're short" : "you can spend"
                 StageTitle(name.map { "\($0), \(title)" } ?? title.prefix(1).uppercased() + title.dropFirst())
                 MoneyText(shownAmount, size: 64).foregroundStyle(shownAmount < 0 ? Color.negative : .ink)
-                Text("until \(data.safeUntil.formatted(.dateTime.month(.wide).day())). That's after savings, your cards, your bills, and a \((data.schedule?.checkingBuffer ?? 500).currencyWhole) cushion.")
+                Text(data.safeToSpend < 0
+                     ? "until payday, \(data.safeUntil.formatted(.dateTime.month(.wide).day())). More is spoken for than you have in checking."
+                     : "until payday, \(data.safeUntil.formatted(.dateTime.month(.wide).day())). Here's how your checking splits up.")
                     .font(.callout)
                     .foregroundStyle(.inkSecondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -538,10 +542,12 @@ private struct SetupFlow: View {
         case .month: SetupStreams.month(split, space)
         case .keep: SetupStreams.split(split, isHeld: drag != nil, space)
         case .first: SetupStreams.split(paydaySplit, title: "Each payday", space)
-        case .safe: SetupStreams.safe(space)
+        case .safe: SetupStreams.safe(nil, space)
         case .card: SetupStreams.card(cash: data.cash, owed: data.owed, space)
         case .dates: SetupStreams.credit(data.cards, space)
-        case .reminders, .done: SetupStreams.split(split, space)
+        case .reminders: SetupStreams.split(split, space)
+        // The same money as the number above it, not the month's plan.
+        case .done: data.accounts > 0 ? SetupStreams.safe(data.safe, space) : SetupStreams.split(split, space)
         }
     }
 

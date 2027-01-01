@@ -41,6 +41,17 @@ struct SetupTests {
         #expect(abs(SetupStreams.edge(split, space).x - saving.x0) < 0.001)
     }
 
+    @Test("Last step: the streams add up to checking, and Safe to Spend is the number above them", arguments: [6_000.0, 1_000])
+    func lastStepAddsUp(cash: Double) throws {
+        let bill = UpcomingCharge(name: "Rent", amount: 900, date: day(12, 16), source: .bill, systemImage: "house")
+        let safe = SafeToSpendResult(untilDate: day(12, 18), cash: cash, cardOwed: 600, upcoming: [bill], expectedIncome: 0, paydaysBeforeDate: 0, goalReserve: 400, checkingBuffer: 500)
+        let scene = SetupStreams.safe(safe, space), values = Dictionary(uniqueKeysWithValues: scene.ribbons.map { ($0.id, $0.value ?? "") })
+        #expect(values["bills"] == 1_500.0.currencyWhole && values["saving"] == 400.0.currencyWhole && values["cushion"] == 500.0.currencyWhole)
+        #expect(values["spending"] == (cash == 6_000 ? 3_600.0.currencyWhole : nil))
+        #expect(scene.source.covered == (cash == 6_000 ? 1 : 1_000.0 / 2_400))
+        #expect(SetupStreams.safe(nil, space).ribbons.allSatisfy { $0.value == nil })
+    }
+
     @Test("Banks: empty channels until one connects, then real streams")
     func banks() {
         let empty = SetupStreams.banks([], found: "", space)

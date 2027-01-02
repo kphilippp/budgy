@@ -375,6 +375,8 @@ final class SyncEngine {
                 account.paymentDueDay = row.paymentDueDay
                 account.statementClosingDay = row.statementClosingDay
                 account.statementBalance = row.statementBalance
+                if let shortName = row.shortName { account.shortName = shortName }
+                if let cardKey = row.cardKey { account.cardKey = cardKey }
                 if row.plaidAccountId == nil {
                     account.balance = row.balance
                     account.lastUpdated = ms(row.lastUpdated) ?? account.lastUpdated

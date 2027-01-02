@@ -58,10 +58,31 @@ struct River: Equatable {
     }
 }
 
+/// The white lines on moving water, the same on every page: few, faint and slow, so they're felt more than seen.
+enum WaterLine {
+    /// Points of stream for each line.
+    static let spacing = 32.0
+    /// Points a second. Every line goes at about this speed.
+    static let speed = 13.0
+
+    static var strength: Double { StyleStore.shared.palette.hasDarkLabels ? paleStrength : 0.3 }
+    /// On pale water white barely shows.
+    static let paleStrength = 0.55
+
+    static func length(lane: Int, stream: Int) -> (on: Double, off: Double) {
+        (Double(14 + (lane * 7 + stream * 3) % 4 * 5), Double(104 + (lane * 5 + stream) % 5 * 18))
+    }
+
+    /// How far along a line is at a moment. Each starts somewhere else.
+    static func moved(_ time: Double, lane: Int, stream: Int) -> Double {
+        time * (speed + Double((lane + stream) % 3)) + Double(lane * 53 + stream * 31)
+    }
+}
+
 extension GraphicsContext {
     /// Draws a river and its moving lines. `origin` is how far down a longer river this piece starts, so
     /// lines run unbroken from one piece to the next.
-    func draw(_ river: River, time: Double, origin: Double = 0, widest: Double? = nil, visible: ClosedRange<Double>? = nil, spacing: Double = 15) {
+    func draw(_ river: River, time: Double, origin: Double = 0, widest: Double? = nil, visible: ClosedRange<Double>? = nil, spacing: Double = WaterLine.spacing) {
         guard river.levels.count > 1 else { return }
         for band in river.colors.indices {
             let width = widest ?? river.widest(band)
@@ -70,10 +91,10 @@ extension GraphicsContext {
             fill(shape, with: .color(river.colors[band]))
             var inside = self
             inside.clip(to: shape)
-            let strength = river.colors[band] == .streamFree || StyleStore.shared.palette.hasDarkLabels ? 0.7 : 0.4
+            let strength = river.colors[band] == .streamFree ? WaterLine.paleStrength : WaterLine.strength
             for lane in 0..<Int((width / spacing).rounded(.up)) {
-                let on = Double(13 + (lane * 7 + band * 3) % 4 * 7), length = on + Double(56 + (lane * 5 + band) % 5 * 14)
-                let moved = time * Double(32 + (lane + band) % 4 * 9) + Double(lane * 37 + band * 19) - origin
+                let (on, off) = WaterLine.length(lane: lane, stream: band), length = on + off
+                let moved = WaterLine.moved(time, lane: lane, stream: band) - origin
                 var start = river.top + (moved - river.top).truncatingRemainder(dividingBy: length)
                 while start > river.top - on { start -= length }
                 let path = Path { path in

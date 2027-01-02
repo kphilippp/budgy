@@ -84,13 +84,6 @@ struct GroupMove {
 /// The menu that fans out of a transaction while you hold it, and what happened last.
 @Observable
 final class MoveMenu {
-    /// What Sort does instead of filing a purchase right away: it stays on the page until it's approved.
-    struct Sorter {
-        /// No group means it goes back to needing one.
-        var put: (Transaction, Category?) -> Void
-        var notSpending: (Transaction) -> Void
-    }
-
     struct Session {
         var transaction: Transaction
         /// The groups on offer, in their usual order. "More" comes after them when some are left out.
@@ -99,9 +92,6 @@ final class MoveMenu {
         var row: CGRect
         var ring: MoveRing
         var showsDate: Bool
-        var isSorting: Bool
-        /// Opened with a tap, or let go of without choosing: waits for a tap on a group.
-        var isStaying = false
     }
 
     static let limit = 6
@@ -111,13 +101,12 @@ final class MoveMenu {
     fileprivate(set) var move: GroupMove?
     /// Choosing from every group in a list instead.
     fileprivate(set) var choosing: Transaction?
-    fileprivate var sorter: Sorter?
     fileprivate var undos = 0
     /// Where the menu may draw, in the window.
     fileprivate var bounds = CGRect.zero
 
-    func open(_ transaction: Transaction, row: CGRect, touch: CGPoint, showsDate: Bool, sorter: Sorter? = nil, context: ModelContext) {
-        guard sorter != nil || transaction.canMove else { return }
+    func open(_ transaction: Transaction, row: CGRect, touch: CGPoint, showsDate: Bool, context: ModelContext) {
+        guard transaction.canMove else { return }
         let all = ((try? context.fetch(FetchDescriptor<Category>(sortBy: [SortDescriptor(\.sortOrder)]))) ?? [])
         func uses(_ group: Category) -> Int {
             let id = group.id
@@ -127,8 +116,7 @@ final class MoveMenu {
         guard !groups.isEmpty else { return }
         let hasMore = groups.count < all.count { $0.id != transaction.category?.id }
         session = Session(transaction: transaction, groups: groups, hasMore: hasMore, row: row,
-                          ring: MoveRing(count: groups.count + (hasMore ? 1 : 0), row: row, touch: touch, bounds: bounds), showsDate: showsDate, isSorting: sorter != nil)
-        self.sorter = sorter
+                          ring: MoveRing(count: groups.count + (hasMore ? 1 : 0), row: row, touch: touch, bounds: bounds), showsDate: showsDate)
         target = nil
         move = nil
     }
@@ -138,28 +126,9 @@ final class MoveMenu {
         target = next
     }
 
-    /// Leaves the circle open for a tap.
-    func stay() { session?.isStaying = true }
-
-    fileprivate func tap(at point: CGPoint, context: ModelContext) {
-        guard let session, session.isStaying else { return }
-        target = session.ring.choice(at: point)
-        release(isCancelled: target == nil, context: context)
-    }
-
-    /// Opens the full list for the purchase being held.
-    func chooseFromList() {
-        choosing = session?.transaction
-        session = nil
-    }
-
-    func choose(_ transaction: Transaction, sorter: Sorter? = nil) {
-        self.sorter = sorter
-        choosing = transaction
-    }
+    func choose(_ transaction: Transaction) { choosing = transaction }
 
     func release(isCancelled: Bool, context: ModelContext) {
-        if !isCancelled, target == nil, session?.isSorting == true { stay(); return }
         defer { session = nil; target = nil }
         guard !isCancelled, let session, let target else { return }
         if session.groups.indices.contains(target) {
@@ -171,7 +140,6 @@ final class MoveMenu {
 
     func put(_ transaction: Transaction, in group: Category, context: ModelContext) {
         guard transaction.modelContext != nil, group.modelContext != nil else { return }
-        if let sorter { sorter.put(transaction, group); return }
         move = GroupMove(transaction, to: group, context: context)
     }
 
@@ -318,17 +286,6 @@ struct Hold: UIGestureRecognizerRepresentable {
     }
 }
 
-/// A tap that says where it landed, on screen and in the row.
-struct TapAt: UIGestureRecognizerRepresentable {
-    var onTap: (_ point: CGPoint, _ inRow: CGPoint) -> Void
-
-    func makeUIGestureRecognizer(context: Context) -> UITapGestureRecognizer { UITapGestureRecognizer() }
-
-    func handleUIGestureRecognizerAction(_ tap: UITapGestureRecognizer, context: Context) {
-        if tap.state == .ended { onTap(context.converter.location(in: .global), context.converter.localLocation) }
-    }
-}
-
 // MARK: - On screen
 
 extension View {
@@ -346,7 +303,7 @@ private struct MoveHost: ViewModifier {
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { menu.bounds = $0 }
             .overlay { MoveLayer(menu: menu) }
             .sheet(item: $menu.choosing) { transaction in
-                GroupChooser(transaction: transaction, sorter: menu.sorter) { menu.put(transaction, in: $0, context: context) }
+                GroupChooser(transaction: transaction) { menu.put(transaction, in: $0, context: context) }
             }
     }
 }
@@ -363,7 +320,6 @@ private struct MoveLayer: View {
         ZStack(alignment: .bottom) {
             if let session = menu.session {
                 MoveFan(session: session, target: menu.target)
-                    .gesture(SpatialTapGesture(coordinateSpace: .global).onEnded { menu.tap(at: $0.location, context: context) })
                     .transition(.opacity)
             }
             if let move = menu.move {
@@ -377,7 +333,7 @@ private struct MoveLayer: View {
         .animation(Motion.animation(Motion.quick, reduceMotion: reduceMotion), value: menu.session == nil)
         .animation(Motion.animation(Motion.standard, reduceMotion: reduceMotion), value: menu.move == nil)
         .sensoryFeedback(trigger: menu.session == nil) { _, isClosed in isClosed ? nil : .impact(weight: .medium) }
-        .sensoryFeedback(trigger: menu.target) { _, target in target == nil || menu.session?.isStaying == true ? nil : .selection }
+        .sensoryFeedback(trigger: menu.target) { _, target in target == nil ? nil : .selection }
         // Filed, made a habit, or put back.
         .sensoryFeedback(trigger: moveStage) { _, stage in
             switch stage {
@@ -407,7 +363,7 @@ private struct MoveFan: View {
                     .background(Color.surfaceRaised, in: .rect(cornerRadius: 12))
                     .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(Color.hairline) }
                     .frame(width: session.row.width + 20)
-                    .position(x: session.row.midX, y: session.row.minY + (session.isSorting ? SortPurchaseRow.height : TransactionRow.height) / 2)
+                    .position(x: session.row.midX, y: session.row.minY + TransactionRow.height / 2)
                 ForEach(ring.points.indices, id: \.self) { index in
                     choice(index)
                         .position(isOut || reduceMotion ? ring.points[index] : ring.center)
@@ -433,13 +389,7 @@ private struct MoveFan: View {
         .onAppear { isOut = true }
     }
 
-    @ViewBuilder private var lifted: some View {
-        if session.isSorting {
-            SortPurchaseRow(purchase: session.transaction)
-        } else {
-            TransactionRow(transaction: session.transaction, showsDate: session.showsDate)
-        }
-    }
+    private var lifted: some View { TransactionRow(transaction: session.transaction, showsDate: session.showsDate) }
 
     private func choice(_ index: Int) -> some View {
         let group = session.groups.indices.contains(index) ? session.groups[index] : nil, isPicked = index == target
@@ -515,7 +465,7 @@ struct NoticeBar: View {
     }
 }
 
-private struct NoticeButtonStyle: ButtonStyle {
+struct NoticeButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.subheadline.weight(.bold))
@@ -533,9 +483,7 @@ private struct GroupChooser: View {
     @Environment(\.dismiss) private var dismiss
     @Query(sort: \Category.sortOrder) private var groups: [Category]
     var transaction: Transaction
-    var sorter: MoveMenu.Sorter?
     var choose: (Category) -> Void
-    @State private var showNewGroup = false
 
     var body: some View {
         NavigationStack {
@@ -543,11 +491,6 @@ private struct GroupChooser: View {
                 LazyVStack(spacing: 0) {
                     ForEach(groups.filter { $0.id != transaction.category?.id }) { group in
                         line(group.name, group.systemImage, BudgyColor.named(group.colorName)) { choose(group); dismiss() }
-                    }
-                    if let sorter {
-                        line("New group", "plus", .accentInk) { showNewGroup = true }
-                        if transaction.category != nil { line("Not sure yet", "questionmark", .inkSecondary) { sorter.put(transaction, nil); dismiss() } }
-                        line("Not spending, like a transfer", "arrow.left.arrow.right", .inkSecondary) { sorter.notSpending(transaction); dismiss() }
                     }
                 }
                 .padding(.horizontal, 24)
@@ -559,7 +502,6 @@ private struct GroupChooser: View {
         }
         .foregroundStyle(.ink)
         .presentationDetents([.medium, .large])
-        .sheet(isPresented: $showNewGroup) { CategoryEditor(category: nil) }
     }
 
     @ViewBuilder private func line(_ title: String, _ symbol: String, _ color: Color, action: @escaping () -> Void) -> some View {

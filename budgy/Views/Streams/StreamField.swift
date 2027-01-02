@@ -564,7 +564,7 @@ final class StreamSimulation {
     /// White lines run in fixed lanes. A lane never changes place; it fades in as its stream gets wide
     /// enough. A split carries its parent's lanes straight on, so no line ever breaks at the join.
     private func drawLines(_ stream: Stream, in context: GraphicsContext) {
-        let strength = stream.target.isPale || StyleStore.shared.palette.hasDarkLabels ? 0.7 : 0.4
+        let strength = stream.target.isPale ? WaterLine.paleStrength : WaterLine.strength
         if let branch = stream.target.branch, let parent = streams[branch.parent].map(trimmed), branch.width > 0 {
             for index in 0..<Self.laneCount(parent) {
                 let fraction = StreamMath.lane(index)
@@ -587,7 +587,7 @@ final class StreamSimulation {
                 stroke(path, lane: index, stream: parent.order, opacity: strength * Self.laneOpacity(parent, index), in: context)
             }
             // A split that's wider than its share of the parent picks up a few lines of its own.
-            let extra = (stream.w1 - stream.w0) / 24
+            let extra = (stream.w1 - stream.w0) / (WaterLine.spacing * 1.6)
             guard extra > 0 else { return }
             for index in 0..<Int(extra.rounded(.up)) {
                 let opacity = strength * StreamMath.smooth(extra - Double(index)) * (stream.target.opensInPlace ? StreamMath.smooth((stream.split - 0.5) / 0.5) : 1)
@@ -604,8 +604,8 @@ final class StreamSimulation {
         }
     }
 
-    private static func laneCount(_ stream: Stream) -> Int { max(Int((max(stream.w0, stream.w1) / 15).rounded(.up)), 0) }
-    private static func laneOpacity(_ stream: Stream, _ index: Int) -> Double { StreamMath.smooth(max(stream.w0, stream.w1) / 15 - Double(index)) }
+    private static func laneCount(_ stream: Stream) -> Int { max(Int((max(stream.w0, stream.w1) / WaterLine.spacing).rounded(.up)), 0) }
+    private static func laneOpacity(_ stream: Stream, _ index: Int) -> Double { StreamMath.smooth(max(stream.w0, stream.w1) / WaterLine.spacing - Double(index)) }
 
     private func curve(_ s: Stream, at fraction: Double) -> Path {
         let middle = (s.y0 + s.y1) / 2
@@ -622,9 +622,8 @@ final class StreamSimulation {
     }
 
     private func dash(lane: Int, stream: Int) -> StrokeStyle {
-        let on = Double(13 + (lane * 7 + stream * 3) % 4 * 7), off = Double(56 + (lane * 5 + stream) % 5 * 14)
-        let speed = Double(32 + (lane + stream) % 4 * 9)
-        let phase = (time * speed + Double(lane * 37 + stream * 19)).truncatingRemainder(dividingBy: on + off)
+        let (on, off) = WaterLine.length(lane: lane, stream: stream)
+        let phase = WaterLine.moved(time, lane: lane, stream: stream).truncatingRemainder(dividingBy: on + off)
         return StrokeStyle(lineWidth: 1.6, lineCap: .round, dash: [on, off], dashPhase: -phase)
     }
 
@@ -715,7 +714,7 @@ final class StreamSimulation {
             }
             return
         }
-        let label = fitted(ribbon.title, width: nameWidth - 2, in: context)
+        let label = fitted(ribbon.title, width: nameWidth - 2, largest: ribbon.turnsWhenSlim ? 14 : 12, in: context)
         calm(stream, behind: CGSize(width: min(nameWidth, 80), height: label.lines.count > 1 ? 30 : 16), at: CGPoint(x: center, y: labelY), in: context)
         for (index, line) in label.lines.enumerated() {
             let offset = label.lines.count > 1 ? (index == 0 ? -6.5 : 6.5) : 0
@@ -747,6 +746,8 @@ final class StreamSimulation {
         let ribbon = stream.target, open = openness(stream, at: ribbon.labelY)
         let w = stream.w0 + (stream.w1 - stream.w0) * open, x = stream.x0 + (stream.x1 - stream.x0) * open + w / 2
         calm(stream, behind: CGSize(width: min(stream.w1 - 8, 46), height: 38), at: CGPoint(x: x, y: ribbon.labelY), in: context)
+        // Alone, the icon sits in the middle and can be bigger.
+        let lift = ribbon.value == nil ? 0.0 : 10, grown = ribbon.value == nil ? 3.0 : 0
         func draw(_ text: Text, y: Double) {
             let text = context.resolve(text.foregroundStyle(ink))
             let fit = min(1, max(stream.w1 - 6, 1) / max(text.measure(in: CGSize(width: 1_000, height: 100)).width, 1))
@@ -756,26 +757,26 @@ final class StreamSimulation {
             figure.draw(text, at: .zero)
         }
         if let symbol = ribbon.symbol {
-            draw(Text(Image(systemName: symbol)).font(.fixedFigtree(14, weight: .semibold)), y: ribbon.labelY - 10)
+            draw(Text(Image(systemName: symbol)).font(.fixedFigtree(14 + grown, weight: .semibold)), y: ribbon.labelY - lift)
         } else {
-            draw(Text(ribbon.title).font(.fixedFigtree(ribbon.title.count > 4 ? 12 : 14, weight: .bold)), y: ribbon.labelY - 10)
+            draw(Text(ribbon.title).font(.fixedFigtree(ribbon.title.count > 4 ? 12 : 14, weight: .bold)), y: ribbon.labelY - lift)
         }
         if let value = ribbon.value { draw(Text(value).font(.fixedFigtree(13, weight: .bold)).monospacedDigit(), y: ribbon.labelY + 9) }
     }
 
     /// Two lines if the name has two words, a little smaller if it's long, cut only as a last resort.
-    private func fitted(_ name: String, width: Double, in context: GraphicsContext) -> (lines: [String], size: Double) {
-        let key = "\(name)|\(Int(width))"
+    private func fitted(_ name: String, width: Double, largest: Double = 12, in context: GraphicsContext) -> (lines: [String], size: Double) {
+        let key = "\(name)|\(Int(width))|\(Int(largest))"
         if let known = labels[key] { return known }
         func fits(_ text: String, _ size: Double) -> Bool {
             context.resolve(Text(text).font(.fixedFigtree(size, weight: .semibold))).measure(in: CGSize(width: 1_000, height: 100)).width <= width
         }
-        var result = (lines: [name], size: 12.0)
-        if !fits(name, 12) {
+        var result = (lines: [name], size: largest)
+        if !fits(name, largest) {
             if let space = name.lastIndex(of: " ") {
                 result.lines = [String(name[..<space]), String(name[name.index(after: space)...])]
             }
-            result.size = [12, 11.5, 11, 10.5].first { size in result.lines.allSatisfy { fits($0, size) } } ?? 10.5
+            result.size = [largest, 12, 11.5, 11, 10.5].first { size in result.lines.allSatisfy { fits($0, size) } } ?? 10.5
             result.lines = result.lines.map { line in
                 guard !fits(line, result.size) else { return line }
                 var cut = line

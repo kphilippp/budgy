@@ -340,7 +340,7 @@ final class BudgetRiverSimulation {
                 sideways.fill(fronts, with: .color(.canvas))
                 if bank > 0.5 { sideways.fill(Path(CGRect(x: middle - bank, y: first, width: bank * 2, height: today - first)), with: .color(.hairline.opacity(0.5))) }
             }
-            sideways.draw(River(colors: river.groups.map(\.color), levels: levels, isCurved: false), time: time, origin: -carried, visible: 0...window, spacing: 15 * max(stretch / 2.5, 1))
+            sideways.draw(River(colors: river.groups.map(\.color), levels: levels, isCurved: false), time: time, origin: -carried, visible: 0...window, spacing: WaterLine.spacing * max(stretch / 2.5, 1))
 
             if bank > 0.5, let widest = levels.map({ ($0.edges.last ?? 0) - ($0.edges.first ?? 0) }).max(), widest > bank * 2 + 1 {
                 // Past the banks the river gets a red edge. The streams keep their own colors, since that's where the money went.

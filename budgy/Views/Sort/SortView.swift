@@ -1,7 +1,18 @@
 import SwiftUI
 import SwiftData
 
-/// Sort: new purchases already in Budgy's best guess of a group. Look them over, move any that are wrong, approve the rest.
+/// The two ways to go through what's waiting.
+enum SortStyle: String, CaseIterable {
+    /// A row for every store: pick the wrong ones, move them together, approve the rest.
+    case pick
+    /// A card for every store.
+    case cards
+
+    var title: String { self == .pick ? "Pick and move" : "One store at a time" }
+    var icon: BarIcon.Kind { self == .pick ? .pick : .cards }
+}
+
+/// Sort: new purchases already in Budgy's best guess of a group, by store. Everything to tap is at the bottom, near the thumb.
 struct SortView: View {
     @Query(filter: #Predicate<Transaction> { $0.needsCategoryReview }, sort: \Transaction.date, order: .reverse)
     private var pending: [Transaction]
@@ -17,107 +28,121 @@ struct SortView: View {
     }
 }
 
-private struct ApprovePlate: ViewModifier {
-    var color: Color
-
-    func body(content: Content) -> some View {
-        if Color.isGlass { content.modifier(StageButtonPlate(color: color)) } else { content.background(color, in: .rect(cornerRadius: 15)) }
-    }
+/// Where things are on screen. Not watched: a card on its way reads it every frame.
+final class SortSpots {
+    /// The middle of each group's button.
+    var tiles: [SortTile.ID: CGPoint] = [:]
+    var card = CGPoint.zero
+    static let list = "sortList"
+    /// Each store's and purchase's row, and the part of the page on screen, both measured from the top of the list.
+    var rows: [String: CGRect] = [:]
+    var visible = CGRect.zero
+    /// The row to keep in sight while the groups come up.
+    var pushed: String?
+    /// Where each store's card went, so Undo can bring it back from there.
+    var flights: [SortStore.ID: SortTile.ID] = [:]
 }
 
 private struct SortPage: View {
     @Environment(\.modelContext) private var context
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityVoiceOverEnabled) private var isVoiceOverOn
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(SyncService.self) private var sync
-    @Environment(MoveMenu.self) private var menu: MoveMenu?
+    @Query(sort: \Category.sortOrder) private var groups: [Category]
+    @AppStorage("sortStyle") private var style = SortStyle.pick
 
     private let waiting: [Transaction]
-    private let piles: [SortPile]
+    private let stores: [SortStore]
 
-    @State private var open: Set<String> = [SortPile.unplacedID]
+    /// Purchases, not stores, so part of a store can be picked.
+    @State private var picked: Set<UUID> = []
+    /// The store showing its purchases, to pick only some.
+    @State private var opened: SortStore.ID?
     /// Every change, so Undo can go back one at a time.
     @State private var steps: [SortStep] = []
-    /// Groups whose check has filled in, just before they leave.
-    @State private var checked: Set<String> = []
+    /// Stores whose check has filled in, just before they leave.
+    @State private var checked: Set<SortStore.ID> = []
+    /// Cards put off, in order. They come up again at the end.
+    @State private var skipped: [SortStore.ID] = []
     @State private var notice: Notice?
-    @State private var flights: [Flight] = []
+    /// The row last tapped, kept clear of the groups as they come up.
+    @State private var focus: String?
+    @State private var position = ScrollPosition()
     @State private var spots = SortSpots()
-    /// Goes up each time a purchase lands in a group, to nudge its icon.
-    @State private var landings: [String: Int] = [:]
+    /// Goes up each time purchases land in a group, to nudge its icon.
+    @State private var landings: [SortTile.ID: Int] = [:]
     @State private var feel = Feel()
+    @State private var height = 0.0
+    @State private var showsNewGroup = false
 
     /// What just happened.
-    struct Notice: Equatable {
+    private struct Notice: Equatable {
         var id = UUID()
         var text: String
-        /// The other purchases from the same place, and where they could go too.
-        var others: [Transaction] = []
-        var group: Category?
     }
 
     /// Counts that set off a tap you can feel.
-    struct Feel: Equatable { var opened = 0, landed = 0, checked = 0, approved = 0, undone = 0 }
+    private struct Feel: Equatable { var picked = 0, landed = 0, checked = 0, approved = 0, undone = 0 }
 
     init(waiting: [Transaction]) {
         self.waiting = waiting
-        piles = SortPile.all(from: waiting)
+        stores = SortStore.all(from: waiting)
     }
 
-    private var ready: [SortPile] { piles.filter { $0.group != nil } }
-    private var unplaced: Int { waiting.count { $0.category == nil } }
     private func motion(_ animation: Animation) -> Animation { Motion.animation(animation, reduceMotion: reduceMotion) }
+    private var isBusy: Bool { !checked.isEmpty }
+
+    /// The card on top.
+    private var current: SortStore? { stores.first { !skipped.contains($0.id) } ?? skipped.lazy.compactMap { id in stores.first { $0.id == id } }.first }
+    private var pickedPurchases: [Transaction] { waiting.filter { picked.contains($0.id) } }
 
     var body: some View {
-        let pins = !typeSize.isAccessibilitySize
+        let isLarge = typeSize.isAccessibilitySize
         VStack(spacing: 0) {
-            if pins, !waiting.isEmpty, !Color.isGlass { header }
-            ScrollView {
-                VStack(spacing: 0) {
-                    if !pins, !waiting.isEmpty { header }
-                    list
-                }
-                .padding(.bottom, 28)
-                .tourSpot(.list)
-                .tourContent()
+            if !isLarge, !waiting.isEmpty, !Color.isGlass { header }
+            Group {
+                if style == .cards, !isLarge, !waiting.isEmpty { deck } else { scroller }
             }
-            .followsTour()
-            .refreshable { await sync.sync(context: context) }
-            .floatingBars(hidesEdges: pins) { if pins, !waiting.isEmpty { header } } bottom: { if !waiting.isEmpty { approveButton } }
-            .overlay(alignment: .top) { if !Color.isGlass { fade(from: .top, to: .bottom, height: 8) } }
-            .overlay(alignment: .bottom) { if !waiting.isEmpty, !Color.isGlass { fade(from: .bottom, to: .top, height: 24) } }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .overlay { if waiting.isEmpty { allSorted.transition(reduceMotion ? .opacity : .scale(scale: 0.94).combined(with: .opacity)) } }
-            .overlay(alignment: .bottom) { noticeBar.padding(.bottom, Color.isGlass && !waiting.isEmpty ? 68 : 0) }
-            if !waiting.isEmpty, !Color.isGlass { approveButton.transition(.opacity) }
+            if !waiting.isEmpty { tray.layoutPriority(1).transition(.opacity) }
         }
-        .overlay { SortFlights(flights: flights, spots: spots) { land($0) } }
+        .onGeometryChange(for: Double.self) { $0.size.height } action: { height = $0 }
         .toolbar {
-            ToolbarSpacer(.fixed, placement: .topBarTrailing)
-            ToolbarItem(placement: .topBarTrailing) {
-                BarButton("Undo", .undo) { undo() }
-                    .disabled(steps.isEmpty || !checked.isEmpty)
+            if !waiting.isEmpty {
+                ToolbarSpacer(.fixed, placement: .topBarTrailing)
+                ToolbarItem(placement: .topBarTrailing) { SortStyleSwitch(style: style) { change(to: $0) } }
+                    .sharedBackgroundVisibility(Color.isGlass ? .automatic : .hidden)
             }
-            .sharedBackgroundVisibility(Color.isGlass ? .automatic : .hidden)
         }
-        .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.6), trigger: feel.opened)
+        .sheet(isPresented: $showsNewGroup) { CategoryEditor(category: nil) }
+        .task(id: notice) {
+            guard let notice else { return }
+            AccessibilityNotification.Announcement(notice.text).post()
+            try? await Task.sleep(for: .seconds(isVoiceOverOn ? 20 : 6))
+            if !Task.isCancelled { withAnimation(motion(Motion.standard)) { self.notice = nil } }
+        }
+        .sensoryFeedback(.selection, trigger: feel.picked)
         .sensoryFeedback(.impact(flexibility: .solid, intensity: 0.8), trigger: feel.landed)
         .sensoryFeedback(.impact(weight: .light, intensity: 0.7), trigger: feel.checked)
         .sensoryFeedback(.success, trigger: feel.approved)
         .sensoryFeedback(.impact(weight: .light), trigger: feel.undone)
     }
 
-    // MARK: Top and bottom
+    // MARK: Top
 
     private var header: some View {
-        HStack(alignment: .firstTextBaseline) {
+        let places = Set(stores.map(\.key)).count
+        return HStack(alignment: .firstTextBaseline) {
             Text("\(waiting.count) left")
                 .font(.title2.weight(.bold))
                 .contentTransition(.numericText(value: Double(waiting.count)))
             Spacer(minLength: 8)
-            Text(unplaced == 0 ? "Every one has a group" : "\(unplaced) need\(unplaced == 1 ? "s" : "") a group")
+            Text("\(places) store\(places == 1 ? "" : "s")")
                 .font(.subheadline.weight(.medium))
                 .foregroundStyle(.inkSecondary)
-                .contentTransition(.numericText(value: Double(unplaced)))
+                .contentTransition(.numericText(value: Double(places)))
         }
         .monospacedDigit()
         .padding(.horizontal, 24)
@@ -126,22 +151,95 @@ private struct SortPage: View {
         .accessibilityElement(children: .combine)
     }
 
-    private var approveButton: some View {
-        let count = ready.reduce(0) { $0 + $1.purchases.count }
-        return Button { approve(ready) } label: {
-            Text(count == 0 ? "Nothing to approve yet" : unplaced == 0 && count > 1 ? "Approve all \(count)" : "Approve \(count)")
-                .font(.headline.weight(.bold))
-                .monospacedDigit()
-                .contentTransition(.numericText(value: Double(count)))
-                .foregroundStyle(count == 0 ? Color.inkSecondary : .canvas)
-                .frame(maxWidth: .infinity, minHeight: 50)
-                .modifier(ApprovePlate(color: count == 0 ? .surface : .ink))
+    // MARK: Middle
+
+    private var scroller: some View {
+        scrollingPage
+            .onScrollGeometryChange(for: CGRect.self) { $0.visibleRect } action: {
+                spots.visible = $1
+                // The groups come up a little each frame, pushing the row just picked ahead of them.
+                if let id = spots.pushed, let row = spots.rows[id], row.maxY + 20 - $1.height > $1.minY { position.scrollTo(y: row.maxY + 20 - $1.height) }
+            }
+            .onChange(of: picked.isEmpty) {
+                spots.pushed = picked.isEmpty ? nil : focus
+                guard !picked.isEmpty else { return }
+                Task {
+                    try? await Task.sleep(for: .seconds(0.7))
+                    spots.pushed = nil
+                }
+            }
+            .onChange(of: opened) {
+                guard let opened, let row = spots.rows[opened], row.maxY + SortPurchaseLine.height * 4 > spots.visible.maxY else { return }
+                withAnimation(motion(Motion.gentle)) { position.scrollTo(y: max(row.minY - row.height * 1.5, 0)) }
+            }
+    }
+
+    private var scrollingPage: some View {
+        ScrollView {
+            LazyVStack(spacing: 0) {
+                if !waiting.isEmpty, typeSize.isAccessibilitySize || Color.isGlass { header }
+                if style == .pick { list } else if let current { card(current).padding(.horizontal, 16) }
+            }
+            // With nothing left to sort, the page would shrink to no width and squeeze the message on it.
+            .frame(maxWidth: .infinity)
+            .padding(.bottom, 8)
+            .tourSpot(.list)
+            .tourContent()
+            .coordinateSpace(.named(SortSpots.list))
         }
-        .buttonStyle(.pressable)
-        .disabled(count == 0 || !checked.isEmpty)
-        .padding(.horizontal, 20)
-        .padding(.top, 6)
-        .padding(.bottom, 12)
+        // A short list rests at the bottom, within reach.
+        .defaultScrollAnchor(.bottom, for: .alignment)
+        .followsTour($position)
+        .refreshable { await sync.sync(context: context) }
+        // Fades the rows themselves, so it works over Liquid Glass's colored page too.
+        .mask {
+            VStack(spacing: 0) {
+                LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 8)
+                Color.black
+                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 20)
+            }
+        }
+    }
+
+    private var list: some View {
+        ForEach(stores) { store in
+            SortStoreRow(store: store, picked: picked, isOpen: opened == store.id, isChecked: checked.contains(store.id), isLast: store.id == stores.last?.id, spots: spots) {
+                focus = store.id
+                toggle(store.purchases)
+            } onPick: {
+                focus = $0.id.uuidString
+                toggle([$0])
+            } onOpen: {
+                openPurchases(of: store)
+            }
+            .transition(reduceMotion ? .opacity : .scale(scale: 0.96).combined(with: .opacity))
+        }
+    }
+
+    private var deck: some View {
+        VStack(spacing: 0) {
+            if Color.isGlass { header }
+            Spacer(minLength: 20)
+            ZStack(alignment: .bottom) {
+                if let current {
+                    card(current)
+                        .id(current.id)
+                        .zIndex(Double(stores.count))
+                        .transition(reduceMotion ? .opacity : .modifier(active: CardFlight(progress: 1, id: current.id, spots: spots), identity: CardFlight(progress: 0, id: current.id, spots: spots)))
+                }
+            }
+            .background { SortCardEdges(count: min(stores.count - 1, 2)) }
+            .onGeometryChange(for: CGPoint.self) { CGPoint(x: $0.frame(in: .global).midX, y: $0.frame(in: .global).midY) } action: { spots.card = $0 }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 12)
+            .tourSpot(.list)
+        }
+        // The card passes over the groups on its way into one.
+        .zIndex(1)
+    }
+
+    private func card(_ store: SortStore) -> some View {
+        SortCard(store: store, picked: picked) { toggle([$0]) }
     }
 
     private var allSorted: some View {
@@ -155,396 +253,320 @@ private struct SortPage: View {
                 .font(.subheadline)
                 .foregroundStyle(.inkSecondary)
                 .multilineTextAlignment(.center)
+            if !steps.isEmpty {
+                Button("Undo", action: undo)
+                    .font(.headline)
+                    .foregroundStyle(.accentInk)
+                    .frame(minWidth: 88, minHeight: 48)
+                    .contentShape(.rect)
+                    .buttonStyle(.pressable)
+            }
         }
         .padding(.horizontal, 48)
-        .accessibilityElement(children: .combine)
     }
 
-    private func fade(from start: UnitPoint, to end: UnitPoint, height: Double) -> some View {
-        LinearGradient(colors: [.canvas, .canvas.opacity(0)], startPoint: start, endPoint: end)
-            .frame(height: height)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
-    }
+    // MARK: Bottom
 
-    private var noticeBar: some View {
-        ZStack {
-            if let notice {
-                NoticeBar(text: notice.text,
-                          extra: notice.others.isEmpty ? nil : .init(title: "All \(notice.others.count + 1)", hint: "Moves the rest from the same place too") { moveRest(notice) },
-                          undo: undo) { dismiss(notice) }
-                    .id(notice.id)
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 8)
-                    .transition(reduceMotion ? .opacity : .offset(y: 24).combined(with: .opacity))
+    private var showsGroups: Bool { style == .cards || !picked.isEmpty }
+
+    private var tray: some View {
+        VStack(spacing: 8) {
+            caption
+            if showsGroups {
+                SortTiles(groups: groups, current: style == .cards ? current?.group : nil, landings: landings, spots: spots, maxHeight: height * 0.46) { choose($0) }
+                    .transition(reduceMotion ? .opacity : .offset(y: 16).combined(with: .opacity))
+            }
+            if style == .cards || picked.isEmpty {
+                HStack(spacing: 8) {
+                    if !steps.isEmpty { undoButton.transition(.opacity) }
+                    if style == .cards { keepButton } else { approveButton }
+                }
             }
         }
-        .animation(motion(Motion.standard), value: notice)
+        .padding(.horizontal, 16)
+        .padding(.top, 6)
+        .padding(.bottom, 10)
+        .disabled(isBusy)
     }
 
-    // MARK: The groups
+    private var caption: some View {
+        HStack(spacing: 0) {
+            Text(captionText)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(picked.isEmpty ? Color.inkSecondary : .ink)
+                .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
+                .monospacedDigit()
+                .contentTransition(.opacity)
+            Spacer(minLength: 8)
+            if style == .pick, let store = wholeStorePicked, store.purchases.count > 1 { Button("Only some") { openPurchases(of: store) } }
+            if !picked.isEmpty || opened != nil { Button(picked.isEmpty ? "Close" : "Cancel", action: clear) }
+        }
+        .buttonStyle(NoticeButtonStyle())
+        .padding(.leading, 8)
+        .frame(minHeight: 44)
+    }
 
-    private var list: some View {
-        ForEach(piles) { pile in
-            SortPileView(pile: pile, isOpen: open.contains(pile.id), isChecked: checked.contains(pile.id), isLast: pile.id == piles.last?.id,
-                         landings: landings[pile.id, default: 0], spots: spots) {
-                feel.opened += 1
-                withAnimation(motion(Motion.gentle)) { open.formSymmetricDifference([pile.id]) }
-            } onApprove: {
-                approve([pile])
-            } row: { purchase in
-                SortPurchaseLink(purchase: purchase, sorter: sorter) { spots.lifted = $0 }
-            }
-            .transition(reduceMotion ? .opacity : .asymmetric(insertion: .offset(y: 10).combined(with: .opacity), removal: .scale(scale: 0.96).combined(with: .opacity)))
+    private var captionText: String {
+        if !picked.isEmpty {
+            if let store = wholeStorePicked { return "Move \(store.name) to" }
+            let whole = stores.filter { $0.purchases.allSatisfy { picked.contains($0.id) } }
+            return whole.reduce(0) { $0 + $1.purchases.count } == picked.count ? "Move \(whole.count) stores to" : "Move \(picked.count) purchase\(picked.count == 1 ? "" : "s") to"
+        }
+        if let notice { return notice.text }
+        if opened != nil { return "Tap the purchases to move" }
+        if style == .pick { return "Tap any store in the wrong group" }
+        return (current?.purchases.count ?? 0) > 1 ? "Tap a group, or a purchase to split it off" : "Tap the group it belongs in"
+    }
+
+    /// The one store picked, when that's all that is.
+    private var wholeStorePicked: SortStore? {
+        stores.first { $0.purchases.count == picked.count && $0.purchases.allSatisfy { picked.contains($0.id) } }
+    }
+
+    private var undoButton: some View {
+        Button(action: undo) {
+            BarIcon(kind: .undo)
+                .frame(width: 22, height: 22)
+                .frame(width: 58, height: 50)
+                .modifier(SortPlate(color: .surface))
+        }
+        .buttonStyle(.pressable)
+        .accessibilityLabel("Undo")
+    }
+
+    private var approveButton: some View {
+        let ready = stores.filter { $0.group != nil }, count = ready.reduce(0) { $0 + $1.purchases.count }
+        return bigButton(count == 0 ? "Nothing to approve yet" : count == waiting.count && count > 1 ? "Approve all \(count)" : "Approve \(count)", isOn: count > 0) { approve(ready) }
+            .contentTransition(.numericText(value: Double(count)))
+    }
+
+    /// Leaves the card where it is, or puts off one that has no group.
+    private var keepButton: some View {
+        let group = current?.group
+        let some = picked.isEmpty ? "" : " \(picked.count)"
+        return bigButton(group.map { "Keep\(some) in \($0.name)" } ?? (stores.count > 1 ? "Skip for now" : "Pick a group"), isOn: group != nil || stores.count > 1, isQuiet: group == nil) {
+            if let group { file(in: group) } else { skip() }
+        }
+    }
+
+    private func bigButton(_ title: String, isOn: Bool, isQuiet: Bool = false, action: @escaping () -> Void) -> some View {
+        let isSolid = isOn && !isQuiet
+        return Button(action: action) {
+            Text(title)
+                .font(.headline.weight(.bold))
+                .monospacedDigit()
+                .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
+                .minimumScaleFactor(0.8)
+                .foregroundStyle(isSolid ? Color.canvas : isOn ? .ink : .inkSecondary)
+                .padding(.horizontal, 12)
+                .frame(maxWidth: .infinity, minHeight: 50)
+                .modifier(SortPlate(color: isSolid ? .ink : .surface))
+        }
+        .buttonStyle(.pressable)
+        .disabled(!isOn)
+    }
+
+    // MARK: Picking
+
+    private func change(to new: SortStyle) {
+        guard new != style, !isBusy else { return }
+        feel.picked += 1
+        withAnimation(motion(Motion.standard)) {
+            style = new
+            picked = []
+            opened = nil
+            notice = nil
+        }
+    }
+
+    private func toggle(_ purchases: [Transaction]) {
+        guard !isBusy else { return }
+        let ids = Set(purchases.map(\.id))
+        feel.picked += 1
+        withAnimation(motion(Motion.standard)) {
+            notice = nil
+            if ids.isSubset(of: picked) { picked.subtract(ids) } else { picked.formUnion(ids) }
+        }
+    }
+
+    private func openPurchases(of store: SortStore) {
+        guard !isBusy else { return }
+        withAnimation(motion(Motion.gentle)) {
+            picked = []
+            opened = store.id
+            notice = nil
+        }
+    }
+
+    private func clear() {
+        withAnimation(motion(Motion.standard)) {
+            picked = []
+            opened = nil
         }
     }
 
     // MARK: Changes
 
-    private var sorter: MoveMenu.Sorter {
-        .init { move($0, to: $1) } notSpending: { purchase in
-            guard checked.isEmpty else { return }
-            notice = nil
-            let name = purchase.displayName
-            withAnimation(motion(Motion.gentle)) { steps.append(.notSpending(purchase, context: context)) }
-            feel.landed += 1
-            notice = Notice(text: "\(name) isn't spending")
+    private func choose(_ tile: SortTile) {
+        guard !isBusy else { return }
+        switch tile {
+        case .new: showsNewGroup = true
+        case .group(let group): if style == .cards { file(in: group) } else { move(to: group) }
+        case .notSpending: setAside()
         }
     }
 
-    private func move(_ purchase: Transaction, to group: Category?) {
-        guard checked.isEmpty, purchase.modelContext != nil, purchase.category?.id != group?.id else { return }
-        let name = purchase.displayName, key = name.merchantKey
-        let others = key.isEmpty ? [] : waiting.filter { $0.id != purchase.id && $0.displayName.merchantKey == key && $0.category?.id != group?.id }
-        withAnimation(motion(Motion.gentle)) { steps.append(.move([purchase], to: group, context: context)) }
-        notice = Notice(text: group.map { "\(name) moved to \($0.name)" } ?? "\(name) needs a group", others: others, group: group)
-        let pile = group?.id.uuidString ?? SortPile.unplacedID
-        if let start = spots.lifted, let group, !reduceMotion {
-            flights.append(Flight(pile: pile, name: name, color: .stream(named: group.colorName), start: start))
+    private func move(to group: Category) {
+        let purchases = pickedPurchases
+        guard !purchases.isEmpty, group.modelContext != nil else { return }
+        withAnimation(motion(Motion.gentle)) {
+            steps.append(.move(purchases, to: group, context: context))
+            finish("\(purchases.count) moved to \(group.name)")
+        }
+        land(on: SortTile.group(group).id)
+    }
+
+    /// Files the card on top, or only what's picked on it.
+    private func file(in group: Category) {
+        guard group.modelContext != nil else { return }
+        leaveCard(for: .group(group)) { purchases, isKept in
+            steps.append(.approve(purchases, in: group, waiting: waiting.filter { $0.modelContext != nil }, context: context))
+            finish("\(purchases.count) \(isKept ? "kept in" : "moved to") \(group.name)")
+        }
+    }
+
+    /// Transfers and anything else that isn't a purchase.
+    private func setAside() {
+        func change(_ purchases: [Transaction]) {
+            steps.append(.notSpending(purchases, context: context))
+            finish(purchases.count == 1 ? "1 isn't spending" : "\(purchases.count) aren't spending")
+        }
+        if style == .cards {
+            leaveCard(for: .notSpending) { purchases, _ in change(purchases) }
         } else {
-            landings[pile, default: 0] += 1
-            feel.landed += 1
+            let purchases = pickedPurchases
+            guard !purchases.isEmpty else { return }
+            withAnimation(motion(Motion.gentle)) { change(purchases) }
+            land(on: SortTile.notSpending.id)
         }
-        spots.lifted = nil
     }
 
-    private func land(_ flight: Flight) {
-        flights.removeAll { $0.id == flight.id }
-        landings[flight.pile, default: 0] += 1
+    private func leaveCard(for tile: SortTile, change: ([Transaction], _ isKept: Bool) -> Void) {
+        guard let current else { return }
+        let purchases = picked.isEmpty ? current.purchases : pickedPurchases
+        guard !purchases.isEmpty else { return }
+        var isKept = false
+        if case .group(let group) = tile { isKept = group.id == current.group?.id }
+        spots.flights[current.id] = tile.id
+        withAnimation(motion(.smooth(duration: 0.42)), completionCriteria: .logicallyComplete) { change(purchases, isKept) } completion: { land(on: tile.id) }
+    }
+
+    private func finish(_ text: String) {
+        picked = []
+        opened = nil
+        notice = Notice(text: text)
+    }
+
+    private func land(on tile: SortTile.ID) {
+        landings[tile, default: 0] += 1
         feel.landed += 1
     }
 
-    private func moveRest(_ last: Notice) {
-        guard checked.isEmpty else { return }
-        let others = last.others.filter { $0.modelContext != nil && $0.needsCategoryReview }
-        guard !others.isEmpty, last.group?.modelContext != nil || last.group == nil else { notice = nil; return }
-        withAnimation(motion(Motion.gentle)) { steps.append(.move(others, to: last.group, context: context)) }
-        landings[last.group?.id.uuidString ?? SortPile.unplacedID, default: 0] += 1
-        feel.landed += 1
-        notice = Notice(text: "\(others.count) more moved to \(last.group?.name ?? "Needs a group")")
+    private func skip() {
+        guard let current else { return }
+        feel.picked += 1
+        spots.flights[current.id] = nil
+        withAnimation(motion(Motion.gentle)) {
+            skipped.removeAll { $0 == current.id }
+            skipped.append(current.id)
+            picked = []
+            notice = nil
+        }
     }
 
     /// The checks fill in one after another, then everything approved leaves together.
-    private func approve(_ leaving: [SortPile]) {
-        guard checked.isEmpty, !leaving.isEmpty else { return }
+    private func approve(_ leaving: [SortStore]) {
+        guard !isBusy, !leaving.isEmpty else { return }
         notice = nil
         // Exactly what was on screen: a sync may change things before the checks are done.
-        let promised = leaving.flatMap { pile in pile.purchases.map { (purchase: $0, group: pile.group?.id) } }
+        let promised = leaving.flatMap { store in store.purchases.map { (purchase: $0, group: store.group?.id) } }
         Task {
-            for pile in leaving {
-                withAnimation(motion(Motion.standard)) { _ = checked.insert(pile.id) }
+            let pause = min(0.05, 0.5 / Double(leaving.count))
+            for store in leaving {
+                withAnimation(motion(Motion.standard)) { _ = checked.insert(store.id) }
                 feel.checked += 1
-                try? await Task.sleep(for: .seconds(0.075))
+                try? await Task.sleep(for: .seconds(pause))
             }
             try? await Task.sleep(for: .seconds(0.2))
             let purchases = promised.filter { $0.purchase.modelContext != nil && $0.purchase.needsCategoryReview && $0.purchase.category?.id == $0.group }.map(\.purchase)
             withAnimation(motion(Motion.gentle)) {
-                if !purchases.isEmpty { steps.append(.approve(purchases, waiting: waiting.filter { $0.modelContext != nil }, context: context)) }
-                open.subtract(leaving.map(\.id))
+                if !purchases.isEmpty {
+                    steps.append(.approve(purchases, waiting: waiting.filter { $0.modelContext != nil }, context: context))
+                    finish("\(purchases.count) approved")
+                }
                 checked = []
             }
-            guard !purchases.isEmpty else { return }
-            feel.approved += 1
-            notice = Notice(text: "\(purchases.count) approved")
+            if !purchases.isEmpty { feel.approved += 1 }
         }
     }
 
     private func undo() {
-        guard checked.isEmpty, let step = steps.popLast() else { return }
-        notice = nil
-        flights = []
-        withAnimation(motion(Motion.gentle)) { step.undo(context: context) }
+        guard !isBusy, let step = steps.popLast() else { return }
+        withAnimation(motion(Motion.gentle)) {
+            picked = []
+            opened = nil
+            notice = nil
+            skipped = []
+            step.undo(context: context)
+        }
         feel.undone += 1
     }
-
-    private func dismiss(_ old: Notice) { if notice?.id == old.id { notice = nil } }
 }
 
-// MARK: - One group
-
-private struct SortPileView<Row: View>: View {
-    @Environment(\.dynamicTypeSize) private var typeSize
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    var pile: SortPile
-    var isOpen: Bool
-    var isChecked: Bool
-    var isLast: Bool
-    var landings: Int
-    var spots: SortSpots
-    var onOpen: () -> Void
-    var onApprove: () -> Void
-    @ViewBuilder var row: (Transaction) -> Row
-    /// A long list opens a part at a time, so it opens smoothly.
-    @State private var shown = Self.batch
-
-    private static var batch: Int { 40 }
-
-    private var name: String { pile.group?.name ?? "Needs a group" }
-
-    var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 0) {
-                Button(action: onOpen) { heading }
-                    .buttonStyle(.pressable)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("\(name), \(pile.purchases.count) purchase\(pile.purchases.count == 1 ? "" : "s"), \(pile.total.currencyWhole)")
-                    .accessibilityValue(isOpen ? "Open" : "Closed")
-                    .accessibilityAddTraits(.isButton)
-                if pile.group != nil { approve } else { Color.clear.frame(width: 48, height: 1) }
-            }
-            if isOpen {
-                VStack(spacing: 0) {
-                    ForEach(pile.purchases.prefix(shown)) { row($0).transition(.opacity) }
-                    if pile.purchases.count > shown {
-                        Button("Show \(min(pile.purchases.count - shown, Self.batch)) more") {
-                            withAnimation(Motion.animation(Motion.gentle, reduceMotion: reduceMotion)) { shown += Self.batch }
-                        }
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.accentInk)
-                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                        .padding(.leading, SortPurchaseRow.indent)
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(.bottom, 10)
-                .transition(reduceMotion ? .opacity : .offset(y: -14).combined(with: .opacity))
-            }
-        }
-        // The rows come out from under the heading, and go back the same way.
-        .clipped()
-        .padding(.leading, 20)
-        .padding(.trailing, 12)
-        .glassPanel(-12)
-        .padding(.vertical, Color.isGlass ? 10 : 0)
-        .overlay(alignment: .bottom) { if !isLast, !Color.isGlass { Divider().overlay(Color.hairline).padding(.leading, 20).padding(.trailing, 20) } }
-        .onChange(of: isOpen) { if !isOpen { shown = Self.batch } }
-    }
-
-    private var heading: some View {
-        HStack(spacing: 12) {
-            icon
-            VStack(alignment: .leading, spacing: 1) {
-                HStack(alignment: .firstTextBaseline, spacing: 7) {
-                    Text(name).font(.callout.weight(.semibold)).lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
-                    Text("\(pile.purchases.count)")
-                        .font(.callout.weight(.medium))
-                        .foregroundStyle(.inkSecondary)
-                        .contentTransition(.numericText(value: Double(pile.purchases.count)))
-                }
-                if !isOpen {
-                    Text(places).font(.footnote).foregroundStyle(.inkSecondary).lineLimit(1).transition(.opacity)
-                }
-                if typeSize.isAccessibilitySize { total }
-            }
-            Spacer(minLength: 6)
-            if !typeSize.isAccessibilitySize { total }
-            Image(systemName: "chevron.down")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.inkSecondary)
-                .rotationEffect(.degrees(isOpen ? 180 : 0))
-        }
-        .monospacedDigit()
-        .frame(minHeight: 56)
-        .contentShape(.rect)
-    }
-
-    private var total: some View {
-        Text(pile.total.currencyWhole)
-            .font(.callout.weight(.semibold))
-            .contentTransition(.numericText(value: pile.total))
-            .fixedSize()
-    }
-
-    private var places: String {
-        let more = pile.places.count - 3
-        return pile.places.prefix(3).joined(separator: ", ") + (more > 0 ? " +\(more)" : "")
-    }
-
-    private var icon: some View {
-        Image(systemName: pile.group?.systemImage ?? "questionmark")
-            .font(.fixedFigtree(13, weight: .semibold))
-            .foregroundStyle(pile.group == nil ? Color.ink : .onStream)
-            .symbolEffect(.bounce, options: .nonRepeating, value: reduceMotion ? 0 : landings)
-            .frame(width: 30, height: 30)
-            .background(pile.group.map { .stream(named: $0.colorName) } ?? Color.surface, in: .circle)
-            .onGeometryChange(for: CGPoint.self) { CGPoint(x: $0.frame(in: .global).midX, y: $0.frame(in: .global).midY) } action: { spots.icons[pile.id] = $0 }
-    }
-
-    private var approve: some View {
-        Button(action: onApprove) {
-            Image(systemName: "checkmark")
-                .font(.fixedFigtree(12, weight: .bold))
-                .foregroundStyle(isChecked ? Color.onStream : .inkSecondary)
-                .frame(width: 30, height: 30)
-                .background {
-                    Circle().strokeBorder(Color.inkTertiary, lineWidth: 1.5)
-                    Circle().fill(Color.stream(named: pile.group?.colorName ?? "")).scaleEffect(isChecked || reduceMotion ? 1 : 0.3).opacity(isChecked ? 1 : 0)
-                }
-                .scaleEffect(isChecked && !reduceMotion ? 1.1 : 1)
-                .frame(width: 48, height: 48)
-                .contentShape(.rect)
-        }
-        .buttonStyle(.pressable)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Approve \(name)")
-        .accessibilityAddTraits(.isButton)
-    }
-}
-
-// MARK: - One purchase
-
-/// Tap or hold to move it.
-private struct SortPurchaseLink: View {
-    @Environment(\.modelContext) private var context
-    @Environment(\.accessibilityVoiceOverEnabled) private var isVoiceOverOn
-    @Environment(\.dynamicTypeSize) private var typeSize
-    @Environment(MoveMenu.self) private var menu: MoveMenu?
-    var purchase: Transaction
-    var sorter: MoveMenu.Sorter
-    var onLift: (CGRect) -> Void
-    @State private var size = CGSize.zero
-
-    var body: some View {
-        SortPurchaseRow(purchase: purchase)
-            .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
-            .gesture(Hold(isEnabled: menu != nil) { point, inRow in
-                lift(at: point, inRow: inRow)
-            } onMove: {
-                menu?.drag(to: $0)
-            } onEnd: {
-                menu?.release(isCancelled: $0, context: context)
-            })
-            .gesture(TapAt { point, inRow in
-                lift(at: point, inRow: inRow)
-                // The circle is a fixed size, so large text gets the list instead.
-                if typeSize.isAccessibilitySize { menu?.chooseFromList() } else { menu?.stay() }
-            })
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("\(purchase.displayName), \(purchase.signedText), \(purchase.date.formatted(.dateTime.month(.wide).day()))")
-            .accessibilityHint("Moves it to another group")
-            .accessibilityAddTraits(.isButton)
-            .accessibilityAction { menu?.choose(purchase, sorter: sorter) }
-    }
-
-    private func lift(at point: CGPoint, inRow: CGPoint) {
-        let row = CGRect(origin: CGPoint(x: point.x - inRow.x, y: point.y - inRow.y), size: size)
-        onLift(row)
-        menu?.open(purchase, row: row, touch: point, showsDate: true, sorter: sorter, context: context)
-    }
-}
-
-/// A line inside a group: what, when and how much.
-struct SortPurchaseRow: View {
-    @Environment(\.dynamicTypeSize) private var typeSize
-    var purchase: Transaction
-
-    static let height = 42.0, indent = 42.0
-
-    var body: some View {
-        let isLarge = typeSize.isAccessibilitySize
-        // In bigger text the date goes under the name, so the name keeps the room.
-        let words = typeSize.fitsColumns ? AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 1))
-        let layout = isLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2)) : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
-        layout {
-            words {
-                Text(purchase.displayName).font(.callout).lineLimit(isLarge ? 2 : 1)
-                Text(purchase.date.formatted(.dateTime.month(.abbreviated).day())).font(.footnote).foregroundStyle(.inkSecondary).fixedSize()
-            }
-            if !isLarge { Spacer(minLength: 8) }
-            Text(purchase.signedText).font(.callout.weight(.medium)).fixedSize()
-        }
-        .monospacedDigit()
-        .padding(.vertical, typeSize.fitsColumns ? 0 : isLarge ? 8 : 5)
-        .frame(maxWidth: .infinity, minHeight: Self.height, alignment: .leading)
-        .padding(.leading, isLarge ? 0 : Self.indent)
-        .padding(.trailing, isLarge ? 0 : 56)
-        .contentShape(.rect)
-    }
-}
-
-// MARK: - On its way to a group
-
-/// Where things are on screen. Not watched: the flight reads it every frame as it goes.
-private final class SortSpots {
-    var icons: [String: CGPoint] = [:]
-    /// The row being moved.
-    var lifted: CGRect?
-}
-
-private struct Flight: Identifiable {
-    let id = UUID()
-    var pile: String
-    var name: String
+struct SortPlate: ViewModifier {
     var color: Color
-    var start: CGRect
+
+    func body(content: Content) -> some View {
+        if Color.isGlass { content.modifier(StageButtonPlate(color: color)) } else { content.background(color, in: .rect(cornerRadius: 15)) }
+    }
 }
 
-private struct SortFlights: View {
-    var flights: [Flight]
-    var spots: SortSpots
-    var onLand: (Flight) -> Void
+// MARK: - Switching
+
+/// Two small icons at the top: the rows, and the cards.
+private struct SortStyleSwitch: View {
+    var style: SortStyle
+    var onChange: (SortStyle) -> Void
 
     var body: some View {
-        GeometryReader { proxy in
-            let page = proxy.frame(in: .global)
-            ForEach(flights) { flight in
-                FlightChip(flight: flight, spots: spots, page: page) { onLand(flight) }
+        HStack(spacing: 0) {
+            ForEach(SortStyle.allCases, id: \.self) { item in
+                Button { onChange(item) } label: {
+                    BarIcon(kind: item.icon)
+                        .frame(width: 17, height: 17)
+                        .opacity(item == style ? 1 : 0.4)
+                        .frame(width: 36, height: 30)
+                        .background { if item == style { Capsule().fill(Color.canvas).padding(2) } }
+                        .frame(height: 44)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.pressable)
+                .accessibilityLabel(item.title)
+                .accessibilityAddTraits(item == style ? .isSelected : [])
+                .accessibilityShowsLargeContentViewer { Text(item.title) }
             }
         }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
+        .background { if !Color.isGlass { Capsule().fill(Color.surface).frame(height: 30) } }
     }
 }
 
-private struct FlightChip: View {
-    var flight: Flight
-    var spots: SortSpots
-    var page: CGRect
-    var onLand: () -> Void
-    @State private var hasLeft = false
+// MARK: - A card on its way
 
-    var body: some View {
-        Text(flight.name)
-            .font(.fixedFigtree(14, weight: .semibold))
-            .lineLimit(1)
-            .foregroundStyle(.onStream)
-            .padding(.horizontal, 13)
-            .frame(height: 32)
-            .background(flight.color, in: .capsule)
-            .fixedSize()
-            .modifier(FlightPath(progress: hasLeft ? 1 : 0, flight: flight, spots: spots, page: page))
-            .onAppear {
-                withAnimation(.smooth(duration: 0.46), completionCriteria: .logicallyComplete) { hasLeft = true } completion: { onLand() }
-            }
-    }
-}
-
-/// Curves from the row into the group's icon, shrinking as it goes in. The icon may still be settling, so it's looked up each frame.
-private struct FlightPath: ViewModifier, Animatable {
+/// Goes into the button it was filed with, shrinking as it gets there. One that isn't going anywhere sinks back into the stack.
+private struct CardFlight: ViewModifier, Animatable {
     var progress: Double
-    var flight: Flight
+    var id: SortStore.ID
     var spots: SortSpots
-    var page: CGRect
 
     var animatableData: Double {
         get { progress }
@@ -552,14 +574,10 @@ private struct FlightPath: ViewModifier, Animatable {
     }
 
     func body(content: Content) -> some View {
-        let start = CGPoint(x: flight.start.minX + SortPurchaseRow.indent + 50, y: flight.start.midY)
-        let icon = spots.icons[flight.pile] ?? start
-        // A group scrolled out of sight is headed for, not reached.
-        let end = CGPoint(x: icon.x, y: min(max(icon.y, page.minY + 20), page.maxY - 90))
-        let bend = sin(progress * .pi) * min(abs(end.y - start.y) * 0.12, 26)
+        let end = spots.flights[id].flatMap { spots.tiles[$0] }
         content
-            .scaleEffect(1 - 0.6 * progress)
-            .opacity(min(1, (1 - progress) * 4))
-            .position(x: start.x + (end.x - start.x) * progress + bend - page.minX, y: start.y + (end.y - start.y) * progress - page.minY)
+            .scaleEffect(end == nil ? 1 - 0.06 * progress : 1 - 0.9 * progress)
+            .opacity(end == nil ? 1 - progress : min(1, (1 - progress) * 3))
+            .offset(x: end.map { ($0.x - spots.card.x) * progress } ?? 0, y: end.map { ($0.y - spots.card.y) * progress } ?? -10 * progress)
     }
 }

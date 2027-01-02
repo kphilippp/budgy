@@ -133,7 +133,7 @@ final class BudgetFlow {
         }
         let step = min(max(date.timeIntervalSince(last), 0), 1 / 30)
         elapsed += step
-        drift += step * 46
+        drift += step * WaterLine.speed
         self.last = date
         // Stays a moment after it's done. What's under it is the same picture, so nothing is seen to change hands.
         if elapsed > FlowWater.seconds + 0.1 { arrive() } else if landing == nil { stop() }
@@ -151,7 +151,7 @@ final class BudgetFlow {
             return 0
         }
         let step = min(max(date.timeIntervalSince(last), 0), 1 / 30)
-        drift += step * 46
+        drift += step * WaterLine.speed
         self.last = date
         elapsed = max(elapsed + (heading == to ? step : -step), 0)
         if heading == to ? elapsed > FlowWash.seconds + 0.04 : elapsed == 0 { stop() }

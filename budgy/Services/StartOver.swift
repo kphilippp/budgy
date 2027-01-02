@@ -25,6 +25,8 @@ enum StartOver {
             account.paymentDueDay = 0
             account.statementClosingDay = 0
             account.statementBalance = 0
+            account.shortName = ""
+            account.cardKey = ""
         }
         SampleData.ensureDefaultCategories(context: context)
         let transactions = all(Transaction.self)

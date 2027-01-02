@@ -62,6 +62,9 @@ export const SYNC_TABLES: Table[] = [
       col("payment_due_day", "int", 0),
       col("statement_closing_day", "int", 0),
       col("statement_balance", "real", 0),
+      // Null until an app that knows about them sends them, so the app can tell "never set" from "cleared".
+      col("short_name", "text", null, "user", 40),
+      col("card_key", "text", null, "user", 60),
       col("plaid_account_id", "text", null, "insert"),
       col("plaid_item_id", "text", null, "insert"),
     ],

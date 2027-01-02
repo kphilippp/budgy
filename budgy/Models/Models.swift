@@ -29,6 +29,10 @@ final class Account {
     var statementClosingDay: Int = 0
     /// What the last statement said, if the bank sends it. Zero means unknown.
     var statementBalance: Double = 0
+    /// What the person calls this card for short. Empty means Budgy works it out (`shortLabel`).
+    var shortName: String = ""
+    /// The `CardProduct` picked by hand. Empty means it's read from the name.
+    var cardKey: String = ""
 
     // Plaid linkage. Empty for manual accounts.
     var plaidAccountID: String = ""

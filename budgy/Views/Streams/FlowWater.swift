@@ -180,17 +180,17 @@ struct FlowWater {
     /// White lines that fall with the stream, round the corner and run with the river. They drift at one speed all the way,
     /// and go quiet while the water itself is moving.
     func drawLines(in context: GraphicsContext, drift: Double) {
-        let strength = (StyleStore.shared.palette.hasDarkLabels ? 0.7 : 0.4) * (1 - 0.8 * part(0.02, 0.12)) * (1 - splits)
+        let strength = WaterLine.strength * (1 - 0.8 * part(0.02, 0.12)) * (1 - splits)
         guard strength > 0.01 else { return }
         func stroke(_ points: [CGPoint], phase: Double, opacity: Double, from: CGPoint? = nil, to: CGPoint = .zero) {
             guard points.count > 1, opacity > 0.01 else { return }
             let white = Color.white.opacity(opacity)
             let shading: GraphicsContext.Shading = from.map { .linearGradient(Gradient(colors: [.white.opacity(0), white]), startPoint: $0, endPoint: to) } ?? .color(white)
-            context.stroke(Path { $0.addLines(points) }, with: shading, style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round, dash: [18, 62], dashPhase: -phase))
+            context.stroke(Path { $0.addLines(points) }, with: shading, style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round, dash: [18, 122], dashPhase: -phase))
         }
         func length(_ points: [CGPoint]) -> Double { zip(points, points.dropFirst()).reduce(0) { $0 + hypot($1.1.x - $1.0.x, $1.1.y - $1.0.y) } }
-        for index in 0..<7 {
-            let line = (Double(index) + 0.5) / 7, x = left + (right - left) * line, tip = front(line)
+        for index in 0..<4 {
+            let line = (Double(index) + 0.5) / 4, x = left + (right - left) * line, tip = front(line)
             func level(_ x: Double) -> Double { bottom(x) + (top(x) - bottom(x)) * line }
             let turning = StreamMath.smooth((tip.x - x) / 60), radius = (Self.turn + (16 - Self.turn) * line) * turning
             let y = tip.y + (level(x + radius) - tip.y) * turning, own = Double(index) * 71

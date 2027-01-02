@@ -68,7 +68,8 @@ Platform: iOS 27.2+, SwiftUI. Check every screen in light **and** dark.
   list below say it. The streams beside it keep about 58 points, never a sliver.
 - **Words on a stream** sit on a soft fade of that stream's own color (`calm` in `StreamField`), clipped to
   the stream. Never a box.
-- White lines keep fixed lanes and only fade in or out. Movement is a critically damped spring that is
+- Today's streams carry names and icons, never amounts (the user asked): the list below has them, and VoiceOver still says them.
+- White lines are few, faint and slow (`WaterLine`, one place for every page; the user found more "too fast and too much"). They keep fixed lanes and only fade in or out. Movement is a critically damped spring that is
   identical at 60 and 120 Hz. No bounce, ever.
 - **What each page's streams mean:** Today, income into bills, spending and saving. Budget, one
   river across the month, as wide as you were spending; the banks are an even day. Past them the river gets a red edge, never a red fill: the streams keep their colors and carry their own amounts. A wider stretch is always drawn wider, and inside the river small groups get extra room beside big ones (`BudgetRiver.sharing`), more so when it is stretched taller. Stretching makes it take up more of the page and pushes the list down until it fills what's on screen; from there the page holds still and only the river inside thickens. Nothing is ever cut off: `RiverHeight.thickness` draws thin stretches 1.6 times thicker and eases thick ones off near the edges, the same for the banks. Zoomed out, each week is one level width; days show only zoomed in. A pinch
@@ -112,7 +113,7 @@ icon, name and amount over its bar. Names are the same size in one column and tw
 ends in an ellipsis, and never wraps or shrinks. From `.xxLarge` text up, lists keep to one column (`fitsColumns`). Both pages list them biggest first
 (`StreamPlan.spendingBySize`), so they never rearrange between pages.
 
-**Credit on Today** (`TodayCredit`): one compact tile (the user asked): the total and the score share one line, then each card by name, fullest first, with a mark at 30%.
+**Credit on Today** (`TodayCredit`): one compact tile (the user asked): each card is one line, fullest first: its `CardIcon`, its abbreviation, a small bar with a mark at 30%, and the percent. Then a vertical line and the score. No total and no "Credit" title. Abbreviations and card colors live in `CardCatalog.swift`; people can change both in the account editor. A `CardIcon` is flat, two colors from the real card and one shape, never a logo.
 More than four cards show three and a line about the rest. A card with no limit is always named, never silently left out of the total.
 
 **Today → Budget** (`BudgetFlow`, `FlowWater`): the first time each time the app is opened, Spending pours
@@ -121,10 +122,13 @@ gently, its lines drift at one speed, and it runs straight into each week's know
 and overlapping; never fade something in where it could flow in. Splits are one solid color from the
 line where they leave their parent, never a blend.
 
-**Sort** (`SortView`, `SortPiles`): one row per group with every purchase named under it. Hold a purchase to
-move it, tap to do it by buttons; a small chip with its name curves into the new group. Approve one group or
-all of them, with Undo always there. A place is remembered on approval only when everything from it went to
-one group, and never for payment apps.
+**Sort** (`SortView`, `SortParts`, `SortStores`): by store, never one row per group, so 87 purchases in one group still fill the page.
+Two small icons at the top right switch between two styles, and the choice is kept (`sortStyle`). *Pick and move*: a row per store;
+tap the wrong ones and the groups come up at the bottom, tap one and all of them move, then approve the rest. "Only some" opens a
+store's purchases. *One store at a time*: a card per store above the groups, filed with one tap, and the card flies into its group.
+Everything to tap stays at the bottom, Undo included, because the top is hard to reach; a short list rests at the bottom too. What just
+happened shows in the line above the buttons, not in a floating notice. A place is remembered on approval only when everything from
+it went to one group, and never for payment apps.
 
 **Goals** (`GoalsView`, `GoalBlocks`): every goal is a flat block, as big as what it gets each month, and the page fits one
 screen. The user picked this over tanks, which were "too childish": never jars, tanks or other containers. Drag from one
@@ -149,7 +153,7 @@ mid-motion. Every move and added amount has Undo. At accessibility text sizes th
 - **App icon** is a separate choice (`LogoStyle.swift`, 18 color ways). After changing a logo color, run `scripts/make-icons.sh`.
 - `BudgyColor.named(_:)` hues are pastel in dark mode: never put white text on them. Stored color names
   never change.
-- Flat by default: no gradients, no shadows, no glass on pages. The icons at the top are ours (`BarIcon.swift`, `.budgyToolbar`), with no glass behind them.
+- Flat by default: no gradients, no shadows, no glass on pages. The icons at the top are ours (`BarIcon.swift`, `.budgyToolbar`): one plain solid shape in ink, one color each, never layered or multicolored. No glass behind them.
 - **Liquid Glass mode** (Settings > Liquid Glass, `Glass.swift`, `-liquidGlass YES`) is a second look for the whole app. Never write
   `.background(Color.surface, in:)`, `.buttonStyle(.glass)` or `.glassEffect` in a page: use `.panel()`, `.glassPanel()` for lists, `.floatingGlass()`
   for bars over scrolling content, and `.buttonStyle(.action)` / `.actionProminent`, which draw both looks. Pages keep the same scroll view in both.
@@ -217,9 +221,9 @@ card dismissed by its own button), call `Haptics.success()` in the action instea
 | Moment | Feedback |
 |---|---|
 | Money moved, goal funded, bill matched, payday finished | success |
-| Swipe crosses a commit line, include/exclude, picking from a set | selection |
+| Swipe crosses a commit line, include/exclude, picking from a set or in Sort | selection |
 | Card committed after a swipe | impact medium · Undo: impact light |
-| Group opens in Sort, water reaches Budget, a pinch hits its end | impact soft |
+| Water reaches Budget, a pinch hits its end | impact soft |
 | Purchase lands in its group | impact solid |
 | Each check in Approve all | impact light, then one success |
 | Dragging across days, month arrows, columns button | selection |

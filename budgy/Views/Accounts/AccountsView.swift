@@ -350,6 +350,52 @@ private struct CardPlanRows: View {
     }
 }
 
+/// Which card it is, and what to call it where there's only room for a few letters.
+private struct CardLookSection: View {
+    var name: String
+    var institution: String
+    @Binding var shortName: String
+    @Binding var cardKey: String
+
+    var body: some View {
+        let found = CardProduct.find(name: name, institution: institution)
+        let product = CardProduct.with(id: cardKey) ?? found
+        Section {
+            LabeledContent("Card") {
+                Menu {
+                    Button(found.map { "From its name: \($0.name)" } ?? "From its name") { cardKey = "" }
+                    ForEach(CardProduct.Issuer.allCases, id: \.self) { issuer in
+                        Menu(issuer.rawValue) {
+                            ForEach(CardProduct.all.filter { $0.issuer == issuer }) { card in
+                                Button("\(card.name) (\(card.short))") { cardKey = card.id }
+                            }
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 8) {
+                        CardIcon(product: product)
+                        Text(product?.name ?? "Choose")
+                        Image(systemName: "chevron.up.chevron.down").font(.caption).accessibilityHidden(true)
+                    }
+                    .foregroundStyle(.tint)
+                }
+            }
+            LabeledContent("Abbreviation") {
+                TextField("Abbreviation", text: $shortName, prompt: Text(product?.short ?? CardProduct.initials(name: name, institution: institution)))
+                    .multilineTextAlignment(.trailing)
+                    .autocorrectionDisabled()
+                    .onChange(of: shortName) { _, new in
+                        if new.count > CardProduct.limit { shortName = String(new.prefix(CardProduct.limit)) }
+                    }
+            }
+        } header: {
+            Text("On Today")
+        } footer: {
+            Text("Type your own abbreviation, up to \(CardProduct.limit) characters. Clear it to go back to Budgy's.")
+        }
+    }
+}
+
 struct AccountEditor: View {
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
@@ -364,6 +410,8 @@ struct AccountEditor: View {
     @State private var dueDay: Int
     @State private var statementDay: Int
     @State private var creditLimit: Double
+    @State private var shortName: String
+    @State private var cardKey: String
     @State private var isHidden: Bool
 
     init(account: Account?) {
@@ -375,6 +423,8 @@ struct AccountEditor: View {
         self.dueDay = account?.paymentDueDay ?? 0
         self.statementDay = account?.statementClosingDay ?? 0
         self.creditLimit = account?.creditLimit ?? 0
+        self.shortName = account?.shortName ?? ""
+        self.cardKey = account?.cardKey ?? ""
         self.isHidden = account?.isHidden ?? false
     }
 
@@ -403,6 +453,7 @@ struct AccountEditor: View {
                         }
                     }
                     if kind == .creditCard {
+                        CardLookSection(name: name, institution: institution, shortName: $shortName, cardKey: $cardKey)
                         Section {
                             Picker("Statement closing day", selection: $statementDay) {
                                 Text("Not set").tag(0)
@@ -470,6 +521,8 @@ struct AccountEditor: View {
         target.paymentDueDay = dueDay
         target.statementClosingDay = statementDay
         target.creditLimit = creditLimit
+        target.shortName = shortName.trimmingCharacters(in: .whitespaces)
+        target.cardKey = cardKey
         target.isHidden = isHidden
         target.recordSnapshot(in: context)
         try? context.save()

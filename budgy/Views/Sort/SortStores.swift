@@ -1,40 +1,35 @@
 import Foundation
 import SwiftData
 
-/// The purchases waiting in one group, for you to look over and approve.
-struct SortPile: Identifiable {
-    static let unplacedID = "unplaced"
-
-    /// Nil for the ones Budgy couldn't place at all.
+/// The purchases waiting from one store that are in the same group. A store split over two groups is two of these.
+struct SortStore: Identifiable {
+    var id: String
+    /// The same for both parts of a split store.
+    var key: String
+    var name: String
+    /// Nil when Budgy couldn't place it at all.
     var group: Category?
-    /// The same place stays together, newest first.
+    /// Newest first.
     var purchases: [Transaction]
     var total: Double
-    /// Each place once.
-    var places: [String]
 
-    var id: String { group?.id.uuidString ?? Self.unplacedID }
-
-    private init(group: Category?, waiting: [Transaction]) {
-        self.group = group
-        let newest = Dictionary(waiting.map { ($0.displayName, $0.date) }, uniquingKeysWith: max)
-        places = newest.sorted { ($1.value, $0.key) < ($0.value, $1.key) }.map(\.key)
-        let order = Dictionary(uniqueKeysWithValues: places.enumerated().map { ($1, $0) })
-        purchases = waiting.sorted { a, b in
-            let first = order[a.displayName] ?? 0, second = order[b.displayName] ?? 0
-            return first == second ? a.date > b.date : first < second
-        }
-        total = waiting.reduce(0) { $0 + $1.amount }
-    }
-
-    /// Groups in their usual order, then whatever still needs one.
-    static func all(from waiting: [Transaction]) -> [SortPile] {
-        Dictionary(grouping: waiting) { $0.category?.id }.values
-            .map { SortPile(group: $0.first?.category, waiting: $0) }
-            .sorted { a, b in
-                guard let first = a.group, let second = b.group else { return a.group != nil }
-                return (first.sortOrder, first.name) < (second.sortOrder, second.name)
+    /// The ones that need a group first, then the stores with the most purchases.
+    static func all(from waiting: [Transaction]) -> [SortStore] {
+        let stores = Dictionary(grouping: waiting) { $0.displayName.merchantKey.isEmpty ? $0.displayName : $0.displayName.merchantKey }
+        return stores.flatMap { key, purchases in
+            let parts = Dictionary(grouping: purchases) { $0.category?.id }
+            return parts.map { groupID, part in
+                let newest = part.sorted { $0.date > $1.date }
+                // A whole store keeps its id as it moves between groups, so its row stays the same row.
+                return SortStore(id: parts.count == 1 ? key : "\(key)|\(groupID?.uuidString ?? "")", key: key, name: newest[0].displayName, group: newest[0].category,
+                                 purchases: newest, total: part.reduce(0) { $0 + $1.amount })
             }
+        }
+        .sorted { a, b in
+            if (a.group == nil) != (b.group == nil) { return a.group == nil }
+            if a.purchases.count != b.purchases.count { return a.purchases.count > b.purchases.count }
+            return (b.purchases[0].date, a.id) < (a.purchases[0].date, b.id)
+        }
     }
 }
 
@@ -59,24 +54,27 @@ struct SortStep {
     }
 
     /// Transfers and anything else that isn't a purchase.
-    static func notSpending(_ purchase: Transaction, context: ModelContext) -> SortStep {
+    static func notSpending(_ purchases: [Transaction], context: ModelContext) -> SortStep {
         var step = SortStep()
-        step.note(purchase)
-        purchase.kind = .transfer
-        purchase.category = nil
-        purchase.needsCategoryReview = false
+        for purchase in purchases where purchase.modelContext != nil {
+            step.note(purchase)
+            purchase.kind = .transfer
+            purchase.category = nil
+            purchase.needsCategoryReview = false
+        }
         try? context.save()
         return step
     }
 
-    /// Files the purchases in the groups they're in. `waiting` is everything on the page, to tell which places always go the same way.
-    static func approve(_ purchases: [Transaction], waiting: [Transaction], context: ModelContext) -> SortStep {
+    /// Files the purchases in the groups they're in, or all of them in `group`. `waiting` is everything on the page, to tell which places always go the same way.
+    static func approve(_ purchases: [Transaction], in group: Category? = nil, waiting: [Transaction], context: ModelContext) -> SortStep {
         var step = SortStep()
-        let learned = places(toLearnFrom: purchases, waiting: waiting)
-        for purchase in purchases where purchase.modelContext != nil && purchase.category != nil {
+        for purchase in purchases where purchase.modelContext != nil && (group ?? purchase.category) != nil {
             step.note(purchase)
+            if let group { purchase.category = group }
             purchase.needsCategoryReview = false
         }
+        let learned = places(toLearnFrom: purchases, waiting: waiting)
         for (key, group) in learned { step.rules.append(RuleChange(key: key, group: group, context: context)) }
         try? context.save()
         return step

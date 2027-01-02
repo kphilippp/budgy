@@ -29,6 +29,14 @@ describe("sync push and pull", () => {
     expect(second.body.changes.categories).toEqual([]);
   });
 
+  it("keeps a card's abbreviation, and says null until it's been set", async () => {
+    const user = await createUser();
+    await push(user, { accounts: [{ id: "card-1", updated_at: 1000, name: "Freedom", kind_raw: "creditCard" }] });
+    expect((await pull(user)).body.changes.accounts[0]).toMatchObject({ short_name: null, card_key: null });
+    await push(user, { accounts: [{ id: "card-1", updated_at: 2000, name: "Freedom", kind_raw: "creditCard", short_name: "Mine", card_key: "chase.cff" }] });
+    expect((await pull(user)).body.changes.accounts[0]).toMatchObject({ short_name: "Mine", card_key: "chase.cff" });
+  });
+
   it("keeps the newest edit when an older one arrives later", async () => {
     const user = await createUser();
     await push(user, { goals: [{ id: "goal-1", updated_at: 2000, name: "Newer" }] });

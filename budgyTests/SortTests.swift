@@ -25,15 +25,41 @@ struct SortTests {
         Dictionary(uniqueKeysWithValues: try data.context.fetch(FetchDescriptor<MerchantRule>()).map { ($0.merchantKey, $0.categoryID) })
     }
 
-    @Test("Purchases pile up by group, in the groups' order, with the ones that need one last")
-    func piles() {
-        let all = [waiting("Mystery", 9, day(12, 9)), waiting("Cuppa", 4, day(12, 1), in: food), waiting("Deli", 12, day(12, 5), in: food),
-                   waiting("Cuppa", 6, day(12, 8), in: food), waiting("Arcade", 20, day(12, 2), in: fun)]
-        let piles = SortPile.all(from: all)
-        #expect(piles.map { $0.group?.name } == ["Fun", "Food", nil])
-        #expect(piles[1].purchases.map(\.amount) == [6, 4, 12], "A place stays together, newest first")
-        #expect(piles[1].places == ["Cuppa", "Deli"] && piles[1].total == 22)
-        #expect(SortPile.all(from: []).isEmpty)
+    @Test("Each store is one row, the ones that need a group first, then the biggest")
+    func stores() {
+        let mystery = waiting("Mystery", 9, day(12, 9)), deli = waiting("Deli", 12, day(12, 5), in: food), arcade = waiting("Arcade", 20, day(12, 2), in: fun)
+        let all = [mystery, waiting("Cuppa", 4, day(12, 1), in: food), deli, waiting("Cuppa", 6, day(12, 8), in: food), arcade]
+        let stores = SortStore.all(from: all)
+        #expect(stores.map(\.name) == ["Mystery", "Cuppa", "Deli", "Arcade"])
+        #expect(stores[1].purchases.map(\.amount) == [6, 4] && stores[1].total == 10)
+        #expect(SortStore.all(from: []).isEmpty)
+    }
+
+    @Test("A store in two groups is two rows, and keeps its id when all of it moves")
+    func splitStore() {
+        let one = waiting("Cuppa", 4, day(12, 1), in: food), two = waiting("Cuppa", 6, day(12, 8), in: food)
+        let id = SortStore.all(from: [one, two]).map(\.id)
+        one.category = fun
+        let split = SortStore.all(from: [one, two])
+        #expect(split.count == 2 && Set(split.map(\.id)).count == 2)
+        two.category = fun
+        #expect(SortStore.all(from: [one, two]).map(\.id) == id)
+    }
+
+    @Test("Names with no letters stay apart")
+    func numberNames() {
+        #expect(SortStore.all(from: [waiting("711", 4, day(12, 1)), waiting("99", 6, day(12, 8))]).count == 2)
+    }
+
+    @Test("Filing a store in another group is one step, and is remembered")
+    func fileElsewhere() throws {
+        let all = [waiting("Cuppa", 4, day(12, 1), in: food), waiting("Cuppa", 6, day(12, 8))]
+        let step = SortStep.approve(all, in: fun, waiting: all, context: data.context)
+        #expect(all.allSatisfy { $0.category === fun && !$0.needsCategoryReview })
+        #expect(try rules() == ["cuppa": fun.id])
+        step.undo(context: data.context)
+        #expect(all[0].category === food && all[1].category == nil && all.allSatisfy(\.needsCategoryReview))
+        #expect(try rules().isEmpty)
     }
 
     @Test("Moving leaves a purchase waiting, approving files it, and each undo takes back one step")
@@ -81,7 +107,7 @@ struct SortTests {
     @Test("Not spending takes it out of the budget, and undo puts it back in its group")
     func notSpending() {
         let charge = waiting("Cuppa", 4, day(12, 1), in: food)
-        let step = SortStep.notSpending(charge, context: data.context)
+        let step = SortStep.notSpending([charge], context: data.context)
         #expect(charge.kind == .transfer && charge.category == nil && !charge.needsCategoryReview)
         step.undo(context: data.context)
         #expect(charge.kind == .expense && charge.category === food && charge.needsCategoryReview)

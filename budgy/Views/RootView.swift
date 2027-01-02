@@ -179,6 +179,22 @@ struct RootView: View {
                     }
                 }
             }
+            // `-BudgyPile YES` leaves 87 purchases to sort, all in Other.
+            if UserDefaults.standard.bool(forKey: "BudgyPile"), unsorted.count < 20, let groups = try? context.fetch(FetchDescriptor<Category>()) {
+                unsorted.forEach { $0.needsCategoryReview = false }
+                let other = groups.first { $0.name == "Other" } ?? groups.last
+                let places = [("Amazon", 14), ("Target", 9), ("Venmo", 8), ("Starbucks", 7), ("Uber", 7), ("Shell", 6), ("CVS Pharmacy", 6), ("Costco", 5), ("Chipotle", 5),
+                              ("Apple", 5), ("Walgreens", 4), ("The Home Depot", 3), ("Blue Bottle Coffee", 3), ("Spotify", 3), ("AMC Theatres", 2)]
+                for (place, count) in places {
+                    for index in 0..<count {
+                        let charge = Transaction(name: place, merchant: place, amount: 6.25 + Double((index * 37 + count * 11) % 60),
+                                                 date: Calendar.current.date(byAdding: .day, value: -index * 2 - 1, to: .now) ?? .now, kind: .expense)
+                        context.insert(charge)
+                        charge.category = other
+                        charge.needsCategoryReview = true
+                    }
+                }
+            }
             // `-BudgyTwice YES` charges the demo account twice for the same thing.
             if UserDefaults.standard.bool(forKey: "BudgyTwice"), let checking = try? context.fetch(FetchDescriptor<Account>()).first(where: { $0.kind == .checking }) {
                 for _ in 0..<2 {
@@ -192,8 +208,8 @@ struct RootView: View {
                 for (back, score) in [(4, 688), (3, 695), (2, 691), (1, 704), (0, 712)] {
                     if let date = Calendar.current.date(byAdding: .month, value: -back, to: .now) { CreditScore.record(score, on: date, in: context) }
                 }
-                if let all = try? context.fetch(FetchDescriptor<Account>()), !all.contains(where: { $0.name == "Travel Rewards" }) {
-                    for (name, limit, balances) in [("Travel Rewards", 7_000.0, [900.0, 2_400, 3_100, 1_500, 1_200]), ("Store Card", 1_500, [200, 700, 640, 500, 580])] {
+                if let all = try? context.fetch(FetchDescriptor<Account>()), !all.contains(where: { $0.name == "Blue Cash Everyday Card" }) {
+                    for (name, limit, balances) in [("Blue Cash Everyday Card", 7_000.0, [900.0, 2_400, 3_100, 1_500, 1_200]), ("Citi Double Cash Card", 1_500, [200, 700, 640, 500, 580])] {
                         let card = Account(name: name, institution: "Demo", kind: .creditCard, balance: balances.last ?? 0)
                         card.creditLimit = limit
                         card.sortOrder = all.count

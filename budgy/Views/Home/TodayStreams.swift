@@ -1,5 +1,6 @@
 import SwiftUI
 
+/// The streams carry names and icons only: the amounts are in the list below, and the user asked for them off the picture.
 /// Turns a month's plan into the streams on Today: income into bills, spending, and saving,
 /// and whichever one is open into its parts.
 struct TodayStreams {
@@ -69,7 +70,7 @@ struct TodayStreams {
     /// Where the big streams have finished bending. The open one stops here, and its splits carry on.
     static let landing = 82.0
     private static let bar = 28.0, splitLanding = 116.0
-    /// How wide the others are while one is open: room for their amount and name, or only a name when there are four.
+    /// How wide the others are while one is open: room for a name, turned on its side when there are four.
     private var slim: Double { branches.count > 3 ? 42 : 58 }
 
     // MARK: Parts of the open stream
@@ -139,7 +140,7 @@ struct TodayStreams {
                 x0: tops[index].start, w0: tops[index].width, y0: Self.bar,
                 x1: bottoms[index].start, w1: bottoms[index].width, y1: Self.landing, tail: Self.height - Self.landing,
                 color: isEmpty ? .hairline : Self.color(branch),
-                title: branch.title, value: isEmpty ? "None" : totals[index].currencyWhole, labelY: Self.height - 27,
+                title: branch.title, labelY: Self.height - 23,
                 flows: !isEmpty, isPale: isEmpty || branch == .unplanned,
                 accessibilityLabel: "\(branch.title), \(totals[index].currencyWhole) this month", isSelected: branch == open,
                 splitsAt: Self.landing, turnsWhenSlim: true
@@ -155,7 +156,7 @@ struct TodayStreams {
                     y0: Self.landing - 0.5, x1: landings[index].start, w1: landings[index].width, y1: Self.splitLanding, tail: Self.height - Self.splitLanding,
                     color: part.color,
                     branch: Ribbon.Branch(parent: open.rawValue, start: shares[index].start, width: shares[index].width),
-                    title: part.name.split(separator: " ").first.map(String.init) ?? part.name, value: part.amount.currencyWhole, labelY: 137,
+                    title: part.name.split(separator: " ").first.map(String.init) ?? part.name, labelY: Self.height - 23,
                     isPale: part.isPale,
                     accessibilityLabel: part.id == Self.moreID ? "\(part.name.dropFirst()) more, show the next ones" : "\(part.name), \(part.amount.currencyWhole)",
                     opensInPlace: true, symbol: part.symbol

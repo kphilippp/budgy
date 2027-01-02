@@ -159,7 +159,7 @@ final class Tour {
             Stop(tab: .budget, parts: [.links], title: "Look further ahead",
                  text: "Compare months, see your lowest point in the next 90 days, and find every bill and subscription."),
             Stop(tab: .sort, parts: [.list], title: "Purchases to sort",
-                 text: "When Budgy isn't sure what a purchase was for, it waits here in its best guess. Hold one to move it to another group, then approve the rest. Budgy remembers for next time."),
+                 text: "When Budgy isn't sure what a purchase was for, it waits here in its best guess. Tap any store in the wrong group, then tap where it goes, and approve the rest. Budgy remembers for next time."),
             Stop(tab: .goals, parts: [.stage, .list], title: "Something to save for",
                  text: "Each payday puts a little into every goal. This shows how much, and when you'll get there.",
                  emptyText: "Add a goal, and part of each payday goes to it. Budgy shows when you'll get there."),
@@ -190,7 +190,8 @@ extension View {
     /// Something the walkthrough can light up.
     func tourSpot(_ part: Tour.Part) -> some View { modifier(TourSpotModifier(part: part)) }
     /// Scrolls to what the walkthrough is talking about.
-    func followsTour() -> some View { modifier(TourScrolling()) }
+    /// A page that also scrolls itself passes its own position, since a scroll view only listens to one.
+    func followsTour(_ position: Binding<ScrollPosition>? = nil) -> some View { modifier(TourScrolling(shared: position)) }
     /// Goes on everything inside that scroll view.
     func tourContent() -> some View {
         tourSpot(.content).coordinateSpace(.named(TourSpotModifier.space)).environment(\.tourScrolls, true)
@@ -228,16 +229,18 @@ private struct TourScrolling: ViewModifier {
     @Environment(\.tourTab) private var tab
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    @State private var position = ScrollPosition()
+    var shared: Binding<ScrollPosition>?
+    @State private var own = ScrollPosition()
 
     func body(content: Content) -> some View {
+        let position = shared ?? $own
         content
-            .scrollPosition($position)
+            .scrollPosition(position)
             .scrollDisabled(tour?.isActive ?? false)
             .tourSpot(.viewport)
             .onChange(of: tab.flatMap { tour?.offset(in: $0) }, initial: true) { _, y in
                 guard let y else { return }
-                withAnimation(Motion.animation(Motion.gentle, reduceMotion: reduceMotion)) { position.scrollTo(y: y) }
+                withAnimation(Motion.animation(Motion.gentle, reduceMotion: reduceMotion)) { position.wrappedValue.scrollTo(y: y) }
             }
     }
 }

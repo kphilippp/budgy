@@ -33,6 +33,9 @@ enum SyncRow {
         var paymentDueDay: Int
         var statementClosingDay: Int
         var statementBalance: Double
+        /// Nil from a server, or a row, that has never been told.
+        var shortName: String?
+        var cardKey: String?
         var plaidAccountId: String?
         var plaidItemId: String?
         var deletedAt: Int64? = nil
@@ -256,7 +259,7 @@ extension Account {
         .init(id: id.uuidString, updatedAt: updatedAt, name: name, institution: institution, kindRaw: kindRaw, balance: balance,
               mask: mask, lastUpdated: lastUpdated.epochMilliseconds, sortOrder: sortOrder, isHidden: isHidden,
               creditLimit: creditLimit, paymentDueDay: paymentDueDay, statementClosingDay: statementClosingDay,
-              statementBalance: statementBalance, plaidAccountId: plaidAccountID.isEmpty ? nil : plaidAccountID,
+              statementBalance: statementBalance, shortName: shortName, cardKey: cardKey, plaidAccountId: plaidAccountID.isEmpty ? nil : plaidAccountID,
               plaidItemId: plaidItemID.isEmpty ? nil : plaidItemID)
     }
 }

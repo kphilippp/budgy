@@ -1,8 +1,8 @@
 import SwiftUI
 
-/// The icons at the top of every page, drawn like the tab icons: solid shapes in the theme's stream colors on a 24-point grid.
+/// The icons at the top of every page, one solid shape in one color, on a 24-point grid. Keep them this plain.
 struct BarIcon: View, Animatable {
-    enum Kind { case ask, settings, add, undo }
+    enum Kind { case ask, settings, add, undo, pick, cards }
 
     var kind: Kind
     /// Goes from 0 to 1 after a tap. Both ends look the same.
@@ -21,59 +21,42 @@ struct BarIcon: View, Animatable {
             case .settings: drawSettings(context)
             case .add: drawAdd(context)
             case .undo: drawUndo(context)
+            case .pick: drawPick(context)
+            case .cards: drawCards(context)
             }
         }
         .accessibilityHidden(true)
     }
 
-    private var billsMark: Color { StyleStore.shared.palette.billsMark }
-    private var savingMark: Color { StyleStore.shared.palette.savingMark }
-
     /// Rises and settles over one turn.
     private var swell: Double { sin(turn * .pi) }
 
-    /// A four-pointed spark with curved-in sides.
-    private func spark(_ x: Double, _ y: Double, _ radius: Double) -> Path {
-        Path { path in
-            let waist = radius * 0.16
-            path.move(to: CGPoint(x: x, y: y - radius))
-            path.addQuadCurve(to: CGPoint(x: x + radius, y: y), control: CGPoint(x: x + waist, y: y - waist))
-            path.addQuadCurve(to: CGPoint(x: x, y: y + radius), control: CGPoint(x: x + waist, y: y + waist))
-            path.addQuadCurve(to: CGPoint(x: x - radius, y: y), control: CGPoint(x: x - waist, y: y + waist))
-            path.addQuadCurve(to: CGPoint(x: x, y: y - radius), control: CGPoint(x: x - waist, y: y - waist))
+    /// A speech bubble.
+    private func drawAsk(_ context: GraphicsContext) {
+        var context = context
+        context.translateBy(x: 12, y: 12)
+        context.scaleBy(x: 1 + swell * 0.08, y: 1 + swell * 0.08)
+        context.translateBy(x: -12, y: -12)
+        let bubble = Path { path in
+            path.addRoundedRect(in: CGRect(x: 1.5, y: 2.5, width: 21, height: 16), cornerSize: CGSize(width: 7, height: 7), style: .continuous)
+        }
+        let tail = Path { path in
+            path.move(to: CGPoint(x: 5.5, y: 15))
+            path.addLine(to: CGPoint(x: 5.5, y: 22.5))
+            path.addLine(to: CGPoint(x: 13, y: 17.5))
             path.closeSubpath()
         }
+        context.fill(bubble.union(tail), with: .color(.ink))
     }
 
-    /// A speech bubble with a spark cut out of it, and a second color tucked behind.
-    private func drawAsk(_ context: GraphicsContext) {
-        func bubble(_ rect: CGRect, tail: Double) -> Path {
-            Path { path in
-                path.addRoundedRect(in: rect, cornerSize: CGSize(width: 6.4, height: 6.4), style: .continuous)
-                path.move(to: CGPoint(x: tail, y: rect.maxY - 3))
-                path.addQuadCurve(to: CGPoint(x: tail - 1.2, y: rect.maxY + 3.4), control: CGPoint(x: tail + 0.4, y: rect.maxY + 1.2))
-                path.addQuadCurve(to: CGPoint(x: tail + 6.4, y: rect.maxY - 0.6), control: CGPoint(x: tail + 3.6, y: rect.maxY + 2.8))
-                path.closeSubpath()
-            }
-        }
-        let front = bubble(CGRect(x: 1.5, y: 5.2, width: 17.6, height: 13.4), tail: 5)
-        var back = context
-        back.clip(to: front.strokedPath(StrokeStyle(lineWidth: 2.6)).union(front), options: .inverse)
-        back.fill(Path(roundedRect: CGRect(x: 9 + swell, y: 1.6 - swell, width: 13.6, height: 12), cornerRadius: 5.6, style: .continuous), with: .color(savingMark))
-        var cut = context
-        cut.clip(to: spark(10.3, 11.9, 4.9 - swell * 1.6), options: .inverse)
-        cut.fill(front, with: .color(.control))
-    }
-
-    /// Three streams with their gates, each set to a different height.
+    /// Two sliders, set apart.
     private func drawSettings(_ context: GraphicsContext) {
-        for (x, level, color) in [(4.6, 15.4, billsMark), (12, 7.8, .control), (19.4, 13.2, savingMark)] {
-            let y = level + (x == 12 ? 1 : -1) * swell * 5
+        for (y, place, way) in [(7.0, 14.8, -1.0), (17, 9.2, 1)] {
+            let x = place + way * swell * 5
             var line = context
-            line.clip(to: Path(ellipseIn: CGRect(x: x - 5, y: y - 5, width: 10, height: 10)), options: .inverse)
-            line.opacity = 0.45
-            line.fill(Path(roundedRect: CGRect(x: x - 1.5, y: 2, width: 3, height: 20), cornerRadius: 1.5), with: .color(color))
-            context.fill(Path(ellipseIn: CGRect(x: x - 3.4, y: y - 3.4, width: 6.8, height: 6.8)), with: .color(color))
+            line.clip(to: Path(ellipseIn: CGRect(x: x - 5.6, y: y - 5.6, width: 11.2, height: 11.2)), options: .inverse)
+            line.fill(Path(roundedRect: CGRect(x: 1.5, y: y - 1.35, width: 21, height: 2.7), cornerRadius: 1.35), with: .color(.ink))
+            context.fill(Path(ellipseIn: CGRect(x: x - 3.9, y: y - 3.9, width: 7.8, height: 7.8)), with: .color(.ink))
         }
     }
 
@@ -101,15 +84,30 @@ struct BarIcon: View, Animatable {
             path.addArc(center: CGPoint(x: 14.2, y: 13.6), radius: 5.6, startAngle: .degrees(-90), endAngle: .degrees(90), clockwise: false)
             path.addLine(to: CGPoint(x: 9, y: 19.2))
         }
-        context.stroke(bend, with: .color(billsMark), style: StrokeStyle(lineWidth: 3.4, lineCap: .round))
+        context.stroke(bend, with: .color(.ink), style: StrokeStyle(lineWidth: 3.4, lineCap: .round))
         let head = Path { path in
             path.move(to: CGPoint(x: 2.2, y: 8))
             path.addLine(to: CGPoint(x: 8.4, y: 3.2))
             path.addLine(to: CGPoint(x: 8.4, y: 12.8))
             path.closeSubpath()
         }
-        context.fill(head, with: .color(billsMark))
-        context.stroke(head, with: .color(billsMark), style: StrokeStyle(lineWidth: 1.6, lineJoin: .round))
+        context.fill(head, with: .color(.ink))
+        context.stroke(head, with: .color(.ink), style: StrokeStyle(lineWidth: 1.6, lineJoin: .round))
+    }
+
+    /// Three rows.
+    private func drawPick(_ context: GraphicsContext) {
+        for y in [5.0, 12, 19] {
+            context.fill(Path(ellipseIn: CGRect(x: 1.5, y: y - 2.6, width: 5.2, height: 5.2)), with: .color(.ink))
+            context.fill(Path(roundedRect: CGRect(x: 9, y: y - 2, width: 13.5, height: 4), cornerRadius: 2), with: .color(.ink))
+        }
+    }
+
+    /// A card with another tucked behind it.
+    private func drawCards(_ context: GraphicsContext) {
+        let front = Path(roundedRect: CGRect(x: 2, y: 8, width: 20, height: 14), cornerRadius: 4, style: .continuous)
+        context.fill(front, with: .color(.ink))
+        context.fill(Path(roundedRect: CGRect(x: 4.5, y: 2.4, width: 15, height: 3.6), cornerRadius: 1.8), with: .color(.ink))
     }
 }
 

@@ -38,8 +38,18 @@ enum SettingsKeys {
     static let notificationsEnabled = "notificationsEnabled"
     static let hasSeededSampleData = "hasSeededSampleData"
     static let lastSync = "lastPlaidSync"
-    static let usePrivateCloudCompute = "usePrivateCloudCompute"
     static let demoBankEnabled = "demoBankEnabled"
     static let appearance = "appearance"
-    static let themeColor = "themeColor"
+    /// Whether Today and Budget show groups in two columns.
+    static let groupColumns = "groupColumns"
+    static let theme = "colorTheme"
+    static let liquidGlass = "liquidGlass"
+    static let rothLimit = "rothAnnualLimit"
+    static let onboarded = "hasCompletedOnboarding"
+    /// The last card payment whose note was closed on Today.
+    static let cardPaidSeen = "cardPaidSeen"
+    /// Alerts about charges and paychecks that were waved off on Today, separated by commas.
+    static let alertsSeen = "alertsSeen"
+    /// Setup was skipped before choosing what to keep, so a paycheck found later starts at nothing.
+    static let skippedSavings = "skippedSavings"
 }

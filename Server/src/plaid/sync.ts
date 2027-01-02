@@ -7,6 +7,7 @@ import {
   itemErrorMessage,
   plaid,
   type PlaidAccount,
+  type PlaidCreditCard,
   type PlaidTransaction,
   type TransactionsSyncResponse,
 } from "./client";
@@ -24,12 +25,16 @@ export interface SyncableItem {
   is_investments: number;
   status: string;
   institution_name: string;
+  card_details: string;
+  card_details_at: number | null;
 }
 
-export const ITEM_COLUMNS = "user_id, id, access_token, cursor, page_cursor, is_investments, status, institution_name";
+export const ITEM_COLUMNS = "user_id, id, access_token, cursor, page_cursor, is_investments, status, institution_name, card_details, card_details_at";
 
 const PAGE_SIZE = 250;
 const STALE_AFTER_MS = 6 * 60 * 60 * 1000;
+/** Plaid refreshes card dates about once a day. */
+const CARD_DETAILS_AFTER_MS = 20 * 60 * 60 * 1000;
 /** Statuses where calling Plaid is pointless until the user acts. */
 const PAUSED_STATUSES = "('login_required', 'revoked')";
 
@@ -147,6 +152,46 @@ function addTransactionWrites(batch: Batch, page: TransactionsSyncResponse, now:
   for (const removed of page.removed) batch.add(REMOVE_TRANSACTION, removed.transaction_id, now);
 }
 
+const UPDATE_CARD = `
+UPDATE accounts SET
+  statement_closing_day = COALESCE(?3, statement_closing_day),
+  payment_due_day = COALESCE(?4, payment_due_day),
+  statement_balance = COALESCE(?5, statement_balance),
+  version = {version}
+WHERE user_id = ?1 AND plaid_account_id = ?2
+  AND (statement_closing_day <> COALESCE(?3, statement_closing_day) OR payment_due_day <> COALESCE(?4, payment_due_day)
+       OR statement_balance <> COALESCE(?5, statement_balance))`;
+
+/** The day of the month in a YYYY-MM-DD date. */
+const dayOf = (date: string | null) => (date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? Number(date.slice(8)) : null);
+
+/**
+ * Statement and due dates for the item's credit cards, at most once a day. Asking is what Plaid bills
+ * for, so it only happens where it's switched on and there's a card. A problem here never stops a sync.
+ */
+async function addCardDetails(env: Env, batch: Batch, item: SyncableItem, accounts: PlaidAccount[], accessToken: string, now: number) {
+  if (env.CARD_DETAILS !== "on" || !accounts.some((account) => accountKind(account.type, account.subtype) === "creditCard")) return;
+  const mark = (status: string, at: number | null) =>
+    batch.add("UPDATE plaid_items SET card_details = ?3, card_details_at = ?4, version = {version} WHERE user_id = ?1 AND id = ?2", item.id, status, at);
+  if (item.card_details === "") return mark("available", null);
+  if (item.card_details !== "on" || (item.card_details_at ?? 0) > now - CARD_DETAILS_AFTER_MS) return;
+  try {
+    const { liabilities } = await plaid<{ liabilities: { credit: PlaidCreditCard[] | null } }>(env, "/liabilities/get", { access_token: accessToken });
+    for (const card of liabilities.credit ?? []) {
+      if (!card.account_id) continue;
+      const balance = card.last_statement_balance;
+      batch.add(UPDATE_CARD, card.account_id, dayOf(card.last_statement_issue_date), dayOf(card.next_payment_due_date), balance === null ? null : Math.max(balance, 0));
+    }
+    mark("on", now);
+  } catch (error) {
+    if (!(error instanceof PlaidError)) throw error;
+    console.warn(JSON.stringify({ event: "card_details_error", code: error.code }));
+    if (error.code === "ADDITIONAL_CONSENT_REQUIRED") mark("available", null);
+    else if (["PRODUCTS_NOT_SUPPORTED", "NO_LIABILITY_ACCOUNTS"].includes(error.code)) mark("unsupported", now);
+    // Anything else (not ready yet, bank down) is tried again on a later sync.
+  }
+}
+
 async function recordItemError(env: Env, item: SyncableItem, error: PlaidError) {
   const status = error.code === "ITEM_LOGIN_REQUIRED" ? "login_required" : null;
   const batch = versionedBatch(env.DB, item.user_id);
@@ -179,6 +224,7 @@ export async function syncItem(env: Env, item: SyncableItem, { maxPages = 2 } = 
     const { accounts } = await plaid<{ accounts: PlaidAccount[] }>(env, "/accounts/get", { access_token: accessToken });
     let batch = versionedBatch(env.DB, item.user_id);
     addAccountWrites(batch, item, accounts, localDate(zone), now);
+    await addCardDetails(env, batch, item, accounts, accessToken, now);
 
     if (item.is_investments) {
       batch.add(markDone, item.id, null, now);

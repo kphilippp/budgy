@@ -22,6 +22,9 @@ binding = "CF_VERSION_METADATA"
 [vars]
 ENVIRONMENT = "production"
 PLAID_ENV = "production"
+# Card statement and due dates (Plaid Liabilities). Plaid bills this monthly for every bank it's used
+# on, and only disconnecting the bank stops it, so it stays off until the price is approved.
+CARD_DETAILS = "off"
 # The server's base URL, in one place (Plaid webhooks point here). Change it if a custom domain is added.
 PUBLIC_URL = "https://budgy.thebudgyapp.workers.dev"
 APPLE_BUNDLE_ID = "com.kevinphilip.budgy"
@@ -45,6 +48,7 @@ name = "budgy-dev"
 [env.dev.vars]
 ENVIRONMENT = "dev"
 PLAID_ENV = "sandbox"
+CARD_DETAILS = "on"
 PUBLIC_URL = "https://budgy-dev.thebudgyapp.workers.dev"
 APPLE_BUNDLE_ID = "com.kevinphilip.budgy"
 APPLE_TEAM_ID = "ZY527898U9"

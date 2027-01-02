@@ -113,10 +113,46 @@ nonisolated struct Pebble: Shape {
 
 // MARK: - Typography
 
+/// Figtree, Budgy's one typeface. These replace SwiftUI's built-in text styles by name, so
+/// `.font(.headline)` anywhere in the app is Figtree, and still follows the person's text size.
 extension Font {
-    /// A crisp system face for titles and figures. One family keeps the hierarchy calm and coherent.
-    static func display(_ style: Font.TextStyle = .title, weight: Font.Weight = .medium) -> Font {
-        .system(style, design: .rounded, weight: weight)
+    static let largeTitle = figtree(34, .largeTitle)
+    static let title = figtree(28, .title)
+    static let title2 = figtree(22, .title2)
+    static let title3 = figtree(20, .title3)
+    static let headline = figtree(17, .headline).weight(.semibold)
+    static let body = figtree(17, .body)
+    static let callout = figtree(16, .callout)
+    static let subheadline = figtree(15, .subheadline)
+    static let footnote = figtree(13, .footnote)
+    static let caption = figtree(12, .caption)
+    static let caption2 = figtree(11, .caption2)
+
+    private static func figtree(_ size: CGFloat, _ style: Font.TextStyle) -> Font {
+        .custom("Figtree", size: size, relativeTo: style)
+    }
+
+    /// Figtree at a size that doesn't scale: for words drawn inside a stream, whose space is fixed.
+    static func fixedFigtree(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
+        .custom("Figtree", fixedSize: size).weight(weight)
+    }
+
+    /// Titles and figures that lead a screen or section.
+    static func display(_ style: Font.TextStyle = .title, weight: Font.Weight = .bold) -> Font {
+        let base: Font = switch style {
+        case .largeTitle: .largeTitle
+        case .title: .title
+        case .title2: .title2
+        case .title3: .title3
+        case .headline: .headline
+        case .subheadline: .subheadline
+        case .callout: .callout
+        case .footnote: .footnote
+        case .caption: .caption
+        case .caption2: .caption2
+        default: .body
+        }
+        return base.weight(weight)
     }
 }
 
@@ -124,16 +160,14 @@ extension Font {
 private struct ScaledFont: ViewModifier {
     @ScaledMetric private var size: CGFloat
     var weight: Font.Weight
-    var design: Font.Design
 
-    init(size: CGFloat, weight: Font.Weight, design: Font.Design, relativeTo textStyle: Font.TextStyle) {
+    init(size: CGFloat, weight: Font.Weight, relativeTo textStyle: Font.TextStyle) {
         _size = ScaledMetric(wrappedValue: size, relativeTo: textStyle)
         self.weight = weight
-        self.design = design
     }
 
     func body(content: Content) -> some View {
-        content.font(.system(size: size, weight: weight, design: design))
+        content.font(.fixedFigtree(size, weight: weight))
     }
 }
 
@@ -143,15 +177,14 @@ extension View {
     func scaledFont(
         size: CGFloat,
         weight: Font.Weight = .regular,
-        design: Font.Design = .default,
         relativeTo textStyle: Font.TextStyle = .largeTitle
     ) -> some View {
-        modifier(ScaledFont(size: size, weight: weight, design: design, relativeTo: textStyle))
+        modifier(ScaledFont(size: size, weight: weight, relativeTo: textStyle))
     }
 
-    /// A large figure that isn't money: rounded, tabular, and never wraps.
+    /// A large figure that isn't money: bold, tabular, and never wraps.
     func heroNumber(size: CGFloat = 44) -> some View {
-        scaledFont(size: size, weight: .semibold, design: .rounded)
+        scaledFont(size: size, weight: .bold)
             .monospacedDigit()
             .lineLimit(1)
             .minimumScaleFactor(0.5)
@@ -165,7 +198,7 @@ struct MoneyText: View {
     var weight: Font.Weight
     @ScaledMetric private var size: CGFloat
 
-    init(_ amount: Double, size: CGFloat = 52, showsCents: Bool = false, weight: Font.Weight = .regular) {
+    init(_ amount: Double, size: CGFloat = 52, showsCents: Bool = false, weight: Font.Weight = .bold) {
         self.amount = amount
         self.showsCents = showsCents
         self.weight = weight
@@ -206,14 +239,14 @@ struct MoneyText: View {
 
     var body: some View {
         let parts = parts
-        let small = Font.system(size: size * 0.46, weight: weight, design: .rounded)
-        let raise = size * 0.38
+        let small = Font.fixedFigtree(size * 0.5, weight: weight)
+        let raise = size * 0.32
         let symbol = Text(parts.symbol).font(small).foregroundStyle(.inkSecondary).baselineOffset(raise)
         let fraction = Text(parts.fraction).font(small).foregroundStyle(.inkSecondary).baselineOffset(raise)
         let none = Text(verbatim: "")
 
         Text("\(Text(verbatim: parts.sign))\(parts.symbolLeads ? symbol : none)\(Text(verbatim: parts.whole))\(fraction)\(parts.symbolLeads ? none : symbol)")
-            .font(.system(size: size, weight: weight, design: .rounded))
+            .font(.fixedFigtree(size, weight: weight))
             .monospacedDigit()
             .lineLimit(1)
             .minimumScaleFactor(0.5)
@@ -224,34 +257,10 @@ struct MoneyText: View {
 
 // MARK: - Surfaces
 
-/// The canvas, with a very restrained multi-hue atmospheric wash at the top edge.
+/// The page: plain white, or deep green-black in dark mode. The streams are the only decoration.
 struct BudgyBackground: View {
-    @Environment(\.colorScheme) private var colorScheme
-    var mist = true
-
     var body: some View {
-        Color.canvas
-            .overlay(alignment: .top) {
-                if mist {
-                    let strong = colorScheme == .dark ? 0.12 : 0.08
-                    let soft = colorScheme == .dark ? 0.08 : 0.055
-                    let clear = Color.canvas.opacity(0)
-                    MeshGradient(
-                        width: 3, height: 3,
-                        points: [
-                            [0, 0], [0.55, 0], [1, 0],
-                            [0, 0.45], [0.62, 0.52], [1, 0.34],
-                            [0, 1], [0.5, 1], [1, 1]
-                        ],
-                        colors: [
-                            Color.glacier.opacity(strong), Color.heather.opacity(soft), clear,
-                            Color.sage.opacity(soft), clear, Color.rosehip.opacity(soft * 0.55),
-                            clear, clear, clear
-                        ]
-                    )
-                    .frame(height: 480)
-                }
-            }
+        Group { if Color.isGlass { GlassWash() } else { Color.canvas } }
             .ignoresSafeArea()
             .allowsHitTesting(false)
             .accessibilityHidden(true)
@@ -259,21 +268,22 @@ struct BudgyBackground: View {
 }
 
 extension View {
-    /// Puts a scrolling screen on the canvas. `mist` for primary screens; plain canvas for detail screens.
+    /// Puts a scrolling screen on the canvas.
     func budgyCanvas(mist: Bool = true) -> some View {
-        background { BudgyBackground(mist: mist) }
+        modifier(TabBarRoom()).background { BudgyBackground() }
     }
 
     /// Restyles a `List` or `Form` onto the canvas. Wrap its sections in a `Group` with
     /// `.budgyRows()` so rows sit on panels instead of system gray.
     func budgyList(mist: Bool = false) -> some View {
         scrollContentBackground(.hidden)
-            .background { BudgyBackground(mist: mist) }
+            .modifier(TabBarRoom())
+            .background { BudgyBackground() }
     }
 
     /// Row styling for `List`/`Form` content: panel-colored rows with hairline separators.
     func budgyRows() -> some View {
-        listRowBackground(Color.surface)
+        listRowBackground(Color.surface.opacity(Color.isGlass ? 0.55 : 1))
             .listRowSeparatorTint(Color.hairline)
     }
 

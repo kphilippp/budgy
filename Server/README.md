@@ -71,9 +71,36 @@ All bodies are JSON. Errors look like `{"error": {"code": "…", "message": "…
 
 ## Restoring the database
 
-D1 Time Travel keeps 7 days of history on the free plan:
+D1 Time Travel keeps 7 days of history on the free plan. A restore replaces the whole database for
+everyone, and anything saved after the restore point is lost, so use it only for real data damage.
+From `Server/`:
 
-```sh
-npx wrangler d1 time-travel info budgy-prod
-npx wrangler d1 time-travel restore budgy-prod --timestamp=<unix seconds>
-```
+1. Note the current bookmark, so the restore itself can be undone:
+   ```sh
+   npx wrangler d1 time-travel info budgy-prod
+   ```
+2. Restore to a moment before the damage:
+   ```sh
+   npx wrangler d1 time-travel restore budgy-prod --timestamp=<unix seconds>
+   ```
+3. Move every account's change counter past anything a phone has already seen. **Don't skip this:**
+   phones ask for "changes since version N", and after a restore the server is behind N, so new
+   changes would be silently missed.
+   ```sh
+   npx wrangler d1 execute budgy-prod --remote --command "UPDATE users SET version = version + 1000000"
+   ```
+4. On each phone, sign out of Budgy and back in. That reloads everything from the account, so the
+   phone matches the restored data.
+
+Banks linked after the restore point are missing from the restored database but still active at
+Plaid. Look them up in the Plaid dashboard before linking them again.
+
+For a copy that lasts longer than 7 days, `npx wrangler d1 export budgy-prod --remote --output <file>`
+writes everything to a `.sql` file. It contains real financial data: keep it out of this repository.
+
+## Card dates (Plaid Liabilities)
+
+Statement and due dates come from `/liabilities/get`, at most once every 20 hours per bank with a credit card.
+Plaid bills this **monthly per bank from the first call**, until the bank is removed, so it's behind the
+`CARD_DETAILS` setting in `wrangler.toml`: `on` for dev, `off` for production. Check the price in the Plaid
+dashboard before turning it on. Banks connected earlier need one more sign-in (Credit page, "Get dates").

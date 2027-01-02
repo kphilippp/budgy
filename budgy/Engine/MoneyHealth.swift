@@ -45,18 +45,8 @@ struct CreditSnapshot {
     var lateFees12Months: Double
 
     var overallUtilization: Double? { totalLimit > 0 ? totalBalance / totalLimit : nil }
-    var overallBand: UtilizationBand? { overallUtilization.map(UtilizationBand.init) }
+    var overallBand: UtilizationBand? { overallUtilization.map { UtilizationBand($0) } }
 
-    /// Cards over 30%, worst first — pay these down first because per-card utilization counts on its own.
-    var cardsOverTarget: [Account] {
-        cards.filter { $0.utilizationPaymentNeeded > 0 }.sorted { $0.utilization > $1.utilization }
-    }
-
-    /// Total to pay before statements close so every card reports under 30%.
-    var paydownToThirtyPercent: Double { cards.reduce(0) { $0 + $1.utilizationPaymentNeeded } }
-
-    /// Total to pay so overall utilization reports under 10% (the stretch target).
-    var paydownToTenPercent: Double { max(totalBalance - totalLimit * 0.09, 0) }
 }
 
 // MARK: - Emergency fund
@@ -79,26 +69,6 @@ struct EmergencyFundStatus {
 
     var hasStarterCushion: Bool { amount >= starterTarget }
     var isSolid: Bool { monthlySpending > 0 && monthsCovered >= Self.solidMonths }
-}
-
-// MARK: - Next-dollar ladder
-
-/// The single most useful thing to do with spare money right now.
-struct MoneyStep: Identifiable {
-    enum Kind: Int, CaseIterable {
-        case starterCushion = 1, stopCardInterest, emergencyFund, rothIRA, investMore
-    }
-
-    var kind: Kind
-    var title: String
-    var detail: String
-    /// Progress toward this step's target, 0...1, when it has one.
-    var progress: Double?
-    var systemImage: String
-
-    var id: Int { kind.rawValue }
-    var number: Int { kind.rawValue }
-    static var stepCount: Int { Kind.allCases.count }
 }
 
 // MARK: - Subscription insights
@@ -183,61 +153,6 @@ extension FinanceEngine {
             amount: emergencyGoals.isEmpty ? unearmarked : min(fromGoals, unearmarked),
             monthlySpending: estimate.amount,
             spendingIsEstimated: estimate.isEstimated
-        )
-    }
-
-    // MARK: Next-dollar ladder
-
-    func nextMoneyStep(rothLimit: Double) -> MoneyStep {
-        let fund = emergencyFund
-        let credit = self.credit
-
-        if !fund.hasStarterCushion {
-            return MoneyStep(
-                kind: .starterCushion,
-                title: "Build a \(fund.starterTarget.currencyWhole) starter cushion",
-                detail: "\((fund.starterTarget - fund.amount).currencyWhole) to go. A small cushion keeps a surprise bill off your credit card.",
-                progress: fund.starterTarget > 0 ? min(fund.amount / fund.starterTarget, 1) : nil,
-                systemImage: "lifepreserver.fill"
-            )
-        }
-
-        if credit.interestPaid90Days > 0.5 || creditCardOwed > spendableCash + 1 {
-            let detail = credit.interestPaid90Days > 0.5
-                ? "You paid \(credit.interestPaid90Days.currency) in card interest over the last 90 days. Paying the full statement balance each month stops it, and that beats any investment return."
-                : "Card balances are higher than your checking cash. Pay cards in full each month before investing, because card interest costs more than investments earn."
-            return MoneyStep(kind: .stopCardInterest, title: "Stop paying card interest", detail: detail, progress: nil, systemImage: "creditcard.fill")
-        }
-
-        if !fund.isSolid {
-            return MoneyStep(
-                kind: .emergencyFund,
-                title: "Grow your emergency fund to 3 months",
-                detail: "\(fund.monthsCovered.formatted(.number.precision(.fractionLength(1)))) of 3 months covered. \((fund.solidTarget - fund.amount).currencyWhole) to go.",
-                progress: min(fund.monthsCovered / EmergencyFundStatus.solidMonths, 1),
-                systemImage: "shield.lefthalf.filled"
-            )
-        }
-
-        let rothRemaining = max(rothLimit - rothProjectedThisYear, 0)
-        if rothLimit > 0, rothRemaining > 1 {
-            let endOfYear = calendar.dateInterval(of: .year, for: now)?.end ?? now
-            let paydaysLeft = max(payCycle.paydays(from: now, to: endOfYear).count, 1)
-            return MoneyStep(
-                kind: .rothIRA,
-                title: "Max out your Roth IRA",
-                detail: "\(rothRemaining.currencyWhole) of room left this year, about \((rothRemaining / Double(paydaysLeft)).currencyWhole) per paycheck. If your employer matches 401(k) contributions, make sure you're getting the full match first.",
-                progress: min(rothProjectedThisYear / rothLimit, 1),
-                systemImage: "leaf.fill"
-            )
-        }
-
-        return MoneyStep(
-            kind: .investMore,
-            title: "Invest more",
-            detail: "Emergency fund and Roth are on track. Consider raising your savings rate or 401(k) contribution, or investing in low-cost index funds.",
-            progress: nil,
-            systemImage: "chart.line.uptrend.xyaxis"
         )
     }
 

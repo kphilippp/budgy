@@ -1,325 +1,327 @@
 import SwiftUI
 import SwiftData
-import FoundationModels
-import Observation
 
-struct ChatMessage: Identifiable, Equatable {
-    enum Role { case user, assistant, error }
-    let id = UUID()
-    var role: Role
-    var text: String
-}
-
-/// Runs the conversation with Apple's foundation model, giving it tools over your data.
-@Observable
-final class AdvisorService {
-    var messages: [ChatMessage] = []
-    var isResponding = false
-    var plan: PaycheckPlan?
-
-    private var session: LanguageModelSession?
-    private var finance: FinanceContext?
-
-    static var prefersPrivateCloudCompute: Bool { UserDefaults.standard.bool(forKey: SettingsKeys.usePrivateCloudCompute) }
-
-    enum Availability: Equatable {
-        case available(usingPCC: Bool)
-        case unavailable(String)
-    }
-
-    var availability: Availability {
-        if Self.prefersPrivateCloudCompute, PrivateCloudComputeLanguageModel().isAvailable {
-            return .available(usingPCC: true)
-        }
-        switch SystemLanguageModel.default.availability {
-        case .available:
-            return .available(usingPCC: false)
-        case .unavailable(.deviceNotEligible):
-            return .unavailable("This iPhone doesn't support Apple Intelligence, which the Advisor needs.")
-        case .unavailable(.appleIntelligenceNotEnabled):
-            return .unavailable("Turn on Apple Intelligence in Settings to use the Advisor.")
-        case .unavailable(.modelNotReady):
-            return .unavailable("Apple Intelligence is still downloading. Try again in a little while.")
-        case .unavailable:
-            return .unavailable("The Advisor isn't available right now.")
-        }
-    }
-
-    func prepare(with finance: FinanceContext) {
-        self.finance = finance
-        session = makeSession(finance)
-    }
-
-    private func makeSession(_ finance: FinanceContext) -> LanguageModelSession {
-        let tools: [any Tool] = [
-            OverviewTool(finance: finance), SpendingTool(finance: finance), GoalsTool(finance: finance),
-            RecurringTool(finance: finance), AffordabilityTool(finance: finance), RetirementTool(finance: finance),
-            CreditTool(finance: finance), SavingsPlanTool(finance: finance)
-        ]
-        let instructions = """
-        You are Budgy, a friendly, encouraging personal finance advisor inside the user's budgeting app. \
-        Use the tools to look up real numbers before answering; never invent figures. \
-        Keep answers short (2–5 sentences or a brief list), specific, and in dollars. \
-        Budgy budgets on a conservative base paycheck; overtime is extra. Safe to Spend already sets aside bills, \
-        subscriptions, Roth IRA deposits, credit card balances, and goal contributions. \
-        Money moves are suggestions only; the app never moves money. You are not a licensed financial advisor, \
-        so for taxes or investments suggest checking with a professional when it matters. \
-        Credit: utilization is reported when the statement closes, not on the due date; each card counts on its own and overall. \
-        Never promise a specific score change, never suggest closing old cards or opening new credit to build credit mix. \
-        For "where should my money go", follow getSavingsPlan's order. Suggest low-cost index funds as a category, never specific stocks or funds.
-        \(finance.briefing)
-        """
-        if Self.prefersPrivateCloudCompute, PrivateCloudComputeLanguageModel().isAvailable {
-            return LanguageModelSession(model: PrivateCloudComputeLanguageModel(), tools: tools, instructions: instructions)
-        }
-        return LanguageModelSession(model: SystemLanguageModel.default, tools: tools, instructions: instructions)
-    }
-
-    func send(_ text: String) async {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, let session else { return }
-        messages.append(ChatMessage(role: .user, text: trimmed))
-        isResponding = true
-        defer { isResponding = false }
-        do {
-            let response = try await session.respond(to: trimmed)
-            messages.append(ChatMessage(role: .assistant, text: response.content))
-        } catch LanguageModelError.contextSizeExceeded {
-            // The on-device model has a small context window; start fresh and retry once.
-            if let finance { self.session = makeSession(finance) }
-            if let fresh = self.session, let retry = try? await fresh.respond(to: trimmed) {
-                messages.append(ChatMessage(role: .assistant, text: retry.content))
-            } else {
-                messages.append(ChatMessage(role: .error, text: "That conversation got too long. I started a new one. Try asking again."))
-            }
-        } catch {
-            messages.append(ChatMessage(role: .error, text: "Sorry, I couldn't answer that. \(error.localizedDescription)"))
-        }
-    }
-
-    /// Asks the model for a structured per-paycheck plan across your goals.
-    func planPaycheck() async {
-        guard let finance, !finance.goals.isEmpty else {
-            messages.append(ChatMessage(role: .error, text: "Create a goal first, then I can plan your paycheck around it."))
-            return
-        }
-        isResponding = true
-        defer { isResponding = false }
-        messages.append(ChatMessage(role: .user, text: "Plan how to split my next paycheck across my goals."))
-        let goalList = finance.goals.map { goal in
-            "\(goal.name): \(finance.money(goal.target - goal.saved)) remaining, currently \(finance.money(goal.perPaycheck)) per paycheck" +
-                (goal.neededPerPaycheck.map { ", needs \(finance.money($0)) per paycheck for its deadline" } ?? "")
-        }.joined(separator: "\n")
-        let leftover = finance.safeToSpendUntilPayday
-        let prompt = """
-        Create a per-paycheck savings plan for these goals:
-        \(goalList)
-        Base paycheck: \(finance.money(finance.basePaycheck)). Current Safe to Spend (after existing goal contributions): \(finance.money(leftover)).
-        Prioritize goals with deadlines, keep an emergency fund growing, and keep total goal contributions realistic so Safe to Spend stays positive.
-        """
-        do {
-            let planSession = LanguageModelSession(model: SystemLanguageModel.default, instructions: "You are a careful budgeting assistant. Only use the goal names given.")
-            let response = try await planSession.respond(to: prompt, generating: PaycheckPlan.self)
-            plan = response.content
-            messages.append(ChatMessage(role: .assistant, text: response.content.summary))
-        } catch {
-            messages.append(ChatMessage(role: .error, text: "I couldn't build a plan right now. \(error.localizedDescription)"))
-        }
-    }
-}
-
-// MARK: - View
-
+/// Ask Budgy: a question, a short answer, and a picture of the same numbers.
 struct AdvisorView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var context
-    @AppStorage("rothAnnualLimit") private var rothLimit: Double = 7_500
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage(SettingsKeys.rothLimit) private var rothLimit: Double = 7_500
     @State private var advisor = AdvisorService()
     @State private var draft = ""
-    @FocusState private var isInputFocused: Bool
-
-    private let suggestions = [
-        "Can I afford a $400 concert next month?",
-        "Where did I overspend this month?",
-        "Am I on track to max my Roth IRA?",
-        "Which subscriptions should I cut?"
-    ]
+    @FocusState private var isTyping: Bool
 
     var body: some View {
         NavigationStack {
-            Group {
-                switch advisor.availability {
-                case .available(let usingPCC):
-                    chat(usingPCC: usingPCC)
-                case .unavailable(let message):
-                    ContentUnavailableView("Advisor Unavailable", systemImage: "sparkles", description: Text(message))
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 28) {
+                        if advisor.exchanges.isEmpty { welcome }
+                        ForEach(advisor.exchanges) { exchange in
+                            ExchangeView(exchange: exchange, finance: advisor.finance, isLast: exchange.id == advisor.exchanges.last?.id, suggestions: advisor.finance.map(suggestions) ?? []) { ask($0) }
+                                .id(exchange.id)
+                        }
+                    }
+                    .padding(.top, 8)
+                    .padding(.bottom, 24)
+                }
+                .scrollDismissesKeyboard(.interactively)
+                .onChange(of: advisor.exchanges.last?.id) { _, id in
+                    withAnimation(Motion.animation(Motion.gentle, reduceMotion: reduceMotion)) { proxy.scrollTo(id, anchor: .top) }
                 }
             }
-            .navigationTitle("Ask Budgy")
+            .safeAreaInset(edge: .bottom) { composer }
+            .budgyCanvas()
+            .navigationTitle(advisor.exchanges.isEmpty ? "" : "Ask Budgy")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("Done", systemImage: "checkmark") { dismiss() } }
-            }
+            .toolbarBackground(Color.canvas, for: .navigationBar)
+            .toolbarBackground(advisor.exchanges.isEmpty || Color.isGlass ? .hidden : .visible, for: .navigationBar)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done", systemImage: "checkmark") { dismiss() } } }
         }
         .task {
-            let engine = FinanceEngine.fetch(from: context)
-            advisor.prepare(with: engine.advisorContext(rothLimit: rothLimit))
+            guard advisor.finance == nil else { return }
+            advisor.prepare(with: FinanceEngine.fetch(from: context).advisorContext(rothLimit: rothLimit))
+            #if DEBUG
+            // `-BudgyAsk "Can I spend $400?|What bills are due?"` asks each one, for design review.
+            for question in UserDefaults.standard.string(forKey: "BudgyAsk")?.split(separator: "|") ?? [] { await advisor.send(String(question)) }
+            #endif
         }
     }
 
-    private func chat(usingPCC: Bool) -> some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    if advisor.messages.isEmpty {
-                        welcome(usingPCC: usingPCC)
-                    }
-                    ForEach(advisor.messages) { message in
-                        MessageBubble(message: message).id(message.id)
-                    }
-                    if let plan = advisor.plan {
-                        PlanCard(plan: plan) { advisor.plan = nil }
-                    }
-                    if advisor.isResponding {
-                        HStack(spacing: 8) {
-                            ProgressView()
-                            Text("Thinking…").font(.subheadline).foregroundStyle(.secondary)
-                        }
-                        .id("typing")
+    // MARK: Before the first question
+
+    private var welcome: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            StageTitle("What do you want to figure out?", detail: "Worked out on your iPhone, from your own numbers.").padding(.horizontal, 24)
+            if let finance = advisor.finance {
+                StreamField(height: 190) { AnswerPicture.opening(finance).scene(width: $0, y: 0, runsOff: true) } onTap: { _ in }
+                    .padding(.top, 20)
+                    .accessibilityHidden(true)
+                VStack(spacing: 0) {
+                    ForEach(suggestions(finance), id: \.self) { question in
+                        Button { ask(question) } label: { LedgerRow(name: question, showsChevron: true) }.buttonStyle(.pressable)
                     }
                 }
-                .padding()
+                .padding(.horizontal, 24)
+                .padding(.top, 12)
             }
-            .scrollDismissesKeyboard(.interactively)
-            .onChange(of: advisor.messages) {
-                withAnimation { proxy.scrollTo(advisor.messages.last?.id, anchor: .bottom) }
-            }
-            .safeAreaInset(edge: .bottom) { inputBar }
         }
     }
 
-    private func welcome(usingPCC: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Image(systemName: "sparkles")
-                .scaledFont(size: 36, weight: .semibold)
-                .foregroundStyle(.tint)
-            Text("Hi! I know your accounts, budget, goals, and subscriptions. What would you like to figure out?")
-                .font(.title3.weight(.medium))
-            Text(usingPCC ? "Running on Apple Private Cloud Compute." : "Running privately on your iPhone.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-
-            Button {
-                Task { await advisor.planPaycheck() }
-            } label: {
-                Label("Plan my paycheck", systemImage: "wand.and.stars").frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.glassProminent)
-            .foregroundStyle(.white)
-            .controlSize(.large)
-
-            ForEach(suggestions, id: \.self) { suggestion in
-                Button {
-                    Task { await advisor.send(suggestion) }
-                } label: {
-                    Text(suggestion)
-                        .font(.subheadline)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .buttonStyle(.glass)
-            }
-        }
-        .padding(.bottom, 8)
+    private func suggestions(_ finance: FinanceContext) -> [String] {
+        ["Can I spend $400 on a trip this month?", "Where did most of my money go?", AdvisorView.planQuestion,
+         finance.debts.isEmpty ? "Which subscriptions cost me the most?" : "How do I pay off my cards faster?"]
     }
 
-    private var inputBar: some View {
-        HStack(spacing: 10) {
-            TextField("Ask about your money…", text: $draft, axis: .vertical)
+    static let planQuestion = "Plan my next paycheck"
+
+    // MARK: Asking
+
+    private var composer: some View {
+        HStack(alignment: .bottom, spacing: 6) {
+            TextField(advisor.exchanges.isEmpty ? "Ask about your money" : "Ask something else", text: $draft, axis: .vertical)
                 .lineLimit(1...4)
-                .focused($isInputFocused)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-                .glassEffect(.regular, in: .rect(cornerRadius: 22))
-                .onSubmit(send)
-            Button("Send", systemImage: "arrow.up", action: send)
-                .labelStyle(.iconOnly)
-                .font(.headline)
-                .buttonStyle(.glassProminent)
-                .foregroundStyle(.white)
-                .buttonBorderShape(.circle)
-                .disabled(draft.trimmingCharacters(in: .whitespaces).isEmpty || advisor.isResponding)
+                .font(.subheadline)
+                .focused($isTyping)
+                .padding(.leading, 18)
+                .padding(.vertical, 14)
+                .onSubmit { ask(draft) }
+            Button { ask(draft) } label: {
+                Image(systemName: "arrow.up").font(.subheadline.weight(.bold)).foregroundStyle(.canvas)
+                    .frame(width: 36, height: 36).background(Color.ink, in: .circle)
+                    .frame(width: 48, height: 48).contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Send")
+            .disabled(isBlank || advisor.isResponding)
+            .opacity(isBlank || advisor.isResponding ? 0.4 : 1)
         }
-        .padding(.horizontal)
+        .panel(cornerRadius: 24)
+        .padding(.horizontal, 20)
         .padding(.vertical, 8)
+        .background { if !Color.isGlass { Color.canvas } }
     }
 
-    private func send() {
-        let text = draft
+    private var isBlank: Bool { draft.trimmingCharacters(in: .whitespaces).isEmpty }
+
+    private func ask(_ question: String) {
+        guard !advisor.isResponding else { return }
         draft = ""
-        Task { await advisor.send(text) }
+        isTyping = false
+        Task { await advisor.send(question) }
     }
 }
 
-private struct MessageBubble: View {
-    @Environment(\.themeColor) private var themeColor
-    var message: ChatMessage
+private struct ExchangeView: View {
+    var exchange: Exchange
+    var finance: FinanceContext?
+    var isLast: Bool
+    var suggestions: [String]
+    var ask: (String) -> Void
 
     var body: some View {
-        HStack {
-            if message.role == .user { Spacer(minLength: 40) }
-            Text(LocalizedStringKey(message.text))
-                .font(.body)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .foregroundStyle(message.role == .user ? .white : (message.role == .error ? .clay : .primary))
-                .background {
-                    RoundedRectangle(cornerRadius: 20, style: .continuous)
-                        .fill(message.role == .user ? AnyShapeStyle(themeColor) : AnyShapeStyle(Color.surface))
-                }
-                .textSelection(.enabled)
-            if message.role != .user { Spacer(minLength: 40) }
+        VStack(alignment: .leading, spacing: 14) {
+            Text(exchange.question)
+                .font(.subheadline.weight(.semibold)).foregroundStyle(.canvas)
+                .padding(.horizontal, 16).padding(.vertical, 11)
+                .background(Color.ink, in: .rect(cornerRadius: 20))
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .padding(.leading, 48)
+                .padding(.horizontal, 24)
+
+            if exchange.isThinking {
+                ThinkingBlocks().padding(.horizontal, 24)
+            } else {
+                answer.transition(.opacity)
+            }
         }
+        .animation(Motion.standard, value: exchange.isThinking)
+    }
+
+    @ViewBuilder private var answer: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(exchange.headline).scaledFont(size: 23, weight: .bold, relativeTo: .title2).accessibilityAddTraits(.isHeader)
+            if !exchange.text.isEmpty { Text(exchange.text).font(.subheadline).foregroundStyle(.inkSecondary) }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .textSelection(.enabled)
+        .padding(.horizontal, 24)
+
+        if let finance, let picture = AnswerPicture(exchange, finance) {
+            StreamField(height: 160) { picture.scene(width: $0, y: 0) } onTap: { _ in }
+        }
+        if let plan = exchange.plan { PlanRows(plan: plan) }
+        if isLast { VStack(spacing: 0) { followUps }.padding(.horizontal, 24) }
+    }
+
+    @ViewBuilder private var followUps: some View {
+        if exchange.isUnclear { ForEach(suggestions, id: \.self) { question($0) } }
+        switch exchange.topic {
+        case .afford(let amount): question("What if it's \((amount * 2).currencyWhole)?")
+        case .spending: link("See spending by month") { SpendingByMonthView() }
+        case .bills: link("See all my bills") { BillsPage() }
+        case .payoff, .credit: EngineReader { engine in link("Open my payoff plan") { DebtPayoffView(cards: engine.includedAccounts.filter { $0.kind == .creditCard }) } }
+        case .goals, .retirement: question(AdvisorView.planQuestion)
+        case .month: link("See the next 90 days") { NextDaysView() }
+        case nil: EmptyView()
+        }
+    }
+
+    private func question(_ text: String) -> some View {
+        Button { ask(text) } label: { LedgerRow(name: text, showsChevron: true) }.buttonStyle(.pressable)
+    }
+
+    private func link(_ text: String, @ViewBuilder to destination: @escaping () -> some View) -> some View {
+        NavigationLink(destination: destination) { LedgerRow(name: text, showsChevron: true) }.buttonStyle(.pressable)
     }
 }
 
-/// Shows a structured plan with a one-tap Apply that updates your goals.
-private struct PlanCard: View {
+/// Three small streams bobbing while Budgy works it out.
+private struct ThinkingBlocks: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        TimelineView(.animation(paused: reduceMotion)) { timeline in
+            let time = timeline.date.timeIntervalSinceReferenceDate
+            HStack(spacing: 5) {
+                ForEach(Array([Color.streamBills, .streamSpending, .streamSaving].enumerated()), id: \.offset) { index, color in
+                    RoundedRectangle(cornerRadius: 2).fill(color).frame(width: 9, height: 9)
+                        .offset(y: reduceMotion ? 0 : sin(time * 7 - Double(index)) * 3.5)
+                }
+            }
+        }
+        .frame(height: 24)
+        .accessibilityElement()
+        .accessibilityLabel("Working it out")
+    }
+}
+
+/// A plan for the next paycheck, and one tap to use it.
+private struct PlanRows: View {
     @Environment(\.modelContext) private var context
     @Query private var goals: [Goal]
     var plan: PaycheckPlan
-    var onApplied: () -> Void
-    @State private var applied = false
+    @State private var isUsed = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Label("Suggested plan", systemImage: "wand.and.stars").font(.headline)
-            ForEach(Array(plan.allocations.enumerated()), id: \.offset) { _, allocation in
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack {
-                        Text(allocation.goalName).font(.subheadline.weight(.semibold))
-                        Spacer()
-                        Text("\(Double(allocation.amountPerPaycheck).currencyWhole)/paycheck").font(.subheadline.monospacedDigit())
-                    }
-                    Text(allocation.reason).font(.caption).foregroundStyle(.secondary)
-                }
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(plan.allocations.enumerated()), id: \.offset) { _, part in
+                LedgerRow(name: part.goalName, note: part.reason, value: Double(part.amountPerPaycheck).currencyWhole)
             }
-            Button(applied ? "Applied ✓" : "Apply to My Goals") { apply() }
-                .buttonStyle(.glassProminent)
-                .foregroundStyle(.white)
-                .disabled(applied)
-                .frame(maxWidth: .infinity)
+            Button(isUsed ? "Your goals are updated" : "Use this plan", action: use)
+                .buttonStyle(StageButtonStyle(isQuiet: isUsed, height: 48))
+                .disabled(isUsed)
+                .padding(.top, 14)
+            Text("Changes what each goal gets per paycheck. No money moves.").font(.footnote).foregroundStyle(.inkSecondary).padding(.top, 8)
         }
-        .card()
+        .padding(.horizontal, 24)
+        .sensoryFeedback(.success, trigger: isUsed)
     }
 
-    private func apply() {
-        for allocation in plan.allocations {
-            if let goal = goals.first(where: { $0.name.localizedCaseInsensitiveCompare(allocation.goalName) == .orderedSame }) {
-                goal.contributionPerPaycheck = Double(allocation.amountPerPaycheck)
-            }
+    private func use() {
+        for part in plan.allocations {
+            goals.first { $0.name.localizedCaseInsensitiveCompare(part.goalName) == .orderedSame }?.contributionPerPaycheck = Double(part.amountPerPaycheck)
         }
         try? context.save()
         SyncService.performHousekeeping(context: context)
-        applied = true
+        isUsed = true
+    }
+}
+
+/// The numbers behind an answer as one bar splitting into parts. Always the same numbers the answer used.
+struct AnswerPicture {
+    struct Part: Equatable {
+        var name: String
+        var amount: Double
+        var color: Color
+    }
+
+    var title: String
+    var parts: [Part]
+    var total: Double { parts.reduce(0) { $0 + $1.amount } }
+
+    static func opening(_ finance: FinanceContext) -> AnswerPicture {
+        let plan = finance.planTotals
+        // Before anything is set up, three even streams still say what this is about.
+        let isEmpty = plan.bills + plan.spending + plan.saving < 1
+        return AnswerPicture(title: "Goes out each month", parts: [
+            Part(name: "Bills", amount: isEmpty ? 1 : plan.bills, color: .streamBills), Part(name: "Spending", amount: isEmpty ? 1 : plan.spending, color: .streamSpending),
+            Part(name: "Saving", amount: isEmpty ? 1 : plan.saving, color: .streamSaving)
+        ].filter { $0.amount > 0 })
+    }
+
+    init(title: String, parts: [Part]) {
+        self.title = title
+        self.parts = parts
+    }
+
+    init?(_ exchange: Exchange, _ finance: FinanceContext) {
+        let palette = ["blue", "orange", "pink", "teal", "purple", "green"]
+        func numbered(_ items: [(String, Double)]) -> [Part] { items.enumerated().map { Part(name: $1.0, amount: $1.1, color: .stream(named: palette[$0 % palette.count])) } }
+
+        if let plan = exchange.plan {
+            title = "From each paycheck"
+            parts = numbered(plan.allocations.map { ($0.goalName, Double($0.amountPerPaycheck)) })
+        } else {
+            switch exchange.topic {
+            case nil: return nil
+            case .month:
+                self = .opening(finance)
+            case .afford(let amount):
+                guard amount > 0 else { return nil }
+                let free = max(finance.safeToSpendUntilPayday, 0)
+                if free >= amount {
+                    title = "Safe to spend"
+                    parts = [Part(name: "This", amount: amount, color: .stream(named: "orange")), Part(name: "Still free", amount: free - amount, color: .streamFree)]
+                } else {
+                    title = "What it costs"
+                    parts = [Part(name: "You have", amount: free, color: .streamSpending), Part(name: "Short", amount: amount - free, color: .streamBills)]
+                }
+            case .spending(let period):
+                let names = ["thisPaycheck": "Since payday", "lastPaycheck": "Last paycheck", "thisMonth": "Spent this month", "lastMonth": "Spent last month", "last90Days": "Spent in 90 days"]
+                title = names[period] ?? "Spent"
+                parts = (finance.spendingByPeriod[period] ?? []).map { Part(name: $0.category, amount: $0.amount, color: .stream(named: finance.groupColors[$0.category] ?? "")) }
+            case .goals:
+                title = "To goals each paycheck"
+                parts = numbered(finance.goals.map { ($0.name, $0.perPaycheck) })
+            case .bills:
+                title = "Bills this month"
+                parts = finance.planBills.enumerated().map { Part(name: $1.name, amount: $1.amount, color: $0 % 2 == 0 ? .streamBills : .stream(named: "brown")) }
+            case .retirement:
+                title = "Roth IRA limit"
+                parts = [Part(name: "Put in", amount: finance.rothYTD, color: .streamSaving), Part(name: "Room left", amount: max(finance.rothLimit - finance.rothYTD, 0), color: .streamFree)]
+            case .credit:
+                title = "Owed on cards"
+                parts = numbered(finance.cards.map { ($0.name, $0.balance) })
+            case .payoff(let added):
+                guard !finance.debts.isEmpty else { return nil }
+                title = "Each month to your cards"
+                parts = [Part(name: "Minimums", amount: finance.debts.reduce(0) { $0 + $1.minimum }, color: .streamMore), Part(name: "Extra now", amount: finance.debtExtra, color: .streamSaving), Part(name: "Add", amount: added, color: .stream(named: "pink"))]
+            }
+        }
+        // The biggest few get a stream. The rest share one.
+        parts = parts.filter { $0.amount > 0.5 }.enumerated().sorted { title.hasPrefix("Each month") ? $0.offset < $1.offset : $0.element.amount > $1.element.amount }.map(\.element)
+        if parts.count > 5 {
+            let rest = parts[4...].reduce(0) { $0 + $1.amount }
+            parts = Array(parts.prefix(4)) + [Part(name: "Other", amount: rest, color: .streamMore)]
+        }
+        if parts.isEmpty { return nil }
+    }
+
+    /// `runsOff` lets the streams spread past the edges of the screen, for the opening page.
+    func scene(width fullWidth: Double, y: Double, runsOff: Bool = false) -> StreamScene {
+        let width = fullWidth - 48
+        let tops = StreamMath.proportional(parts.map(\.amount), start: 24, width: width)
+        let landings = runsOff ? StreamMath.proportional(parts.map { _ in 1 }, start: -10, width: fullWidth + 20, gap: 10)
+            : StreamMath.roomy(parts.map(\.amount), start: 24, width: width, gap: 8, minimum: min(60, width / Double(max(parts.count, 1)) - 8))
+        let bar = runsOff ? 14.0 : 28.0
+        let ribbons = parts.enumerated().map { index, part in
+            Ribbon(
+                id: "\(index)-\(part.name)", x0: tops[index].start, w0: tops[index].width, y0: y + bar, x1: landings[index].start, w1: landings[index].width, y1: y + (runsOff ? 126 : 104),
+                tail: runsOff ? 64 : 54, color: part.color, title: part.name, value: runsOff ? nil : part.amount.currencyWhole, labelY: y + (runsOff ? 160 : 130),
+                isPale: part.color == .streamFree, accessibilityLabel: "\(part.name), \(part.amount.currencyWhole)", fitsTitle: true
+            )
+        }
+        return StreamScene(source: StreamSource(x: 24, width: width, y: y, height: bar, title: runsOff ? "" : title, value: runsOff ? "" : total.currencyWhole), ribbons: ribbons, height: y + (runsOff ? 190 : 160))
     }
 }

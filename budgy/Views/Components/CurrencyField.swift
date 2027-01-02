@@ -53,7 +53,7 @@ private struct TerminalCurrencyTextField: UIViewRepresentable {
     }
 
     private static func format(cents: Int64) -> String {
-        let digits = String(format: "%04lld", cents)
+        let digits = String(format: "%03lld", cents)
         let decimalIndex = digits.index(digits.endIndex, offsetBy: -2)
         let amount = "\(digits[..<decimalIndex]).\(digits[decimalIndex...])"
         let symbol = Locale.current.currencySymbol ?? "$"

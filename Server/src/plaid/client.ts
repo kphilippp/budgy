@@ -75,6 +75,14 @@ export interface PlaidTransaction {
   personal_finance_category?: { primary?: string; detailed?: string } | null;
 }
 
+/** One card from /liabilities/get. Every field can be missing, depending on the bank. */
+export interface PlaidCreditCard {
+  account_id: string | null;
+  last_statement_issue_date: string | null;
+  last_statement_balance: number | null;
+  next_payment_due_date: string | null;
+}
+
 export interface TransactionsSyncResponse {
   added: PlaidTransaction[];
   modified: PlaidTransaction[];

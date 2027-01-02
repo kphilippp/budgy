@@ -102,7 +102,7 @@ const alice = (await api("/dev/login", { body: { secret, name: "e2e-alice" } }))
 const bob = (await api("/dev/login", { body: { secret, name: "e2e-bob" } })).body;
 check("dev sign-in for two users", Boolean(alice.access_token && bob.access_token && alice.user.id !== bob.user.id));
 
-const linked = await api("/dev/sandbox-item", { token: alice.access_token, body: { institution_id: "ins_109508" } });
+const linked = await api("/dev/sandbox-item", { token: alice.access_token, body: { institution_id: "ins_109508", card_details: true } });
 check("sandbox bank linked (public token → encrypted access token)", linked.status === 200, linked.body?.item?.institution_name);
 const itemId = linked.body?.item?.id;
 
@@ -120,6 +120,8 @@ check("accounts imported", live(data.accounts).length > 0, `${live(data.accounts
 check("transactions imported", live(data.transactions).length > 0, `${live(data.transactions).length} transactions after ${Math.round((Date.now() - started) / 1000)}s`);
 check("balance snapshots recorded", live(data.balance_snapshots).length > 0, `${live(data.balance_snapshots).length} snapshots`);
 check("item status visible to the app", data.plaid_items?.[0]?.status === "active", JSON.stringify(data.plaid_items?.map((i) => i.status)));
+const dated = live(data.accounts).filter((a) => a.kind_raw === "creditCard" && a.statement_closing_day > 0 && a.payment_due_day > 0 && a.statement_balance > 0);
+check("card statement and due dates imported", dated.length > 0 && data.plaid_items?.[0]?.card_details === "on", `${dated.length} card(s), ${data.plaid_items?.[0]?.card_details}`);
 check("transactions arrive uncategorized for the app", live(data.transactions).every((t) => t.kind_raw === null));
 
 const txn = live(data.transactions)[0];

@@ -1,8 +1,9 @@
 import SwiftUI
 import UIKit
 
-// Budgy's "Tidewater" palette: cool mineral neutrals, one tide-blue accent, and muted organic hues.
-// Every color resolves separately for light and dark mode. Rules: .claude/skills/budgy-design/SKILL.md
+// Budgy's palette: plain paper, deep green ink, and one deep color per stream.
+// Every color resolves separately for light and dark mode. All but the semantic colors come from the theme
+// chosen in Settings (ColorTheme.swift, StyleStore.swift). Rules: .claude/skills/budgy-design/SKILL.md
 
 extension UIColor {
     convenience init(hex: UInt32, alpha: Double = 1) {
@@ -27,22 +28,31 @@ extension Color {
 
     // MARK: Surfaces
 
-    /// The page: misty paper in light mode, deep harbor ink in dark mode.
-    static let canvas = Color(light: 0xEFF1F3, dark: 0x0B0E11)
+    /// The page: white in light mode, nearly black in dark mode.
+    static var canvas: Color { StyleStore.shared.palette.canvas }
     /// Panels that sit on the canvas.
-    static let surface = Color(light: 0xFAFBFC, dark: 0x13161A)
+    static var surface: Color { StyleStore.shared.palette.surface }
     /// Things that float above panels (the swipe card, sheets' fields).
-    static let surfaceRaised = Color(light: 0xFFFFFF, dark: 0x191D22)
+    static var surfaceRaised: Color { StyleStore.shared.palette.surfaceRaised }
     /// Panel edges and dividers.
-    static let hairline = Color(light: 0x131920, dark: 0xE6EAEE, lightAlpha: 0.09, darkAlpha: 0.08)
+    static var hairline: Color { StyleStore.shared.palette.hairline }
 
     // MARK: Ink
 
-    static let ink = Color(light: 0x131920, dark: 0xE6EAEE)
-    static let inkSecondary = Color(light: 0x565D64, dark: 0x939AA2)
-    static let inkTertiary = Color(light: 0x8A9096, dark: 0x5F666D)
+    static var ink: Color { StyleStore.shared.palette.ink }
+    static var inkSecondary: Color {
+        let plain = StyleStore.shared.palette.inkSecondary
+        // Glass and the wash behind it take away some contrast.
+        return isGlass ? plain.mix(with: ink, by: 0.35) : plain
+    }
+    static var inkTertiary: Color { StyleStore.shared.palette.inkTertiary }
 
-    // MARK: Organic hues (categories, goals, accounts, semantics)
+    /// Switches, checkmarks and toolbar icons: the spending color, dark or light enough to see on the page.
+    static var control: Color { StyleStore.shared.palette.control }
+    /// Links and small marks on the page, in the theme's main color.
+    static var accentInk: Color { StyleStore.shared.palette.accentInk }
+
+    // MARK: Organic hues (Original's icons, and the semantics)
 
     static let spruce = Color(light: 0x2E6E5E, dark: 0x4E9F88)
     static let moss = Color(light: 0x46784E, dark: 0x8DBF8F)
@@ -58,6 +68,21 @@ extension Color {
     static let bark = Color(light: 0x7A5A44, dark: 0xC4A189)
     static let eucalyptus = Color(light: 0x2F7A73, dark: 0x7CC2BA)
     static let stone = Color(light: 0x66706C, dark: 0x9CA6A2)
+
+    // MARK: Streams (all but `streamFree` carry `onStream` labels)
+
+    static var streamBills: Color { StyleStore.shared.palette.bills }
+    static var streamSpending: Color { StyleStore.shared.palette.spending }
+    static var streamSaving: Color { StyleStore.shared.palette.saving }
+    /// Money with no job yet. Pale: its labels are dark.
+    static var streamFree: Color { StyleStore.shared.palette.free }
+    static var streamMore: Color { StyleStore.shared.palette.more }
+
+    /// Labels on every stream but `streamFree`: white, or dark in the bright and pastel themes.
+    static var onStream: Color { StyleStore.shared.palette.onStream }
+
+    /// The stream for a group or goal, by its stored color name.
+    static func stream(named name: String) -> Color { StyleStore.shared.palette.streams[name] ?? streamMore }
 
     // MARK: Semantics
 
@@ -78,6 +103,9 @@ extension ShapeStyle where Self == Color {
     static var ink: Color { Color.ink }
     static var inkSecondary: Color { Color.inkSecondary }
     static var inkTertiary: Color { Color.inkTertiary }
+    static var accentInk: Color { Color.accentInk }
+    static var control: Color { Color.control }
+    static var onStream: Color { Color.onStream }
     static var spruce: Color { Color.spruce }
     static var moss: Color { Color.moss }
     static var ochre: Color { Color.ochre }

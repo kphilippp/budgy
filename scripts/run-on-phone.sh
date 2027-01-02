@@ -4,6 +4,8 @@
 #   scripts/run-on-phone.sh            build + install + launch
 #   scripts/run-on-phone.sh --no-build reinstall/relaunch the last build
 #
+# Swift is optimized, so motion on the phone is as smooth as in a TestFlight build.
+#
 # Override the phone with DEVICE_ID=<udid> (list them with: xcrun devicectl list devices).
 set -euo pipefail
 
@@ -30,6 +32,7 @@ if [[ "${1:-}" != "--no-build" ]]; then
     -destination "id=$DEVICE_ID" \
     -derivedDataPath "$DERIVED" \
     -allowProvisioningUpdates \
+    SWIFT_OPTIMIZATION_LEVEL=-O \
     build -quiet
 fi
 

@@ -20,9 +20,14 @@ struct Categorizer {
         let key = (merchant.isEmpty ? name : merchant).merchantKey
         let text = "\(name) \(merchant)".lowercased()
 
-        // 1. Your own rules always win.
+        // 1. Your own rules always win, starting with what a paycheck looks like.
+        if amount < 0, accountKind != .creditCard, let schedule, PaycheckRule.matches(name: name, merchant: merchant, rule: schedule.matchText) {
+            return Result(kind: .income, category: nil, isConfident: true)
+        }
         if let rule = rules.first(where: { !$0.merchantKey.isEmpty && key.hasPrefix($0.merchantKey) }) {
-            let kind = TransactionKind(rawValue: rule.kindRaw) ?? .expense
+            var kind = TransactionKind(rawValue: rule.kindRaw) ?? .expense
+            // Money back from a place you've sorted belongs to the same group.
+            if amount < 0, kind == .expense { kind = .refund }
             return Result(kind: kind, category: categories.first { $0.id == rule.categoryID }, isConfident: true)
         }
 
@@ -30,8 +35,7 @@ struct Categorizer {
         if amount < 0 {
             let looksLikePay = plaidPrimary == "INCOME"
                 || text.contains("payroll") || text.contains("direct dep") || text.contains("dir dep")
-                || (schedule.map { !$0.matchText.isEmpty && text.contains($0.matchText) } ?? false)
-            if accountKind == .creditCard { return Result(kind: .creditCardPayment, category: nil, isConfident: true) }
+            if accountKind == .creditCard, !Self.isStoreRefund(plaidCategory: plaidPrimary, text: text) { return Result(kind: .creditCardPayment, category: nil, isConfident: true) }
             if looksLikePay { return Result(kind: .income, category: nil, isConfident: true) }
             if plaidPrimary == "TRANSFER_IN" { return Result(kind: .transfer, category: nil, isConfident: true) }
             let guess = group(forPrimary: plaidPrimary, detailed: plaidDetailed, text: text)
@@ -51,6 +55,37 @@ struct Categorizer {
 
         let guess = group(forPrimary: plaidPrimary, detailed: plaidDetailed, text: text)
         return Result(kind: .expense, category: guess.category, isConfident: guess.category != nil && guess.confident)
+    }
+
+    private static let storeCategories = ["FOOD_AND_DRINK", "TRANSPORTATION", "RENT_AND_UTILITIES", "ENTERTAINMENT", "GENERAL_MERCHANDISE",
+                                          "HOME_IMPROVEMENT", "PERSONAL_CARE", "MEDICAL", "TRAVEL", "GENERAL_SERVICES"]
+
+    /// Plaid's broad category, read from the start of its detailed one ("FOOD_AND_DRINK_COFFEE").
+    static func primary(of detailed: String) -> String {
+        let others = ["INCOME", "TRANSFER_IN", "TRANSFER_OUT", "LOAN_PAYMENTS", "BANK_FEES", "GOVERNMENT_AND_NON_PROFIT"]
+        return (storeCategories + others).first(where: detailed.hasPrefix) ?? ""
+    }
+
+    /// Money put on a card is either you paying it off or a store giving some back.
+    private static func isStoreRefund(plaidCategory: String, text: String) -> Bool {
+        if text.contains("payment") || text.contains("autopay") || text.contains("thank you") { return false }
+        return storeCategories.contains(where: plaidCategory.hasPrefix) || text.contains("refund")
+    }
+
+    /// Earlier versions filed store refunds on a card as card payments, and refunds from places you'd sorted as purchases of nothing.
+    func fixRefunds(in transactions: [Transaction]) {
+        for transaction in transactions where transaction.amount < 0 && !transaction.plaidTransactionID.isEmpty {
+            if transaction.kind == .expense {
+                transaction.kind = .refund
+            } else if transaction.kind == .creditCardPayment, transaction.account?.kind == .creditCard {
+                let primary = Self.storeCategories.first(where: transaction.plaidCategory.hasPrefix) ?? ""
+                let result = categorize(name: transaction.name, merchant: transaction.merchant, amount: transaction.amount,
+                                        plaidPrimary: primary, plaidDetailed: transaction.plaidCategory, accountKind: .creditCard)
+                guard result.kind == .refund else { continue }
+                transaction.kind = .refund
+                transaction.category = result.category
+            }
+        }
     }
 
     /// Maps Plaid's categories (or keywords, as a weaker guess) onto your spending groups.

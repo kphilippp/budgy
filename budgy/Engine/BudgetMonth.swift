@@ -11,6 +11,8 @@ struct MonthlySpendResult {
     /// Unpaid bills, subscriptions, and Pay Yourself First transfers remaining in the period.
     var upcoming: Double
     var billReserve: Double
+    /// The part of `billReserve` that Budgy found and you haven't confirmed.
+    var foundReserve: Double
     var plannedSavings: Double
     /// Base pay expected before the end of the period.
     var expectedIncome: Double
@@ -33,21 +35,31 @@ struct MonthlySpendResult {
     /// Cash left after paying cards and remaining commitments, including expected base pay.
     var left: Double { cash - cardOwed - upcoming - goalReserve - checkingBuffer + expectedIncome }
 
-    var daysRemaining: Int {
+    /// Days until payday, today included. Not the budget month's: that has its own end.
+    var daysRemaining: Int { days() }
+    var perDay: Double { max(left, 0) / Double(daysRemaining) }
+
+    private func days(from now: Date = .now) -> Int {
         let calendar = Calendar.current
-        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: .now), to: safeUntilDate).day ?? 0
-        return max(days, 1)
+        return max(calendar.dateComponents([.day], from: calendar.startOfDay(for: now), to: safeUntilDate).day ?? 0, 1)
     }
 
-    var perDay: Double { max(left, 0) / Double(daysRemaining) }
+    /// What to say beside the amount. The day before payday, all of it "a day" would only read as a mistake.
+    func pace(from now: Date = .now) -> String {
+        let days = days(from: now)
+        if days == 1 { return "payday tomorrow" }
+        return left < 0 ? "payday in \(days) days" : "\((left / Double(days)).currencyWhole) a day"
+    }
 }
 
 extension FinanceEngine {
     // MARK: Budget month
 
     /// How many paychecks Budgy counts on per budget month. A third biweekly check is treated as extra pay.
-    var paychecksPerMonth: Int {
-        switch schedule?.frequency ?? .biweekly {
+    var paychecksPerMonth: Int { Self.paychecksPerMonth(schedule?.frequency ?? .biweekly) }
+
+    static func paychecksPerMonth(_ frequency: Frequency) -> Int {
+        switch frequency {
         case .weekly: 4
         case .biweekly, .semimonthly: 2
         case .monthly, .quarterly, .yearly: 1
@@ -147,6 +159,7 @@ extension FinanceEngine {
             cardOwed: safe.cardOwed,
             upcoming: safe.upcomingTotal,
             billReserve: safe.billReserve,
+            foundReserve: safe.foundReserve,
             plannedSavings: safe.savingsReserve,
             expectedIncome: safe.expectedIncome,
             goalReserve: safe.goalReserve,

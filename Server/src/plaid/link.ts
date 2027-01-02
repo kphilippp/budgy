@@ -19,10 +19,13 @@ async function ownedItem(env: Env, user: User, itemId: string): Promise<Syncable
   return item;
 }
 
-/** POST /link/create {kind: "bank" | "investments", item_id?} — item_id reconnects an existing bank (update mode). */
+/**
+ * POST /link/create {kind: "bank" | "investments" | "card_details", item_id?} — item_id reconnects an existing
+ * bank (update mode). "card_details" asks that bank to share its cards' statement and due dates too.
+ */
 export async function createLink(request: Request, env: Env, user: User): Promise<Response> {
   const body = await readBody(request, 8 * 1024);
-  const kind = optionalString(body, "kind", { pattern: /^(bank|investments)$/ }) ?? "bank";
+  const kind = optionalString(body, "kind", { pattern: /^(bank|investments|card_details)$/ }) ?? "bank";
   const itemId = optionalString(body, "item_id", { pattern: ITEM_ID });
 
   const payload: Record<string, unknown> = {
@@ -33,15 +36,20 @@ export async function createLink(request: Request, env: Env, user: User): Promis
     webhook: `${env.PUBLIC_URL}/plaid/webhook`,
     hosted_link: { completion_redirect_uri: REDIRECT_URI },
   };
+  const sharesCardDetails = env.CARD_DETAILS === "on";
+  if (kind === "card_details" && (!itemId || !sharesCardDetails)) throw new ApiError(400, "invalid_request", "Card dates aren't available.");
   if (itemId) {
     const item = await ownedItem(env, user, itemId);
     if (!item.access_token) throw new ApiError(404, "not_found", "That bank connection doesn't exist.");
     payload.access_token = await unseal(env, item.access_token, plaidTokenContext(user.id, item.id));
+    // Consent only: Plaid starts billing when the dates are first asked for.
+    if (kind === "card_details") payload.additional_consented_products = ["liabilities"];
   } else if (kind === "investments") {
     payload.products = ["investments"];
   } else {
     payload.products = ["transactions"];
     payload.transactions = { days_requested: 365 };
+    if (sharesCardDetails) payload.additional_consented_products = ["liabilities"];
   }
 
   const link = await plaid<{ link_token: string; hosted_link_url: string; expiration: string }>(env, "/link/token/create", payload);
@@ -66,13 +74,14 @@ export async function storeNewItem(
   publicToken: string,
   institution: { name?: string; institution_id?: string } | null | undefined,
   isInvestments: boolean,
+  cardDetails = "",
 ): Promise<{ id: string; institution_name: string; is_investments: boolean }> {
   const exchange = await plaid<{ access_token: string; item_id: string }>(env, "/item/public_token/exchange", { public_token: publicToken });
   const institutionName = institution?.name ?? "Bank";
   const batch = versionedBatch(env.DB, user.id);
   batch.add(
-    `INSERT INTO plaid_items (user_id, id, institution_id, institution_name, is_investments, access_token, needs_sync, created_at, updated_at, version)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1, ?7, ?7, {version})
+    `INSERT INTO plaid_items (user_id, id, institution_id, institution_name, is_investments, access_token, needs_sync, created_at, updated_at, card_details, version)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1, ?7, ?7, ?8, {version})
      ON CONFLICT (user_id, id) DO UPDATE SET access_token = excluded.access_token, status = 'active', last_error = '',
        needs_sync = 1, deleted_at = NULL, version = excluded.version`,
     exchange.item_id,
@@ -81,6 +90,7 @@ export async function storeNewItem(
     isInvestments ? 1 : 0,
     await seal(env, exchange.access_token, plaidTokenContext(user.id, exchange.item_id)),
     Date.now(),
+    cardDetails,
   );
   await batch.run();
   return { id: exchange.item_id, institution_name: institutionName, is_investments: isInvestments };
@@ -111,12 +121,16 @@ export async function completeLink(request: Request, env: Env, user: User, ctx: 
          WHERE user_id = ?1 AND id = ?2`,
         session.item_id,
       );
+      if (session.kind === "card_details") {
+        batch.add("UPDATE plaid_items SET card_details = 'on', card_details_at = NULL, version = {version} WHERE user_id = ?1 AND id = ?2", session.item_id);
+      }
       await batch.run();
     }
   } else {
+    const cardDetails = session.kind === "bank" && env.CARD_DETAILS === "on" ? "on" : "";
     for (const linkSession of sessions) {
       for (const result of linkSession.results?.item_add_results ?? []) {
-        items.push(await storeNewItem(env, user, result.public_token, result.institution, session.kind === "investments"));
+        items.push(await storeNewItem(env, user, result.public_token, result.institution, session.kind === "investments", cardDetails));
       }
     }
   }

@@ -21,13 +21,13 @@ final class Account {
     var isHidden: Bool = false
     var isSample: Bool = false
 
-    // Credit card details (Plaid's base products don't include due dates).
+    // Credit card details. Dates come from the bank where it sends them, and are typed in otherwise.
     var creditLimit: Double = 0
     /// Day of month the card payment is due, 1-31. Zero means unknown.
     var paymentDueDay: Int = 0
     /// Day of month the statement closes and utilization is reported. Zero means unknown.
     var statementClosingDay: Int = 0
-    /// Statement balance if you know it; otherwise the full balance is used.
+    /// What the last statement said, if the bank sends it. Zero means unknown.
     var statementBalance: Double = 0
 
     // Plaid linkage. Empty for manual accounts.
@@ -72,12 +72,6 @@ final class Account {
     var utilization: Double {
         guard kind == .creditCard, creditLimit > 0 else { return 0 }
         return balance / creditLimit
-    }
-
-    /// Pays slightly below 30% so rounding or a small pending charge does not report at the limit.
-    var utilizationPaymentNeeded: Double {
-        guard kind == .creditCard, creditLimit > 0 else { return 0 }
-        return max(balance - creditLimit * 0.29, 0)
     }
 
     private func nextCardDate(day: Int, after date: Date, calendar: Calendar) -> Date? {
@@ -193,6 +187,14 @@ final class Transaction {
         }
     }
 
+    /// Whether a bill or subscription accounts for it.
+    var isBill: Bool { recurringItem.map { $0.kind != .payYourselfFirst } ?? (category?.systemRole.isEmpty == false) }
+
+    /// Spending with bills included, even ones paid by transfer, like rent sent to a landlord.
+    var countedAmount: Double {
+        kind == .transfer && recurringItem != nil && isBill ? max(amount, 0) : spendingAmount
+    }
+
     var displayName: String { merchant.isEmpty ? name : merchant }
 
     init(name: String, merchant: String = "", amount: Double, date: Date, kind: TransactionKind, isSample: Bool = false) {
@@ -292,8 +294,8 @@ final class RecurringItem {
 
     /// Unpaid occurrences from `nextDueDate` up to (not including) `end`.
     /// Used for Safe to Spend, where already-paid charges must not be counted again.
-    func upcomingDueDates(through end: Date, calendar: Calendar = .current) -> [Date] {
-        guard isActive, !needsReview else { return [] }
+    func upcomingDueDates(through end: Date, includingUnreviewed: Bool = false, calendar: Calendar = .current) -> [Date] {
+        guard isActive, includingUnreviewed || !needsReview else { return [] }
         var dates: [Date] = []
         var cursor = calendar.startOfDay(for: nextDueDate)
         var guardCount = 0
@@ -382,7 +384,7 @@ final class PaySchedule {
     /// Lowercased text that identifies paycheck deposits, e.g. "acme payroll".
     var matchText: String = ""
     var isSample: Bool = false
-    /// Day of the month your budget month starts (the day you pay your card off). 0 = detect automatically.
+    /// Day of the month your budget month starts. 0 = not settled yet; it's guessed until setup ends, then kept.
     var budgetCycleDay: Int = 0
     /// If set (> 0), use this as monthly income instead of the amount estimated from paychecks.
     var monthlyIncomeOverride: Double = 0
@@ -423,6 +425,8 @@ final class PlaidItem {
     var status: String = "active"
     /// When the bank's consent runs out, if the bank told Plaid.
     var consentExpiresAt: Date?
+    /// Whether this bank sends its cards' statement and due dates: empty (no card), available, on, or unsupported.
+    var cardDetails: String = ""
 
     /// The bank needs the person to sign in again through Plaid to keep syncing.
     var needsReconnect: Bool {
@@ -465,10 +469,38 @@ extension String {
     }
 }
 
+// MARK: - CreditScore
+
+/// A credit score typed in by hand. Banks don't send it, and it stays on this iPhone.
+@Model
+final class CreditScore {
+    static let range = 300...850
+
+    /// The start of the day it was true.
+    var date: Date = Date.now
+    var score: Int = 0
+
+    init(date: Date, score: Int) {
+        self.date = date
+        self.score = score
+    }
+
+    /// Saves a score, replacing one from the same day.
+    static func record(_ score: Int, on date: Date, in context: ModelContext) {
+        let day = Calendar.current.startOfDay(for: date)
+        if let existing = (try? context.fetch(FetchDescriptor<CreditScore>()))?.first(where: { Calendar.current.isDate($0.date, inSameDayAs: day) }) {
+            existing.score = score
+        } else {
+            context.insert(CreditScore(date: day, score: score))
+        }
+        try? context.save()
+    }
+}
+
 /// All model types, for building the container.
 enum BudgySchema {
     static let models: [any PersistentModel.Type] = [
         Account.self, BalanceSnapshot.self, Category.self, Transaction.self,
-        RecurringItem.self, Goal.self, PaySchedule.self, PlaidItem.self, MerchantRule.self
+        RecurringItem.self, Goal.self, PaySchedule.self, PlaidItem.self, MerchantRule.self, CreditScore.self
     ]
 }

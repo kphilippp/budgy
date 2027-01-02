@@ -150,6 +150,8 @@ enum SyncRow {
         var lastError: String
         var lastSyncedAt: Int64?
         var consentExpiresAt: Int64?
+        /// Missing from servers that don't know about card dates.
+        var cardDetails: String?
         var deletedAt: Int64?
         var version: Int64?
     }

@@ -38,7 +38,7 @@ final class AccountStore {
 
     private enum Keys {
         static let profile = "signedInUser"
-        static let onboarding = "hasCompletedOnboarding"
+        static let onboarding = SettingsKeys.onboarded
     }
 
     enum AccountError: LocalizedError {
@@ -115,6 +115,13 @@ final class AccountStore {
     func completeOnboarding() {
         hasCompletedOnboarding = true
         UserDefaults.standard.set(true, forKey: Keys.onboarding)
+    }
+
+    /// Shows setup again, still signed in.
+    func restartOnboarding() {
+        hasCompletedOnboarding = false
+        UserDefaults.standard.set(false, forKey: Keys.onboarding)
+        UserDefaults.standard.removeObject(forKey: SettingsKeys.skippedSavings)
     }
 
     /// Signs out of this iPhone. Budgy's data stays on the phone for when you sign back in; if

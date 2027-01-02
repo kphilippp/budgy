@@ -68,7 +68,7 @@ export function privacyPage(_env: Env): Response {
 <h2>What Budgy collects</h2>
 <ul>
   <li><strong>Your account.</strong> When you sign in with Apple, Budgy receives an identifier for your Apple ID and, if you choose to share them, your name and email address. Apple may give Budgy a private relay address instead of your real email. Budgy also saves your time zone so paydays and daily totals land on the right day.</li>
-  <li><strong>Bank data, if you connect a bank.</strong> Through Plaid, Budgy receives your account names, the last few digits of account numbers, account types, balances, and transactions (date, amount, merchant and description). If you connect investments, it also receives your holdings. Budgy never sees your bank username or password: you enter those with Plaid or with your bank.</li>
+  <li><strong>Bank data, if you connect a bank.</strong> Through Plaid, Budgy receives your account names, the last few digits of account numbers, account types, balances, and transactions (date, amount, merchant and description). If you connect a credit card, it can also receive the card's statement balance, statement date and payment due date. If you connect investments, it also receives your holdings. Budgy never sees your bank username or password: you enter those with Plaid or with your bank.</li>
   <li><strong>What you enter.</strong> Budgets, categories, goals, bills, your pay schedule, manual accounts, and the rules Budgy learns when you sort transactions.</li>
 </ul>
 
@@ -76,7 +76,7 @@ export function privacyPage(_env: Env): Response {
 <ul>
   <li>To show your balances, transactions, budgets and goals, keep them in sync across your devices, and bring them back if you reinstall Budgy or get a new iPhone.</li>
   <li>To fetch new transactions in the background when your bank reports them.</li>
-  <li>Budgy's Advisor uses Apple Intelligence, on your iPhone or on Apple's Private Cloud Compute. Budgy doesn't send your financial data to any other AI service.</li>
+  <li>Budgy's Advisor uses Apple Intelligence, on your iPhone. Budgy doesn't send your financial data to any other AI service.</li>
 </ul>
 
 <h2>What Budgy doesn't do</h2>

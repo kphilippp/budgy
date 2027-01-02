@@ -1,89 +1,251 @@
 import SwiftUI
 import SwiftData
 
+/// Goals: every goal as a block, as big as what it gets each month.
 struct GoalsView: View {
-    @Environment(\.themeColor) private var themeColor
     @State private var showNewGoal = false
-    @Namespace private var zoom
 
     var body: some View {
         NavigationStack {
             EngineReader { engine in
-                let active = engine.goals.filter { !$0.isArchived }
-                ScrollView {
-                    VStack(spacing: 16) {
-                        EmergencyFundCard(fund: engine.emergencyFund)
-                        let cards = engine.includedAccounts.filter { $0.kind == .creditCard }
-                        if !cards.isEmpty {
-                            NavigationLink {
-                                DebtPlannerView(cards: cards)
-                            } label: {
-                                HStack(spacing: 12) {
-                                    IconBadge(systemImage: "arrow.down.right.circle.fill", color: .blue, size: 38)
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text("Debt Payoff Planner").font(.subheadline.weight(.semibold))
-                                        Text("Compare avalanche and snowball plans").font(.caption).foregroundStyle(.secondary)
-                                    }
-                                    Spacer()
-                                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
-                                }
-                                .card(padding: 14)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                        if active.isEmpty {
-                            VStack(spacing: 14) {
-                                IconBadge(systemImage: "mountain.2.fill", color: themeColor, size: 84)
-                                Text("No goals yet")
-                                    .font(.display(.title2))
-                                Text("Save up for a trip, a laptop, or anything else. Budgy earmarks money in your savings and tells you how much to set aside each paycheck.")
-                                    .font(.subheadline)
-                                    .foregroundStyle(.secondary)
-                                    .multilineTextAlignment(.center)
-                                Button("Create a Goal") { showNewGoal = true }
-                                    .buttonStyle(.glassProminent)
-                                    .foregroundStyle(.white)
-                                    .controlSize(.large)
-                                    .padding(.top, 6)
-                            }
-                            .frame(maxWidth: .infinity)
-                            .padding(.horizontal, 12)
-                            .padding(.top, 48)
-                        } else {
-                            GoalsSummary(goals: active)
-                            LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
-                                ForEach(active) { goal in
-                                    NavigationLink {
-                                        GoalDetailView(goal: goal)
-                                            .zoomDestination(goal.id, in: zoom)
-                                    } label: {
-                                        GoalTile(goal: goal, status: GoalStatus(goal: goal, engine: engine))
-                                            .zoomSource(goal.id, in: zoom)
-                                    }
-                                    .buttonStyle(.pressable)
-                                }
-                            }
-                        }
-                    }
-                    .padding(.horizontal)
-                    .padding(.bottom, 24)
-                }
-                .budgyCanvas()
+                GoalsPage(data: GoalsData(engine: engine), addGoal: { showNewGoal = true })
             }
+            .budgyCanvas()
             .navigationTitle("Goals")
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button("New Goal", systemImage: "plus") { showNewGoal = true }
-                }
-            }
-            .budgyToolbar()
+            .toolbarTitleDisplayMode(.inlineLarge)
+            .budgyToolbar("New Goal") { showNewGoal = true }
             .sheet(isPresented: $showNewGoal) { GoalEditor(goal: nil) }
         }
     }
 }
 
-/// Emergency savings measured in months of spending covered, with 3- and 6-month milestones.
-private struct EmergencyFundCard: View {
+/// Everything Goals shows, worked out once when the data changes, so dragging never waits on math.
+private struct GoalsData {
+    var goals: [Goal]
+    var blocks: GoalBlocks
+    var fund: EmergencyFundStatus
+    var cards: [Account]
+
+    init(engine: FinanceEngine) {
+        goals = engine.goals.filter { !$0.isArchived }
+        blocks = GoalBlocks(engine: engine, goals: goals, plan: engine.streamPlan())
+        fund = engine.emergencyFund
+        cards = engine.includedAccounts.filter { $0.kind == .creditCard }
+    }
+}
+
+private struct GoalsPage: View {
+    @Environment(\.modelContext) private var context
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage("streamColumns") private var columns = false
+    var data: GoalsData
+    var addGoal: () -> Void
+
+    /// The block that's open.
+    @State private var opened: String?
+    /// The goal whose own page is showing.
+    @State private var detail: Goal?
+    @State private var notice: Notice?
+    @State private var housekeeping: Task<Void, Never>?
+    @State private var moves = 0
+    @State private var undone = 0
+
+    /// What just happened, and how each goal was before it.
+    private struct Notice {
+        var id = UUID()
+        var text: String
+        var before: [(goal: Goal, perPaycheck: Double, saved: Double)]
+        /// Money added so far, when it's the same goal again.
+        var added: Double?
+    }
+
+    private static let rowHeight = 50.0
+    /// Words on the blocks are a fixed size, so very large text gets a list instead.
+    private var showsBlocks: Bool { !data.goals.isEmpty && !typeSize.isAccessibilitySize }
+    private var hasCards: Bool { !data.cards.isEmpty }
+
+    var body: some View {
+        StreamPage {
+            StreamHeader(title: "Saved", amount: data.goals.reduce(0) { $0 + $1.savedAmount }) {
+                if !data.goals.isEmpty {
+                    Text("\(data.blocks.monthly.currencyWhole) a month").contentTransition(.numericText(value: data.blocks.monthly))
+                    if data.blocks.unassigned > 0 { Text("\(data.blocks.unassigned.currencyWhole) not assigned").contentTransition(.numericText(value: data.blocks.unassigned)) }
+                }
+            }
+            .animation(Motion.animation(Motion.gentle, reduceMotion: reduceMotion), value: data.blocks.blocks)
+        } stage: {
+            if showsBlocks { field }
+        } listHeader: {
+            if data.goals.isEmpty { StreamListHeader(title: "No goals yet", showsColumns: false) }
+        } content: {
+            if !showsBlocks {
+                VStack(alignment: .leading, spacing: 6) {
+                    if data.goals.isEmpty {
+                        ListNote("Save up for a trip, a laptop, or anything else. Budgy sets part of each paycheck aside and shows when you'll get there.")
+                    }
+                    StreamList(rows: data.goals.compactMap(row), columns: columns)
+                    AddRowButton("Add a goal", action: addGoal)
+                }
+                .padding(.horizontal, 8)
+            }
+            VStack(spacing: 0) {
+                PlainLinkRow(title: "Emergency fund", value: "\(data.fund.monthsCovered.formatted(.number.precision(.fractionLength(1)))) months", height: Self.rowHeight) { EmergencyFundView(fund: data.fund) }
+                if hasCards {
+                    PlainLinkRow(title: "Card debt", value: data.cards.reduce(0) { $0 + max($1.balance, 0) }.currencyWhole, height: Self.rowHeight) { DebtPayoffView(cards: data.cards) }
+                }
+            }
+            .padding(.horizontal, 8)
+            .glassPanel(4)
+            .padding(.top, Color.isGlass ? 8 : 0)
+        }
+        .overlay(alignment: .bottom) { noticeBar }
+        .navigationDestination(item: $detail) { GoalDetailView(goal: $0) }
+        .sensoryFeedback(.success, trigger: moves)
+        .sensoryFeedback(.impact(weight: .light), trigger: undone)
+    }
+
+    // MARK: Blocks
+
+    private var field: some View {
+        let count = data.blocks.blocks.count
+        // Fills the screen down to the rows below it, so the whole page shows at once.
+        let below = 10 + 4 + 32 + Self.rowHeight * (hasCards ? 2 : 1)
+        return GeometryReader { proxy in
+            let least = BlockArrangement.height(count: count, width: proxy.size.width)
+            GoalBlocksField(blocks: data.blocks, size: proxy.size, dragsAnyDirection: proxy.size.height > least + 0.5, opened: $opened,
+                            actions: .init(move: move, change: change, add: add, details: { id in detail = goal(id) }))
+        }
+        .padding(.horizontal, 24)
+        .containerRelativeFrame(.vertical) { height, _ in max(height - below, BlockArrangement.height(count: count, width: 354)) }
+    }
+
+    private func goal(_ id: String) -> Goal? { data.goals.first { $0.id.uuidString == id } }
+
+    // MARK: Changes
+
+    private func move(from: String, to: String, perPaycheck amount: Double) {
+        let changes = [(goal(from), -amount), (goal(to), amount)].compactMap { goal, change in goal.map { (goal: $0, change: change) } }
+        guard amount > 0, !changes.isEmpty else { return }
+        func name(_ id: String) -> String { goal(id)?.name ?? "not assigned" }
+        let text = goal(to) == nil ? "\(name(from)) gets \((amount * data.blocks.paychecks).currencyWhole) less a month"
+            : goal(from) == nil ? "\(name(to)) gets \((amount * data.blocks.paychecks).currencyWhole) more a month"
+            : "\((amount * data.blocks.paychecks).currencyWhole) a month moved to \(name(to))"
+        notice = Notice(text: text, before: changes.map { ($0.goal, $0.goal.contributionPerPaycheck, $0.goal.savedAmount) })
+        for (goal, change) in changes { goal.contributionPerPaycheck = max(goal.contributionPerPaycheck + change, 0) }
+        moves += 1
+        save()
+    }
+
+    private func change(_ id: String, steps: Double) {
+        guard let goal = goal(id) else { return }
+        // Undo would put back an older amount than the one just chosen.
+        notice = nil
+        goal.contributionPerPaycheck = max(goal.contributionPerPaycheck + steps * GoalBlocks.step, 0)
+        save()
+    }
+
+    private func add(_ id: String, amount: Double) {
+        guard let goal = goal(id), goal.remaining > 0 else { return }
+        let amount = min(amount, goal.remaining)
+        if var last = notice, let added = last.added, last.before.first?.goal.id == goal.id {
+            last.added = added + amount
+            last.text = "Added \((added + amount).currencyWhole) to \(goal.name)"
+            notice = last
+        } else {
+            notice = Notice(text: "Added \(amount.currencyWhole) to \(goal.name)", before: [(goal, goal.contributionPerPaycheck, goal.savedAmount)], added: amount)
+        }
+        goal.savedAmount += amount
+        moves += 1
+        save()
+    }
+
+    private func undo() {
+        guard let last = notice else { return }
+        notice = nil
+        for (goal, perPaycheck, saved) in last.before where goal.modelContext != nil {
+            goal.contributionPerPaycheck = perPaycheck
+            goal.savedAmount = saved
+        }
+        undone += 1
+        save()
+    }
+
+    /// Saves now, and lets everything that depends on it catch up once the taps stop, so the blocks never hitch.
+    private func save() {
+        try? context.save()
+        housekeeping?.cancel()
+        housekeeping = Task {
+            try? await Task.sleep(for: .seconds(0.8))
+            if !Task.isCancelled { SyncService.performHousekeeping(context: context) }
+        }
+    }
+
+    private var noticeBar: some View {
+        ZStack {
+            if let notice {
+                NoticeBar(text: notice.text, undo: undo) { if self.notice?.id == notice.id { self.notice = nil } }
+                    .id(notice.id)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 8)
+                    .transition(reduceMotion ? .opacity : .offset(y: 24).combined(with: .opacity))
+            }
+        }
+        .animation(Motion.animation(Motion.standard, reduceMotion: reduceMotion), value: notice?.id)
+    }
+
+    // MARK: List
+
+    private func row(_ goal: Goal) -> StreamRow? {
+        guard let block = data.blocks.blocks.first(where: { $0.goalID == goal.id }) else { return nil }
+        return StreamRow(
+            id: block.id, name: block.name, detail: block.isComplete ? "All saved" : "\(block.month.currencyWhole) a month",
+            value: block.saved, valueText: block.finish,
+            note: "\(block.saved.currencyWhole) of \(block.target.currencyWhole)" + (block.isLate ? ", late" : ""),
+            fraction: block.level, color: block.color, destination: .goal(goal)
+        )
+    }
+}
+
+/// A plain line that opens another screen.
+private struct PlainLinkRow<Destination: View>: View {
+    var title: String
+    var value: String
+    var height: Double
+    @ViewBuilder var destination: () -> Destination
+
+    var body: some View {
+        NavigationLink(destination: destination) {
+            HStack(spacing: 8) {
+                Text(title)
+                Spacer(minLength: 8)
+                Text(value).monospacedDigit()
+                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.inkTertiary)
+            }
+            .font(.subheadline.weight(.semibold))
+            .frame(minHeight: height)
+            .overlay(alignment: .top) { Rectangle().fill(Color.hairline).frame(height: 1) }
+            .contentShape(.rect)
+        }
+        .buttonStyle(.pressable)
+    }
+}
+
+private struct EmergencyFundView: View {
+    var fund: EmergencyFundStatus
+
+    var body: some View {
+        ScrollView {
+            EmergencyFundSection(fund: fund).padding(.horizontal, 16).padding(.bottom, 32)
+        }
+        .budgyCanvas()
+        .navigationTitle("Emergency fund")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// Emergency savings in months of spending covered, with marks at 3 and 6 months.
+private struct EmergencyFundSection: View {
     var fund: EmergencyFundStatus
 
     private var months: Double { fund.monthsCovered }
@@ -97,55 +259,42 @@ private struct EmergencyFundCard: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .center, spacing: 12) {
-                IconBadge(systemImage: "shield.lefthalf.filled", color: .positive, size: 40)
-                Text("Emergency fund")
-                    .font(.headline)
-                Spacer()
-                Text("\(months.formatted(.number.precision(.fractionLength(1)))) mo")
-                    .font(.display(.title2).monospacedDigit())
-                    .foregroundStyle(months >= EmergencyFundStatus.solidMonths ? .positive : .primary)
-                    .contentTransition(.numericText(value: months))
-            }
-
-            GeometryReader { proxy in
-                let width = proxy.size.width
-                ZStack(alignment: .leading) {
-                    Capsule().fill(Color.ink.opacity(0.07))
-                    Capsule()
-                        .fill(Color.positive)
-                        .frame(width: max(width * min(months / EmergencyFundStatus.fullMonths, 1), 6))
-                    // 3-month milestone tick.
-                    Rectangle()
-                        .fill(Color.surface)
-                        .frame(width: 2)
-                        .offset(x: width * EmergencyFundStatus.solidMonths / EmergencyFundStatus.fullMonths - 1)
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Saved").font(.subheadline.weight(.medium)).foregroundStyle(.inkSecondary)
+            MoneyText(fund.amount, size: 38)
+            VStack(alignment: .leading, spacing: 8) {
+                Capsule()
+                    .fill(Color.hairline)
+                    .frame(height: 8)
+                    .overlay {
+                        GeometryReader { proxy in
+                            Capsule().fill(Color.streamSaving).frame(width: proxy.size.width * min(months / EmergencyFundStatus.fullMonths, 1))
+                            Rectangle().fill(Color.canvas).frame(width: 2).offset(x: proxy.size.width / 2 - 1)
+                        }
+                    }
+                    .clipShape(.capsule)
+                    .accessibilityHidden(true)
+                HStack {
+                    Text("\(months.formatted(.number.precision(.fractionLength(1)))) months")
+                    Spacer()
+                    Text("3")
+                    Spacer()
+                    Text("6 months")
+                }
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(.inkSecondary)
+                Text(status).font(.subheadline)
+                if fund.monthlySpending > 0 {
+                    Text(fund.spendingIsEstimated
+                         ? "Based on \(fund.monthlySpending.currencyWhole) a month from your bills and budgets. Savings set aside for other goals don't count."
+                         : "Based on \(fund.monthlySpending.currencyWhole) a month, your average over the last 90 days. Savings set aside for other goals don't count.")
+                        .font(.footnote)
+                        .foregroundStyle(.inkSecondary)
                 }
             }
-            .frame(height: 10)
-            .accessibilityHidden(true)
-
-            HStack {
-                Text("\(fund.amount.currencyWhole) saved")
-                Spacer()
-                Text("3 mo · 6 mo")
-            }
-            .font(.caption.weight(.medium))
-            .foregroundStyle(.secondary)
-
-            Text(status)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            Text(fund.spendingIsEstimated
-                 ? "Based on \(fund.monthlySpending.currencyWhole)/mo from your bills and budgets. Savings earmarked for other goals don't count."
-                 : "Based on \(fund.monthlySpending.currencyWhole)/mo, your average spending over the last 90 days. Savings earmarked for other goals don't count.")
-                .font(.caption)
-                .foregroundStyle(.tertiary)
+            .padding(.top, 6)
+            .fixedSize(horizontal: false, vertical: true)
         }
-        .card()
         .accessibilityElement(children: .combine)
     }
 }
@@ -192,60 +341,6 @@ struct GoalStatus {
     }
 }
 
-private struct GoalsSummary: View {
-    @Environment(\.themeColor) private var themeColor
-    var goals: [Goal]
-
-    var body: some View {
-        let saved = goals.reduce(0) { $0 + $1.savedAmount }
-        let target = goals.reduce(0) { $0 + $1.targetAmount }
-        let perPaycheck = goals.reduce(0) { $0 + $1.contributionPerPaycheck }
-        HStack(alignment: .center, spacing: 18) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Saved toward goals")
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(.secondary)
-                MoneyText(saved, size: 48)
-                Text("of \(target.currencyWhole) across \(goals.count) goal\(goals.count == 1 ? "" : "s") · \(perPaycheck.currencyWhole) per paycheck")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            }
-            Spacer(minLength: 0)
-            ProgressRing(progress: target > 0 ? saved / target : 0, color: themeColor, lineWidth: 5, seed: 41)
-                .frame(width: 76, height: 76)
-        }
-        .padding(.top, 4)
-    }
-}
-
-private struct GoalTile: View {
-    var goal: Goal
-    var status: GoalStatus
-
-    var body: some View {
-        let color = BudgyColor.named(goal.colorName)
-        VStack(alignment: .leading, spacing: 12) {
-            ZStack {
-                ProgressRing(progress: goal.progress, color: color, lineWidth: 4, seed: goal.systemImage.stableHash)
-                Image(systemName: goal.systemImage)
-                    .font(.title3.weight(.medium))
-                    .foregroundStyle(color)
-            }
-            .frame(width: 76, height: 76)
-            .frame(maxWidth: .infinity)
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(goal.name).font(.display(.headline)).lineLimit(1)
-                Text("\(goal.savedAmount.currencyWhole) of \(goal.targetAmount.currencyWhole)")
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
-            }
-            Tag(status.label, color: status.color)
-        }
-        .card()
-    }
-}
-
 struct GoalDetailView: View {
     @Environment(\.modelContext) private var context
     @Bindable var goal: Goal
@@ -282,10 +377,11 @@ struct GoalDetailView: View {
 
                         HStack {
                             Button("Add Money", systemImage: "plus") { adjustment = .add }
-                                .buttonStyle(.glassProminent)
-                                .foregroundStyle(.white)
+                                .buttonStyle(.actionProminent)
+                                .tint(.streamSpending)
+                                .foregroundStyle(.onStream)
                             Button("Withdraw", systemImage: "minus") { adjustment = .withdraw }
-                                .buttonStyle(.glass)
+                                .buttonStyle(.action)
                         }
                     }
                     .frame(maxWidth: .infinity)
@@ -320,7 +416,7 @@ struct GoalDetailView: View {
                             .tint(color)
                         if let finish = engine.projectedCompletion(for: goal, perPaycheck: whatIf) {
                             let current = status.projectedDate
-                            Text("You'd finish **\(finish.formatted(.dateTime.month(.wide).year()))**" + comparison(finish, current))
+                            Text("You'd finish \(Text(finish.formatted(.dateTime.month(.wide).year())).bold())\(comparison(finish, current))")
                                 .font(.subheadline)
                         } else {
                             Text("Move the slider to see when you'd finish.")
@@ -332,7 +428,7 @@ struct GoalDetailView: View {
                                 try? context.save()
                                 SyncService.performHousekeeping(context: context)
                             }
-                            .buttonStyle(.glass)
+                            .buttonStyle(.action)
                         }
                     }
                     .card()
@@ -385,7 +481,7 @@ private struct GoalAdjustSheet: View {
                     Section {
                         TextField("Amount", value: $amount, format: .currency(code: "USD"))
                             .keyboardType(.decimalPad)
-                            .font(.system(.largeTitle, design: .serif))
+                            .font(.display(.largeTitle))
                     } footer: {
                         Text(isWithdrawal
                              ? "Un-earmarks money from this goal. Nothing moves in your bank."

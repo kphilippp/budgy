@@ -97,11 +97,12 @@ final class SyncService {
     func connectBank(
         investments: Bool,
         reconnecting itemID: String? = nil,
+        cardDetails: Bool = false,
         context: ModelContext,
         authenticate: (URL) async throws -> Void
     ) async throws -> [String]? {
         guard let api else { throw APIError.signedOut }
-        let session = try await api.createLink(investments: investments, itemID: itemID)
+        let session = try await api.createLink(investments: investments, itemID: itemID, cardDetails: cardDetails)
         guard let url = URL(string: session.hostedLinkUrl) else { throw APIError.unexpectedResponse }
         // Closing the sheet early doesn't mean nothing happened, so ask the server either way.
         try? await authenticate(url)
@@ -407,27 +408,56 @@ final class SyncService {
             }
             context.insert(item)
             // Link the history so price-change tracking and budgets work right away.
-            for transaction in transactions where transaction.recurringItem == nil
-                && (transaction.kind == .expense || transaction.kind == .contribution)
-                && detector.matches(key: transaction.displayName.merchantKey, item: item) && transaction.amount > 0 {
-                transaction.recurringItem = item
-            }
+            candidate.charges.forEach { $0.recurringItem = item }
             CategoryRole.applyGroup(for: item, categories: categories)
         }
     }
 
-    /// Creates a pay schedule from detected paychecks if you haven't set one up.
-    static func inferPaySchedule(context: ModelContext) {
-        guard ((try? context.fetch(FetchDescriptor<PaySchedule>())) ?? []).isEmpty else { return }
-        let paychecks = ((try? context.fetch(FetchDescriptor<Transaction>())) ?? [])
-            .filter { $0.kind == .income }
-            .sorted { $0.date < $1.date }
-        guard paychecks.count >= 2, let last = paychecks.last else { return }
-        let gaps = zip(paychecks.dropFirst(), paychecks).map { $0.date.timeIntervalSince($1.date) / 86_400 }
-        let medianGap = gaps.sorted()[gaps.count / 2]
-        let frequency = [Frequency.weekly, .biweekly, .semimonthly, .monthly].min { abs($0.approximateDays - medianGap) < abs($1.approximateDays - medianGap) } ?? .biweekly
-        let schedule = PaySchedule(employerName: last.displayName, frequency: frequency, anchorPayDate: last.date, estimatedAmount: -last.amount, matchText: last.displayName.merchantKey)
-        context.insert(schedule)
+    /// Sets up your paycheck from what the bank shows, or fixes a setup that took interest or a test
+    /// deposit for pay. Never changes one that works, or an amount you typed.
+    @discardableResult
+    static func inferPaySchedule(context: ModelContext, engine: FinanceEngine? = nil) -> Bool {
+        let engine = engine ?? FinanceEngine.fetch(from: context)
+        guard let source = engine.paySources.first(where: \.isLikely) else { return false }
+        if let schedule = engine.schedule {
+            let works = engine.paySources.contains { source in
+                source.deposits.contains { PaycheckRule.matches(name: $0.name, merchant: $0.merchant, rule: schedule.matchText) }
+            }
+            guard !works, schedule.baseAmountOverride <= 0 else { return false }
+        } else if source.deposits.count < 2 {
+            return false
+        }
+        usePaycheck(source, context: context)
+        return true
+    }
+
+    /// Makes these deposits your paychecks: past ones, and any that start the same way from now on.
+    static func usePaycheck(_ source: PaySource, context: ModelContext) {
+        let schedule = (try? context.fetch(FetchDescriptor<PaySchedule>()))?.first ?? {
+            let new = PaySchedule(employerName: source.name, frequency: .biweekly, anchorPayDate: source.last, estimatedAmount: source.usual)
+            if UserDefaults.standard.bool(forKey: SettingsKeys.skippedSavings) { new.savingsRate = 0 }
+            context.insert(new)
+            return new
+        }()
+        schedule.employerName = source.name
+        schedule.matchText = source.rule
+        schedule.estimatedAmount = source.usual
+        schedule.baseAmountOverride = 0
+        schedule.anchorPayDate = source.last
+        if let frequency = source.frequency { schedule.frequency = frequency }
+        markPaychecks(rule: source.rule, context: context)
+        try? context.save()
+    }
+
+    /// Banks sometimes file pay as a transfer or a refund. Anything matching your rule is income.
+    static func markPaychecks(rule: String, context: ModelContext) {
+        let transactions = (try? context.fetch(FetchDescriptor<Transaction>(predicate: #Predicate { $0.amount < 0 }))) ?? []
+        for transaction in transactions where transaction.kind != .income && transaction.account?.kind != .creditCard
+            && PaycheckRule.matches(name: transaction.name, merchant: transaction.merchant, rule: rule) {
+            transaction.kind = .income
+            transaction.category = nil
+            transaction.needsCategoryReview = false
+        }
     }
 
     private static func kind(for account: BankFeed.RemoteAccount) -> AccountKind {
@@ -448,17 +478,44 @@ final class SyncService {
 
     // MARK: Housekeeping
 
+    /// Matches recent charges to bills, including ones first seen while pending, and once ever puts old refunds right.
+    private static func settleBankCharges(context: ModelContext, recurring: [RecurringItem]) {
+        let since = Calendar.current.date(byAdding: .day, value: -35, to: .now) ?? .now
+        let recent = (try? context.fetch(FetchDescriptor<Transaction>(predicate: #Predicate { $0.date >= since && $0.plaidTransactionID != "" }))) ?? []
+        let categories = (try? context.fetch(FetchDescriptor<Category>())) ?? []
+        if !recurring.isEmpty { RecurringDetector().link(recent, to: recurring, categories: categories) }
+
+        let key = "hasFixedRefunds"
+        guard !recent.isEmpty, !UserDefaults.standard.bool(forKey: key) else { return }
+        let moneyIn = (try? context.fetch(FetchDescriptor<Transaction>(predicate: #Predicate { $0.amount < 0 && $0.plaidTransactionID != "" }))) ?? []
+        let rules = (try? context.fetch(FetchDescriptor<MerchantRule>())) ?? []
+        Categorizer(categories: categories, rules: rules, schedule: nil).fixRefunds(in: moneyIn)
+        UserDefaults.standard.set(true, forKey: key)
+    }
+
+    /// Keeps the day the budget month starts where it is. Guessing again after every card payment would
+    /// move the month whenever you pay on a different day.
+    static func pinMonthStart(engine: FinanceEngine, context: ModelContext) {
+        guard let schedule = engine.schedule, schedule.budgetCycleDay == 0 else { return }
+        schedule.budgetCycleDay = engine.budgetCycleDay
+        try? context.save()
+    }
+
     /// Work that runs after every launch and sync, with or without Plaid:
     /// rolls past-due recurring items forward, refreshes reminders, and updates the widget.
     static func performHousekeeping(context: ModelContext) {
         let startOfToday = Calendar.current.startOfDay(for: .now)
         let recurring = (try? context.fetch(FetchDescriptor<RecurringItem>())) ?? []
+        settleBankCharges(context: context, recurring: recurring)
         for item in recurring where item.nextDueDate < startOfToday {
             item.rollForward(past: startOfToday.addingTimeInterval(-1))
         }
         try? context.save()
 
-        let engine = FinanceEngine.fetch(from: context)
+        var engine = FinanceEngine.fetch(from: context)
+        if inferPaySchedule(context: context, engine: engine) { engine = FinanceEngine.fetch(from: context) }
+        // During setup the day is still being asked.
+        if UserDefaults.standard.bool(forKey: SettingsKeys.onboarded) { pinMonthStart(engine: engine, context: context) }
         SnapshotStore.write(engine: engine)
         Task { await NotificationService.shared.reschedule(recurring: recurring, engine: engine) }
     }

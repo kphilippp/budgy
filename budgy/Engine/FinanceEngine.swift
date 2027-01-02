@@ -10,6 +10,8 @@ struct UpcomingCharge: Identifiable {
     var date: Date
     var source: Source
     var systemImage: String
+    /// Budgy spotted this one and you haven't confirmed it yet.
+    var isFound = false
 }
 
 /// The full Safe to Spend calculation, kept itemized so the UI can explain itself.
@@ -25,7 +27,14 @@ struct SafeToSpendResult {
 
     var upcomingTotal: Double { billReserve }
     var billReserve: Double { upcoming.filter { $0.source == .bill || $0.source == .subscription }.reduce(0) { $0 + $1.amount } }
+    /// The part of `billReserve` that Budgy found and you haven't confirmed.
+    var foundReserve: Double { upcoming.filter(\.isFound).reduce(0) { $0 + $1.amount } }
     var savingsReserve: Double { goalReserve }
+
+    /// Says when unconfirmed bills are held back, and what to do if one is wrong.
+    static func foundNote(_ amount: Double) -> String? {
+        amount >= 1 ? "Includes \(amount.currencyWhole) of bills Budgy found. If one isn't yours, remove it on Today." : nil
+    }
 
     var amount: Double { cash - cardOwed - upcomingTotal - goalReserve - checkingBuffer + expectedIncome }
 
@@ -90,6 +99,7 @@ struct FinanceEngine {
     var schedule: PaySchedule?
     var now: Date = .now
     var calendar: Calendar = .current
+    let paycheckCache = PaycheckCache()
 
     /// Accounts and transactions the user has chosen to include in Budgy.
     var includedAccounts: [Account] { accounts.filter { !$0.isHidden } }
@@ -101,26 +111,19 @@ struct FinanceEngine {
     // MARK: Paychecks
 
     var payCycle: PayCycle {
-        if let schedule { return PayCycle(schedule: schedule, calendar: calendar) }
+        if let schedule {
+            let cycle = PayCycle(schedule: schedule, calendar: calendar)
+            // Banks post early around weekends and holidays. Count from the day the last check really landed.
+            guard cycle.frequency == .weekly || cycle.frequency == .biweekly, let last = paychecks.first?.date else { return cycle }
+            let expected = cycle.period(containing: last), day = calendar.startOfDay(for: last)
+            let isNear = [expected.start, expected.end].contains { abs(calendar.dateComponents([.day], from: $0, to: day).day ?? 99) <= 3 }
+            return isNear ? PayCycle(frequency: cycle.frequency, anchor: day, calendar: calendar) : cycle
+        }
         return PayCycle(frequency: .biweekly, anchor: now, calendar: calendar)
     }
 
     var currentPeriod: PayPeriod { payCycle.period(containing: now) }
     var nextPayday: Date { currentPeriod.end }
-
-    var paychecks: [Transaction] {
-        includedTransactions.filter { $0.kind == .income }.sorted { $0.date > $1.date }
-    }
-
-    /// The onboarding estimate is the initial base. Any lower paycheck seen later
-    /// becomes the new base, while larger checks remain extra pay.
-    var basePaycheck: Double {
-        if let schedule, schedule.baseAmountOverride > 0 { return schedule.baseAmountOverride }
-        let detected = paychecks.map { -$0.amount }.filter { $0 > 0 }.min()
-        let provided = schedule?.estimatedAmount ?? 0
-        if provided > 0, let detected { return min(provided, detected) }
-        return detected ?? provided
-    }
 
     /// Paychecks with pay above your base that you haven't assigned yet.
     var unassignedExtraPay: [(transaction: Transaction, extra: Double)] {
@@ -142,7 +145,8 @@ struct FinanceEngine {
               let paycheck = paychecks.first,
               currentPeriod.contains(paycheck.date),
               schedule.lastSavingsTransferPaycheckID != paycheck.id else { return nil }
-        let amount = basePaycheck * min(max(schedule.savingsRate, 0), 1)
+        // A short check gives a smaller share.
+        let amount = min(basePaycheck, -paycheck.amount) * min(max(schedule.savingsRate, 0), 1)
         return amount > 0 ? (paycheck, amount.rounded(toPlaces: 2)) : nil
     }
 
@@ -161,26 +165,33 @@ struct FinanceEngine {
         goals.filter { !$0.isArchived && !$0.isComplete && $0.contributionPerPaycheck > 0 && !$0.isFunded(forPeriodStarting: currentPeriod.start) }
     }
 
+    /// Bills Budgy found count before you confirm them, so the number is never too high.
+    /// Found savings transfers wait for you: the savings reserve already protects that money.
     func safeToSpend(until date: Date? = nil) -> SafeToSpendResult {
         let until = calendar.startOfDay(for: date ?? nextPayday)
         let today = calendar.startOfDay(for: now)
         var upcoming: [UpcomingCharge] = []
 
         for item in recurring {
-            for due in item.upcomingDueDates(through: until) where due >= today {
+            for due in item.upcomingDueDates(through: until, includingUnreviewed: item.kind != .payYourselfFirst) where due >= today {
                 let source: UpcomingCharge.Source = switch item.kind {
                 case .bill: .bill
                 case .subscription: .subscription
                 case .payYourselfFirst: .payYourselfFirst
                 }
-                upcoming.append(UpcomingCharge(name: item.name, amount: item.amount, date: due, source: source, systemImage: item.systemImage))
+                upcoming.append(UpcomingCharge(name: item.name, amount: item.amount, date: due, source: source, systemImage: item.systemImage, isFound: item.needsReview))
             }
         }
 
-        // Card purchases already count as spent, so reserve the whole card balance.
-        for card in accounts where card.kind == .creditCard && !card.isHidden && card.balance > 0 {
+        // Card purchases already count as spent, so reserve the whole card balance. A payment on its way isn't reserved twice.
+        let payments = cardPayments
+        var cardOwed = 0.0
+        for card in accounts where card.kind == .creditCard && !card.isHidden {
+            let reserve = cardReserve(card, payments: payments)
+            cardOwed += reserve
+            guard reserve > 0 else { continue }
             let due = card.nextPaymentDueDate(after: now) ?? until
-            upcoming.append(UpcomingCharge(name: "\(card.name) payment", amount: card.balance, date: due, source: .creditCard, systemImage: "creditcard.fill"))
+            upcoming.append(UpcomingCharge(name: "\(card.name) payment", amount: reserve, date: due, source: .creditCard, systemImage: "creditcard.fill"))
         }
 
         // Future paydays before the target date bring in base pay but also goal contributions.
@@ -203,12 +214,13 @@ struct FinanceEngine {
         return SafeToSpendResult(
             untilDate: until,
             cash: spendableCash,
-            cardOwed: creditCardOwed,
+            cardOwed: cardOwed,
             upcoming: upcoming.sorted { $0.date < $1.date },
             expectedIncome: basePaycheck * Double(futurePaydays.count),
             paydaysBeforeDate: futurePaydays.count,
             goalReserve: goalReserve,
-            checkingBuffer: max(schedule?.checkingBuffer ?? 500, 0)
+            // With nothing in Budgy yet, there's no checking to keep a cushion in.
+            checkingBuffer: accounts.isEmpty ? 0 : max(schedule?.checkingBuffer ?? 500, 0)
         )
     }
 
@@ -372,7 +384,10 @@ struct FinanceEngine {
     func projectedCompletion(for goal: Goal, perPaycheck: Double) -> Date? {
         guard perPaycheck > 0 else { return nil }
         if goal.remaining <= 0 { return now }
-        let paychecksNeeded = Int((goal.remaining / perPaycheck).rounded(.up))
+        let needed = (goal.remaining / perPaycheck).rounded(.up)
+        // Past fifty years or so a date means nothing, and stepping to it would be slow.
+        guard needed <= 1_300 else { return nil }
+        let paychecksNeeded = Int(needed)
         var date = nextPayday
         for _ in 1..<max(paychecksNeeded, 1) { date = payCycle.frequency.advance(date, calendar: calendar) }
         return date

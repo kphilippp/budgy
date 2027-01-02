@@ -43,7 +43,7 @@ nonisolated enum SnapshotStore {
             safeToSpend: result.left,
             dailyAllowance: result.perDay,
             daysUntilPayday: result.daysRemaining,
-            nextPayday: result.period.end,
+            nextPayday: result.safeUntilDate,
             netWorth: engine.netWorth,
             nextChargeName: nextCharge?.name,
             nextChargeAmount: nextCharge?.amount,

@@ -284,12 +284,13 @@ extension APIClient {
     }
 
     /// Starts Plaid Hosted Link. Pass `itemID` to reconnect a bank that needs attention.
-    func createLink(investments: Bool, itemID: String? = nil) async throws -> LinkSession {
+    /// `cardDetails` asks a bank that's already connected to also share its cards' statement and due dates.
+    func createLink(investments: Bool, itemID: String? = nil, cardDetails: Bool = false) async throws -> LinkSession {
         struct Body: Encodable {
             let kind: String
             let itemId: String?
         }
-        return try await post("/link/create", body: Body(kind: investments ? "investments" : "bank", itemId: itemID))
+        return try await post("/link/create", body: Body(kind: cardDetails ? "card_details" : investments ? "investments" : "bank", itemId: itemID))
     }
 
     func completeLink(_ linkToken: String) async throws -> LinkResult {

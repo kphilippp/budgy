@@ -1,145 +1,172 @@
 ---
 name: budgy-design
-description: Budgy's "Tidewater" design language and craft rules for its SwiftUI iOS app — mineral palette and sea-glass accent, New York serif display type and typeset money, pebble icons, panels and mist canvas, charts, motion tokens, springs, gestures, haptics, Liquid Glass, Dynamic Type, copy, and accessibility. Use whenever building, restyling, polishing, animating, or reviewing any SwiftUI view in Budgy, adding a screen or component, or when the user asks to make something look or feel nicer. This is the primary design skill for this repo; it routes to narrower skills (gestures, choreograph, break-ui, write-swift, learn-taste, budgy-finance) when a task needs depth.
+description: Budgy's "Streams" design language and craft rules for its SwiftUI iOS app — income pouring into bills, spending and saving; Figtree type; plain paper and deep stream colors; the stream engine, lists, custom tab icons, motion tokens, gestures, haptics, Dynamic Type, copy, and accessibility. Use whenever building, restyling, polishing, animating, or reviewing any SwiftUI view in Budgy, adding a screen or component, or when the user asks to make something look or feel nicer. This is the primary design skill for this repo; it routes to narrower skills (gestures, choreograph, break-ui, write-swift, learn-taste, budgy-finance) when a task needs depth.
 ---
 
-# Budgy Design — Tidewater
+# Budgy design: Streams
 
-Budgy is a calm money app. People open it to answer one question — *what can I spend?* — often
-while slightly anxious. The design language, **Tidewater**, is cool, mineral, and organic:
-misty paper or deep harbor ink underneath, one tide-blue accent, serif figures set like a
-statement, and soft irregular "pebbles" where other apps use circles and squares. Every decision
-serves **confidence and calm**: the number is clear, the interface responds instantly, nothing
-moves without a reason, and important moments (payday, a goal funded, a bill paid) are felt.
+Income pours in at the top and splits into where it goes. That one picture runs through the whole
+app: the same streams re-route from page to page. The look is **clean, professional, information
+rich, and very smooth**. The user rejected childish (pebbles, sea scenes, cartoon coins) and sparse;
+they care most about motion that never steps, jumps, or shows a gap.
 
-The motion and gesture rules are the SwiftUI translation of Apple's WWDC guidance
-(`../apple-design/SKILL.md`, written for the web — read it for the *why*, use this file for the
-*how*) plus Emil Kowalski's motion rules. When a web-flavored skill conflicts with this file, this
-file wins.
+Approved reference: `build/motion-study/app/index.html` (local only, not in git). When a
+web-flavored skill conflicts with this file, this file wins.
 
-Platform: iOS 27.2+, SwiftUI, Liquid Glass, Swift 6 with main-actor-by-default. Dark mode is the
-default appearance; every screen must also be checked in light mode.
+Status: every screen is on Streams. Small forms (add a bill, add a purchase, paycheck settings) are still
+system lists on the canvas color; that's fine. Don't add screens in the old panel style.
+
+Platform: iOS 27.2+, SwiftUI. Check every screen in light **and** dark.
 
 ## Where things live
 
 | Thing | File |
 |---|---|
-| Palette: `Color.canvas/surface/ink…`, organic hues, semantics, `Color(light:dark:)` | `budgy/Views/Components/Palette.swift` |
-| `AppTheme` accents, `BudgyColor`, `.card()`, `IconBadge`, `SectionHeader`, `BudgetBar`, `ProgressBar`, `ProgressRing` | `budgy/Views/Components/Theme.swift` |
-| `Motion`, `Radius`, `Pebble`, `Font.display`, `MoneyText`, `heroNumber`, `scaledFont`, `BudgyBackground`, `.budgyCanvas()`, `.budgyList()`, `.budgyRows()`, `.fieldStyle()`, `Tag`, `Haptics`, `.pressable` | `budgy/Views/Components/DesignSystem.swift` |
-| Navigation title fonts (New York via UIKit appearance) | `budgy/MyApp.swift` |
-| Rules learned from the user's corrections | `DESIGN.md` at the repo root (written by `learn-taste`; read it first if it exists) |
-
-Always reuse these. Never add a second card style, radius, spring, font helper, or a raw color.
+| Month totals behind every stream (`StreamPlan`), marking bills paid | `budgy/Engine/StreamPlan.swift` |
+| `Ribbon`, `StreamSource`, `StreamScene`, `StreamMath` (widths, paging, spring, lanes) | `budgy/Views/Streams/StreamScene.swift` |
+| `StreamField` (view) and `StreamSimulation` (movement and drawing) | `budgy/Views/Streams/StreamField.swift` |
+| `StreamRow`, `StreamList` (rows or two columns), `ColumnsButton` | `budgy/Views/Streams/StreamList.swift` |
+| `StreamTabBar`, `StreamIcon` | `budgy/Views/Streams/StreamTabBar.swift` |
+| `StreamPage`, `StreamHeader`, `StreamListHeader`, `FactStrip`, `PageSection`, `FigureRow`, `LinkRow`, `ListNote` | `budgy/Views/Streams/StreamPage.swift` |
+| Full-screen moments: `StreamStage`, `StageTitle`, `StageButtonStyle`, `StageLinkStyle`, `StreamGrip` | `budgy/Views/Streams/StreamStage.swift` |
+| Detail screens: `DetailHeader`, `NoticeLabel`, `TextTabs`, `LedgerRow`, `ControlRow`, `LedgerHeading`, `HistoryStreams` | `budgy/Views/Streams/DetailParts.swift` |
+| A stream that changes width as it runs down (months, 90 days, debt): `River`, `RiverField` | `budgy/Views/Streams/River.swift` |
+| Budget's river: numbers and shape (`BudgetRiver`), pinch, drag and settling (`RiverLens`), making it taller (`RiverHeight`), drawing (`BudgetRiverField`) | `budgy/Views/Budget/` |
+| Dragging sideways inside a scrolling page | `budgy/Views/Streams/SidewaysPan.swift` |
+| Ask Budgy: the conversation, and the picture drawn from the same numbers as the answer (`AdvisorTopic`, `AnswerPicture`) | `budgy/Advisor/` |
+| The logo opening: `BudgyMark`, `OpeningView`, `Opening` (its launch-screen twin is `LaunchMark` in the assets) | `budgy/Views/Streams/Opening.swift` |
+| How a page describes its streams (the pattern to copy) | `TodayStreams`, `AccountStreams`, each beside its page |
+| Goals' blocks: amounts and how they pack (`GoalBlocks`, `BlockArrangement`), drawing and dragging (`GoalBlocksField`) | `budgy/Views/Goals/` |
+| Colors | `budgy/Views/Components/Palette.swift` |
+| Figtree text styles, `MoneyText`, `Motion`, `Radius`, `.budgyCanvas()`, `Haptics`, `.pressable` | `budgy/Views/Components/DesignSystem.swift` |
+| `.card()`, `SectionHeader`, `BudgetBar`, `ProgressBar` | `budgy/Views/Components/Theme.swift` |
 
 ## Routing
 
 | Task | Also load |
 |---|---|
 | A drag, swipe, sheet, fling, hold-to-confirm | `gestures` (then translate with §6) |
-| Several things animating together; onboarding and payday flows | `choreograph` |
-| Onboarding structure (value moment first, branching, permission timing) | `onboarding-generator` (adapt its templates to Tidewater; never replace this file's tokens) |
-| SwiftUI animation APIs: PhaseAnimator, KeyframeAnimator, zoom transitions, symbol effects | `swiftui-animation`, `swiftui-motion` (+ `motion-principles`, `mobile-principles`), `animation-patterns` |
-| General SwiftUI code review (modern APIs, performance, accessibility) | `swiftui-pro` |
-| "What could animate here?" | `find-animation-opportunities` |
-| Reviewing a motion diff | `review-animations` |
-| Stress-testing a screen with real-world data | `break-ui` (one `#Preview` per dataset; data enters via `SampleData` / `DemoBankService`) |
+| Several things animating together; onboarding and payday | `choreograph` |
+| SwiftUI animation APIs | `swiftui-animation`, `swiftui-motion`, `animation-patterns` |
+| General SwiftUI review | `swiftui-pro` |
+| Stress-testing a screen | `break-ui` |
 | Copy or logic for savings, credit, investing, subscriptions | `budgy-finance` |
 | Concurrency, models, tests, logging | `write-swift` |
-| End of a design session | `learn-taste` (writes rules to `DESIGN.md`) |
 
----
+## 1. Streams
 
-## 1. Color
+- A page builds a `StreamScene` from data; `StreamField` carries the picture there. Never animate a
+  ribbon by hand. Same `id` = the stream glides; new `id` = the old one drains and a new one pours. Splits never pour on their own beside
+  their stream: they run on out of it once it has landed (`StreamPour`).
+- **Totals come only from `StreamPlan`.** Widths at the top are true proportions. Landings use
+  `StreamMath.roomy` so every name fits.
+- **Too many to fit:** the biggest few get a stream and the rest share "N more"; tapping it shows the
+  next set (`StreamMath.page`).
+- A split hangs from its parent with `branch`, so lines run through the join unbroken.
+- **Opening a stream:** its own amount and name fade away, then the splits come apart from the bottom
+  (`StreamMath.zip`), their color rising with them. An open stream never shows its name or total: the splits and the
+  list below say it. The streams beside it keep about 58 points, never a sliver.
+- **Words on a stream** sit on a soft fade of that stream's own color (`calm` in `StreamField`), clipped to
+  the stream. Never a box.
+- White lines keep fixed lanes and only fade in or out. Movement is a critically damped spring that is
+  identical at 60 and 120 Hz. No bounce, ever.
+- **What each page's streams mean:** Today, income into bills, spending and saving. Budget, one
+  river across the month, as wide as you were spending; the banks are an even day. Past them the river gets a red edge, never a red fill: the streams keep their colors and carry their own amounts. A wider stretch is always drawn wider, and inside the river small groups get extra room beside big ones (`BudgetRiver.sharing`), more so when it is stretched taller. Stretching makes it take up more of the page and pushes the list down until it fills what's on screen; from there the page holds still and only the river inside thickens. Nothing is ever cut off: `RiverHeight.thickness` draws thin stretches 1.6 times thicker and eases thick ones off near the edges, the same for the banks. Zoomed out, each week is one level width; days show only zoomed in. A pinch
+  stretches it into days under the fingers and only settles when they lift or reach the end; tapping a week and the "Day by
+  day" button do the same. Opening a group leaves only its water between its own banks. Sort has no
+  streams: see below. Goals has no
+  streams either: see Blocks below. Accounts, everything you have pouring into one bar, then
+  into yours and owed.
+- **Walkthrough:** stops live in `Tour.stops` (`Views/Tour.swift`). Mark anything new it should light with `.tourSpot(_:)`,
+  and give a stop `emptyText` when its page can be empty. The light goes to where a thing *will* be after scrolling, so
+  it moves once. A stop on another page lights that page's tab first. `action` makes a stop hands-on: taps reach what's lit.
+- **Flows (setup, payday):** one `StreamStage` for the whole flow, never a new field per step. Keep a
+  stream's id when it means the same thing on the next step, so it bends instead of draining. White
+  button on a stream, ink button on the page. Changing the logo means changing `BudgyMark` and both
+  `LaunchMark` files, or the launch jumps.
+- **Dragging a stream:** set `isHeld` so its top edge is exactly under the finger, and raise `stiffness`
+  so the rest keeps up. Show the result live in the list, save once on release, and put everything back
+  if the system cancels the touch. Every drag also needs buttons that do the same thing.
+- **Doesn't fit:** when the plan is over income, the income bar stops short and a dashed clay outline
+  marks the gap. An overspent group is never marked on its stream (the user found
+  that useless). Today's list turns the amount red, with no words
+  (`isOverQuiet`); Budget's says "$333 over". In both, its bar keeps the group's color up to the budget and turns clay past it (`overBy`).
+- **Empty:** a zero stream is a quiet `.hairline` ribbon with no moving lines. With no splits the field
+  gets shorter. Say what to do next in the list below.
+- Streams pause off screen. Read `isPaused` in `body`, never inside a `GeometryReader`, and give the
+  `TimelineView` `.id(isPaused)`: otherwise a stream can miss its start and stay blank.
+- A pushed page never owns a `@Query` itself: put it in a private inner page (see `FoundView`), or the app
+  can freeze redrawing.
+- Do the month's math once per data change, never on a tap (`TodayData`): it causes a hitch.
+- Words in a stream are fixed size, so the list below must repeat them at the person's text size, and
+  each ribbon needs an `accessibilityLabel`.
 
-**Never use system colors** (`.green`, `.red`, `.orange`, `.blue`, `Color.gray`, `.white` text on
-color…). Use the palette; each token has a light and a dark value.
+## 2. Page layout
 
-| Role | Token |
-|---|---|
-| Page | `.canvas` (misty paper / harbor ink) — via `.budgyCanvas()` or `BudgyBackground`, never a raw fill |
-| Panels | `.surface`; floating things (swipe card, fields) `.surfaceRaised` |
-| Edges, dividers | `.hairline` — `Divider().overlay(Color.hairline)` |
-| Text | inherits `.ink` from the root; use `.secondary` / `.tertiary` for hierarchy (they derive from ink) |
-| Accent | `@Environment(\.themeColor)` (user-chosen; default Tide Blue) and `.tint` — never `Color.accentColor` |
-| Safe, saved, on track | `.positive` (moss) |
-| Due soon, near a limit, needs a look | `.caution` (ochre) |
-| Over, negative, late | `.negative` (clay) |
-| Categories, goals, accounts | `BudgyColor.named(_:)`, `BudgyColor.forAccount(_:)` — organic hues: lake, moss, ochre, rosehip, heather, eucalyptus, dusk, clay, wheat, sage, glacier, bark, stone |
+`StreamPage` on every page: the key number, its line of context and one attention line stay pinned at the
+top, up to three facts stay pinned at the bottom, and **everything between them scrolls together: the
+streams, the list heading and the list**. The user asked for this; never pin the streams. At accessibility text sizes and in
+landscape the whole page scrolls. Lists use `StreamList`; the columns choice is shared by every page
+(`@AppStorage("streamColumns")`). Groups on Today and Budget have their own choice (`SettingsKeys.groupColumns`, two columns at first):
+icon, name and amount over its bar. Names are the same size in one column and two (the user asked): a long one
+ends in an ellipsis, and never wraps or shrinks. From `.xxLarge` text up, lists keep to one column (`fitsColumns`). Both pages list them biggest first
+(`StreamPlan.spendingBySize`), so they never rearrange between pages.
 
-Rules:
-- The interface stays ~90% neutral. Color carries meaning, never decoration.
-- No gradients on fills (`.gradient` is banned). The only gradients are the mist, a chart's area
-  fade, and nothing else.
-- **Dark-mode hues are light pastels.** Never put white text on a category hue. Prominent buttons
-  use the accent only — it is tuned (mid-tone in dark, deep in light) to carry a white label.
-- Stored names never change: `AppTheme` raw values (`teal`, `blue`…) and `BudgyColor.palette`
-  strings (`"blue"`, `"green"`…) are persisted; only their colors and titles may change.
+**Credit on Today** (`TodayCredit`): one compact tile (the user asked): the total and the score share one line, then each card by name, fullest first, with a mark at 30%.
+More than four cards show three and a line about the rest. A card with no limit is always named, never silently left out of the total.
 
-## 2. Typography
+**Today → Budget** (`BudgetFlow`, `FlowWater`): the first time each time the app is opened, Spending pours
+into Budget's river over 1.6 seconds. It builds speed, then holds it, and never runs backward. Every later switch between the two, either way, is a 0.6 second wash (`FlowWash`): the new page's streams run in and take the old picture with them, and tapping back partway turns it around. Other tabs switch at once, and so do these two with Reduce Motion on. The pour is one body of water that leaves
+gently, its lines drift at one speed, and it runs straight into each week's known width. Keep moves long
+and overlapping; never fade something in where it could flow in. Splits are one solid color from the
+line where they leave their parent, never a blend.
 
-- **New York serif for display, SF for everything else.** `Font.display(.title3)` for section
-  titles, `.display(.largeTitle)` for screen-level headlines in flows, `.display(.headline)` for
-  names on tiles. Navigation titles are already New York (set in `MyApp`).
-- **Money is typeset with `MoneyText(amount, size:showsCents:)`** — serif figures with a small,
-  raised currency symbol (and cents), tabular digits, rolling transitions, a proper minus sign,
-  Dynamic Type scaling, and an accessibility label. Use it for every hero or headline amount:
-  64 (Today), 56 (net worth, subscriptions, the swipe card), 48 (goals), 38–40 (budget, sheets).
-  Small amounts in rows stay SF `.subheadline.weight(.semibold).monospacedDigit()`.
-- Non-money hero figures (a percentage, months covered): `.heroNumber(size:)` (serif, tabular).
-- **Never `.font(.system(size:))`.** For a big fixed design use `.scaledFont(size:weight:design:)`.
-  (`IconBadge` is the one exception: its glyph is sized to its pebble.)
-- Sentence case everywhere ("Where it goes", "Net worth"). No tracked capitals. No emoji in UI copy.
+**Sort** (`SortView`, `SortPiles`): one row per group with every purchase named under it. Hold a purchase to
+move it, tap to do it by buttons; a small chip with its name curves into the new group. Approve one group or
+all of them, with Undo always there. A place is remembered on approval only when everything from it went to
+one group, and never for payment apps.
 
-## 3. Shape and surfaces
+**Goals** (`GoalsView`, `GoalBlocks`): every goal is a flat block, as big as what it gets each month, and the page fits one
+screen. The user picked this over tanks, which were "too childish": never jars, tanks or other containers. Drag from one
+block to another to move $50 a month, or from "Not assigned"; tap one and it grows over the others with its controls.
+The arrangement is kept while amounts change (`BlockArrangement.updated`), so edges slide and blocks never shuffle; it
+starts over only for a new goal or a block under 64 by 44 points. A block's words are laid out at their final size so nothing wraps
+mid-motion. Every move and added amount has Undo. At accessibility text sizes the blocks become a list. Keep words few.
 
-- **Pebbles, not circles or rounded squares.** `IconBadge(systemImage:color:size:)` draws the glyph
-  in the hue on a 15% tint of it, on a `Pebble` seeded by the symbol name, so each icon keeps its own
-  slightly irregular shape. Use `Pebble(seed: someString.stableHash)` for any other organic round
-  (swatches, avatars, selection rings). Never seed with `hashValue` (it changes every launch).
-- **Panels** are `.card()` (radius `Radius.panel` 26, `.surface`, hairline edge, no shadow). The
-  swipe card uses `Radius.feature` (34) and `.surfaceRaised`. Fields use `.fieldStyle()`.
-- **Heroes are unboxed.** A screen's key figure sits directly on the canvas, under the mist, with a
-  quiet label above and one line of context below. Panels start after the hero.
-- **No glass slabs for content.** Liquid Glass is only the functional layer: toolbars, the tab bar,
-  buttons (`.glass`, `.glassProminent`), the Advisor composer. Never glass-on-glass.
-- **Shadows**: none, except on app-icon images.
-- Spacing scale 4, 8, 12, 16, 20, 24, 32; screen gutters 16 (`.padding(.horizontal)`), flows 24–28.
+## 3. Color
 
-### Screens and lists
+- Never system colors. Neutrals: `.canvas` (white / green-black), `.surface`, `.hairline`, `.ink`,
+  `.inkSecondary`, `.inkTertiary`.
+- Streams: `.streamBills`, `.streamSpending` (also the accent), `.streamSaving`, `.streamFree` (pale,
+  dark labels), `.streamMore`, and `Color.stream(named:)` for groups and goals. All but `streamFree`
+  carry `.onStream` labels.
+- Meaning: `.positive`, `.caution`, `.negative`. These never change.
+- **Themes.** Settings > Theme (`ColorTheme.swift`) changes surfaces, ink, streams and all twelve group colors. A theme is a
+  short recipe; `ThemePalette` works out dark mode and nudges any stream until its labels read. Bright and pastel themes carry
+  dark labels, so text on a stream is always `.onStream`, never `.white`. Use `.accentInk` for links, `.control` for switches and
+  tints. Never name a stream by its color in copy, and never store these colors: read them in `body`. `-colorTheme miami`
+  opens the app in a theme. New themes must look nothing like the others: the user asked for drastic, not a turned hue.
+- **App icon** is a separate choice (`LogoStyle.swift`, 18 color ways). After changing a logo color, run `scripts/make-icons.sh`.
+- `BudgyColor.named(_:)` hues are pastel in dark mode: never put white text on them. Stored color names
+  never change.
+- Flat by default: no gradients, no shadows, no glass on pages. The icons at the top are ours (`BarIcon.swift`, `.budgyToolbar`), with no glass behind them.
+- **Liquid Glass mode** (Settings > Liquid Glass, `Glass.swift`, `-liquidGlass YES`) is a second look for the whole app. Never write
+  `.background(Color.surface, in:)`, `.buttonStyle(.glass)` or `.glassEffect` in a page: use `.panel()`, `.glassPanel()` for lists, `.floatingGlass()`
+  for bars over scrolling content, and `.buttonStyle(.action)` / `.actionProminent`, which draw both looks. Pages keep the same scroll view in both.
+  The pour and the wash between Today and Budget are skipped in it. Check both looks.
 
-- Primary tab screens: `ScrollView { … }.budgyCanvas()` (canvas + mist). Detail screens:
-  `.budgyCanvas(mist: false)`.
-- `List`/`Form`: wrap the sections in `Group { … }.budgyRows()` and put `.budgyList()` on the list,
-  so rows sit on panel color with hairline separators over the canvas.
+## 4. Type
 
-## 4. Components
+- **Figtree everywhere.** The built-in styles (`.headline`, `.subheadline`…) are overridden to Figtree
+  and scale with text size. Never `.font(.system(…))`; use `.scaledFont(size:weight:)` for one-offs.
+  `IconBadge` is the one exception.
+- Money headlines use `MoneyText`; amounts in rows add `.monospacedDigit()`.
+- Sentence case. No tracked capitals, no emoji.
 
-| Need | Use |
-|---|---|
-| Section title above a panel | `SectionHeader(title:trailing:)` (serif) |
-| Status ("On track", "$120 under pace", "Test account") | `Tag(_:systemImage:color:)` |
-| Spending against a budget (warns near/over) | `BudgetBar(spent:budget:color:)` |
-| Progress toward something good (goal, Roth limit, money step) | `ProgressBar(value:color:)` — never `BudgetBar`, which turns ochre near 100% |
-| A goal's progress | `ProgressRing(progress:color:lineWidth:seed:)` — fine arc + a pebble that grows with progress |
-| Tappable custom card | `.buttonStyle(.pressable)` |
-| A card or row that pushes a detail screen | `.zoomSource(id, in: ns)` on the label + `.zoomDestination(id, in: ns)` on the destination (one `@Namespace` per screen; unique ids per namespace) |
-| First-run entrance in a flow | the `Reveal` modifier pattern in `OnboardingView` (lead travels most; shrinking gaps; collapses to a fade under Reduce Motion) |
-| Include/exclude an account | the eye `IncludeToggle` in `AccountsView` (not a full-width switch in a crowded row) |
-| Primary action | `.buttonStyle(.glassProminent)` + `.foregroundStyle(.white)` — the root ink would otherwise replace the white label |
+## 5. Icons
 
-## 5. Charts
-
-Swift Charts, quiet and organic:
-- Lines `.interpolationMethod(.monotone)` (cumulative data) or `.catmullRom` (balances),
-  `lineWidth: 2.5`, round caps, in the accent.
-- Area under a line: `LinearGradient` of the accent from 0.30 opacity to 0.
-- Reference lines (pace, targets): `Color.inkTertiary`, `lineWidth: 1`, `dash: [3, 4]`.
-- Hide axes and legends on hero charts; label the two ends in `.caption2` `.tertiary` instead.
-  Detail charts may show a y-axis with `AxisGridLine().foregroundStyle(Color.hairline)` and no
-  vertical grid.
-- Bars: flat hues, `cornerRadius(8)`, no annotation on empty bars.
-- Every chart gets an accessibility label and value that state the takeaway.
+Tab icons are small streams drawn in `StreamIcon` that pour in when their page opens. SF Symbols are for
+standard controls (plus, chevron, checkmark). No new icon tiles.
 
 ## 6. Motion
 
@@ -177,9 +204,10 @@ and `\.colorSchemeContrast == .increased` (`.card()` already strengthens its edg
 | Velocity handoff | `.interpolatingSpring(duration:bounce:initialVelocity: v / remainingDistance)` |
 | Rubber-band | `rubberBand(offset, dimension:)` |
 | Snap-back | `Motion.momentum` |
+| Any drag inside a scrolling page | `SidewaysPan`, never `DragGesture`, which blocks the scroll |
 | Hysteresis | `DragGesture(minimumDistance: 10)` |
 | Crossing the commit line | `.sensoryFeedback(.selection, trigger: zone)` while dragging |
-| Feedback on the surface | a wash of the destination's color that deepens with drag progress (see `SortCard`) |
+| Feedback on the surface | a wash of the destination's color that deepens with drag progress |
 
 ## 8. Haptics
 
@@ -191,7 +219,12 @@ card dismissed by its own button), call `Haptics.success()` in the action instea
 | Money moved, goal funded, bill matched, payday finished | success |
 | Swipe crosses a commit line, include/exclude, picking from a set | selection |
 | Card committed after a swipe | impact medium · Undo: impact light |
-| Every tap, scroll, keystroke | nothing |
+| Group opens in Sort, water reaches Budget, a pinch hits its end | impact soft |
+| Purchase lands in its group | impact solid |
+| Each check in Approve all | impact light, then one success |
+| Dragging across days, month arrows, columns button | selection |
+| Each step of the walkthrough | rigid impact, 0.8 |
+| Every other tap, scroll, keystroke | nothing |
 
 ## 9. Copy
 
@@ -211,16 +244,18 @@ xcrun simctl launch booted com.kevinphilip.budgy -BudgyDemo YES -BudgyNoPayday Y
 
 `-BudgyDemo YES` signs into the test account with the Demo Bank (first run only),
 `-BudgyNoPayday YES` keeps the payday flow closed, `-BudgyTab` is `home|budget|sort|goals|accounts`,
-`-appearance` is `dark|light`, `-hasCompletedOnboarding NO` shows onboarding.
+`-appearance` is `dark|light`, `-hasCompletedOnboarding NO` shows onboarding (`-BudgyOnboardingStep card` opens one step),
+`-BudgyTour 0` starts the walkthrough at that stop, `-BudgyCard YES` fills in the demo card's dates and a payment, `-BudgyScore YES` types in five credit scores and adds two cards, `-BudgyTwice YES` adds a double charge to flag.
+`-BudgyOpen bills|bill|found|transactions|purchase|group|months|days|debt|settings|ask|paycheck|themes|icons|costs|credit` opens a screen
+directly, `-BudgyAsk "Can I spend $400?|What bills are due?"` asks each question in Ask Budgy,
+`-BudgyGoals YES` adds two goals to an account with none, and `-BudgyManyGoals YES` adds seven more.
 
 ## Before you call it done
 
-- [ ] No system colors, no `.gradient` fills, no white text on a category hue.
-- [ ] Money headlines use `MoneyText`; no `.font(.system(size:))`.
-- [ ] Icons are `IconBadge` pebbles; panels are `.card()`; screens use `.budgyCanvas()`/`.budgyList()`.
-- [ ] Prominent buttons: accent + white label.
-- [ ] Only `Motion.*` curves, each with a Reduce Motion path.
+- [ ] No system colors, no `.font(.system(…))`, no gradients or shadows.
+- [ ] Only `Motion.*` curves or the stream spring, each with a Reduce Motion path.
 - [ ] Haptics only on the moments in §8.
-- [ ] Checked in dark **and** light mode, and at a large Dynamic Type size.
-- [ ] Tried with worst-case data (`break-ui`): huge and negative amounts, 40-character names, zero and one items.
-- [ ] Builds: `xcodebuild -project budgy.xcodeproj -scheme budgy -destination 'platform=iOS Simulator,name=iPhone 18 Pro' build`
+- [ ] Checked in light, dark, and at an accessibility text size.
+- [ ] Tried empty, no income, over-planned, overspent, and many groups.
+- [ ] Measured a tap: no hitch before the streams move.
+- [ ] Tests pass: `xcodebuild test -project budgy.xcodeproj -scheme budgy -destination 'platform=iOS Simulator,name=iPhone 18 Pro'`
